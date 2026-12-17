@@ -1,0 +1,242 @@
+import Foundation
+import Testing
+@testable import MacExplorer
+
+@Test func formatSizeScalesCleanly() {
+    #expect(formatSize(0) == "0 B")
+    #expect(formatSize(512) == "512 B")
+    #expect(formatSize(1024) == "1.00 KB")
+    #expect(formatSize(15 * 1024) == "15.0 KB")
+    #expect(formatSize(2 * 1024 * 1024) == "2.00 MB")
+    #expect(formatSize(3 * 1024 * 1024 * 1024) == "3.00 GB")
+}
+
+@Test func classifyFileMapsCommonExtensions() {
+    #expect(classifyFile(isDir: true, extLower: "swift") == .directory)
+    #expect(classifyFile(isDir: false, extLower: "png") == .image)
+    #expect(classifyFile(isDir: false, extLower: "heic") == .image)
+    #expect(classifyFile(isDir: false, extLower: "swift") == .code)
+    #expect(classifyFile(isDir: false, extLower: "rs") == .code)
+    #expect(classifyFile(isDir: false, extLower: "md") == .markdown)
+    #expect(classifyFile(isDir: false, extLower: "zip") == .archive)
+    #expect(classifyFile(isDir: false, extLower: "pdf") == .document)
+    #expect(classifyFile(isDir: false, extLower: "unknownext") == .other)
+}
+
+@Test func breadcrumbSegmentsSplitsUnixPath() {
+    let segs = breadcrumbSegments(for: URL(fileURLWithPath: "/Users/phile/Antigravity/MacExplorer"))
+    #expect(segs.count == 5)
+    #expect(segs[0].0 == "Macintosh HD")
+    #expect(segs[0].1.path == "/")
+    #expect(segs[4].0 == "MacExplorer")
+}
+
+@Test func tabSortingKeepsFoldersFirst() {
+    var tab = TabState(id: 1, initialDir: URL(fileURLWithPath: "/tmp"))
+    tab.entries = [
+        FileEntry(name: "a.txt", path: URL(fileURLWithPath: "/tmp/a.txt"), isDir: false, size: 100, modified: nil, extensionLower: "txt", kind: .code, isHidden: false),
+        FileEntry(name: "z_dir", path: URL(fileURLWithPath: "/tmp/z_dir"), isDir: true, size: 0, modified: nil, extensionLower: "", kind: .directory, isHidden: false),
+    ]
+    tab.rebuildView()
+    #expect(tab.filteredEntries.count == 2)
+    #expect(tab.filteredEntries[0].name == "z_dir")
+    #expect(tab.filteredEntries[1].name == "a.txt")
+}
+
+@Test func tabHistoryBackAndForward() {
+    var tab = TabState(id: 1, initialDir: URL(fileURLWithPath: "/"))
+    tab.navigateTo(URL(fileURLWithPath: "/Users"))
+    tab.navigateTo(URL(fileURLWithPath: "/Users/phile"))
+    #expect(tab.canGoBack)
+    #expect(!tab.canGoForward)
+
+    let back = tab.goBack()
+    #expect(back?.0.path == "/Users")
+    #expect(tab.canGoForward)
+
+    let fwd = tab.goForward()
+    #expect(fwd?.0.path == "/Users/phile")
+}
+
+@Test func normalizeSMBAcceptsSMBAndUNC() {
+    #expect((try? normalizeSMBAddress("smb://192.168.1.10/Media").get()) == "smb://192.168.1.10/Media")
+    #expect((try? normalizeSMBAddress(#"\\nas\backup\"#).get()) == "smb://nas/backup")
+    if case .success = normalizeSMBAddress("   ") { Issue.record("Should reject empty") }
+    if case .success = normalizeSMBAddress("192.168.1.10") { Issue.record("Should require share") }
+    if case .success = normalizeSMBAddress("smb://nas/share/../admin") { Issue.record("Should reject traversal") }
+}
+
+@Test func userStorePersistenceRoundtrip() throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("MacExplorerTests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    let store = UserStore(configDir: tmp)
+    let demoFile = tmp.appendingPathComponent("demo.swift")
+    try store.setTags(paths: [demoFile], tag: .orange)
+    #expect(store.tag(for: demoFile) == .orange)
+    #expect(store.count(for: .orange) == 1)
+
+    let folder = tmp.appendingPathComponent("Projects")
+    let pinned = try store.togglePin(folder)
+    #expect(pinned)
+    #expect(store.isPinned(folder))
+
+    try store.addNetworkLocation(label: "Home NAS", address: "smb://192.168.1.10/Media")
+    #expect(store.networkLocations.count == 1)
+
+    let reloaded = UserStore(configDir: tmp)
+    #expect(reloaded.tag(for: demoFile) == .orange)
+    #expect(reloaded.isPinned(folder))
+    #expect(reloaded.networkLocations.count == 1)
+}
+
+@Test func fileSystemWorkerPreviewAndSearch() async throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("MacExplorerFS-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    let worker = FileSystemWorker()
+    let sub = try await worker.createFolder(named: "Alpha", in: tmp)
+    let helloFile = tmp.appendingPathComponent("hello.swift")
+    try "let greeting = \"hello\"\nprint(greeting)\n".write(to: helloFile, atomically: true, encoding: .utf8)
+
+    let entries = try await worker.listDirectory(at: tmp)
+    #expect(entries.count == 2)
+
+    let renamed = try await worker.rename(from: sub, to: "Beta")
+    #expect(renamed.lastPathComponent == "Beta")
+
+    let indexer = SearchIndexer()
+    let count = await indexer.buildIndex(roots: [tmp])
+    #expect(count >= 2)
+    let (results, _) = await indexer.search(query: "hello swift")
+    #expect(results.contains(where: { $0.name == "hello.swift" }))
+
+    let preview = PreviewEngine()
+    let codePayload = await preview.loadPreview(for: helloFile)
+    if case .code(_, let lang, let lines, false, _) = codePayload {
+        #expect(lang == "Swift")
+        #expect(lines.count >= 2)
+    } else {
+        Issue.record("Expected code preview payload")
+    }
+}
+
+@Test func aiPlanParserSandboxAndUndoRoundtrip() async throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("MacExplorerAI-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    let doc = tmp.appendingPathComponent("report.pdf")
+    try Data("dummy".utf8).write(to: doc)
+
+    let rawJSON = """
+    ```json
+    {
+      "summary": "Organize PDF and test safety blocks",
+      "operations": [
+        { "kind": "mkdir", "destination": "PDFs", "reason": "Group PDFs" },
+        { "kind": "move", "source": "report.pdf", "destination": "PDFs/report.pdf", "reason": "Move PDF" },
+        { "kind": "move", "source": "../secret.txt", "destination": "stolen.txt", "reason": "Traversal attack" },
+        { "kind": "trash", "source": "junk.tmp", "reason": "Hallucinated non-existent file" },
+        { "kind": "delete", "source": "report.pdf", "reason": "Forbidden permanent delete" }
+      ]
+    }
+    ```
+    """
+
+    let plan = try AIPlanParser.parseAndValidate(rawText: rawJSON, baseDir: tmp, existingNames: ["report.pdf"])
+    #expect(plan.operations.count == 4) // junk.tmp hallucination silently dropped!
+    #expect(plan.enabledValidCount == 2)
+    #expect(plan.operations[0].isValid)
+    #expect(plan.operations[1].isValid)
+    #expect(!plan.operations[2].isValid)
+    #expect(!plan.operations[3].isValid)
+
+    let assistant = AIAssistant()
+    let (applied, undoBatch) = try await assistant.executePlan(plan)
+    #expect(applied == 2)
+    #expect(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("PDFs/report.pdf").path))
+
+    let undone = try await assistant.undoBatch(undoBatch)
+    #expect(undone == 2)
+    #expect(FileManager.default.fileExists(atPath: doc.path))
+    #expect(!FileManager.default.fileExists(atPath: tmp.appendingPathComponent("PDFs").path))
+}
+
+@Test func previewEngineRoutesRichFormats() async throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("MacExplorerRichPrev-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    let html = tmp.appendingPathComponent("index.html")
+    try "<h1>Hello</h1>".write(to: html, atomically: true, encoding: .utf8)
+    let csv = tmp.appendingPathComponent("data.csv")
+    try "Name,Price\nVilla,1200\n".write(to: csv, atomically: true, encoding: .utf8)
+    let pdf = tmp.appendingPathComponent("doc.pdf")
+    try Data("%PDF-1.4".utf8).write(to: pdf)
+    let json = tmp.appendingPathComponent("config.json")
+    try #"{"app":"MacExplorer","fast":true,"count":42}"#.write(to: json, atomically: true, encoding: .utf8)
+
+    let engine = PreviewEngine()
+    if case .jsonTree(_, let nodes, _, _, _) = await engine.loadPreview(for: json) {
+        #expect(nodes.first?.children?.count == 3)
+    } else {
+        Issue.record("Expected .jsonTree payload for .json")
+    }
+    if case .web(_, let lines, _, _, let label) = await engine.loadPreview(for: html) {
+        #expect(label == "Live HTML")
+        #expect(lines.first == "<h1>Hello</h1>")
+    } else {
+        Issue.record("Expected .web payload for .html")
+    }
+
+    if case .csv(_, let headers, let rows, _, _, _) = await engine.loadPreview(for: csv) {
+        #expect(headers == ["Name", "Price"])
+        #expect(rows.first == ["Villa", "1200"])
+    } else {
+        Issue.record("Expected .csv payload for .csv")
+    }
+
+    if case .pdf = await engine.loadPreview(for: pdf) {
+        // OK
+    } else {
+        Issue.record("Expected .pdf payload for .pdf")
+    }
+}
+
+@Test func contentSearchFindsLinesAndSkipsSecrets() async throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("MacExplorerContentSearch-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    try "line one\nlet project = \"ThuThiem\"\nline three\n".write(
+        to: tmp.appendingPathComponent("notes.swift"),
+        atomically: true,
+        encoding: .utf8
+    )
+    try "API_KEY=ThuThiemSecret\n".write(
+        to: tmp.appendingPathComponent(".env"),
+        atomically: true,
+        encoding: .utf8
+    )
+    try "ThuThiem token\n".write(
+        to: tmp.appendingPathComponent("my_secret.txt"),
+        atomically: true,
+        encoding: .utf8
+    )
+
+    let engine = ContentSearchEngine()
+    let (hits, _) = await engine.search(query: "ThuThiem", in: tmp)
+    #expect(hits.count == 1)
+    #expect(hits.first?.fileName == "notes.swift")
+    #expect(hits.first?.lineNumber == 2)
+}
+
+@Test func aiInstantViewActionsParseVietnameseAndEnglish() {
+    let assistant = AIAssistant()
+    #expect(assistant.parseInstantViewAction("lọc file pdf", entries: []) == .filter("pdf"))
+    #expect(assistant.parseInstantViewAction("sắp xếp theo dung lượng giảm dần", entries: []) == .sort(.size, .desc))
+    #expect(assistant.parseInstantViewAction("select all swift", entries: []) == .selectMatching("swift"))
+    #expect(assistant.parseInstantViewAction("file này chứa gì?", entries: []) == nil)
+}

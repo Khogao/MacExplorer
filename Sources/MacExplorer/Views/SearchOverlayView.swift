@@ -1,0 +1,233 @@
+import SwiftUI
+
+public struct SearchOverlayView: View {
+    @ObservedObject var vm: ExplorerViewModel
+    @FocusState private var inputFocused: Bool
+
+    public var body: some View {
+        let p = vm.palette
+        ZStack(alignment: .top) {
+            Color.black.opacity(0.32)
+                .ignoresSafeArea()
+                .onTapGesture { vm.closeSearchOverlay() }
+
+            VStack(alignment: .leading, spacing: 10) {
+                // Header status line
+                HStack(spacing: 8) {
+                    Text("INSTANT SEARCH")
+                        .font(AppFonts.ui(10.5, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(p.accent)
+
+                    Picker("", selection: Binding(
+                        get: { vm.searchMode },
+                        set: { vm.setSearchMode($0) }
+                    )) {
+                        ForEach(GlobalSearchMode.allCases, id: \.self) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 210)
+                    .labelsHidden()
+
+                    if vm.searchMode == .filename {
+                        Text("\(vm.indexedCount.formatted()) indexed")
+                            .font(AppFonts.ui(11.5))
+                            .foregroundStyle(p.textMuted)
+                    } else if let folder = vm.currentTab?.title {
+                        Text("in \(folder)")
+                            .font(AppFonts.ui(11.5))
+                            .foregroundStyle(p.textMuted)
+                            .lineLimit(1)
+                    }
+
+                    if !vm.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
+                        let count = vm.searchMode == .filename ? vm.searchResults.count : vm.contentSearchResults.count
+                        Text("·  \(count) hits (\(vm.searchElapsedMs) ms)")
+                            .font(AppFonts.mono(11))
+                            .foregroundStyle(p.success)
+                    }
+
+                    Spacer()
+
+                    Text("ESC")
+                        .font(AppFonts.mono(10))
+                        .foregroundStyle(p.textMuted)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(p.bgCanvas))
+                }
+
+                // Search input
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(p.accent)
+
+                    TextField(
+                        vm.searchMode == .filename
+                            ? "Type filename or path keywords (e.g. package swift, screenshot png)…"
+                            : "Search inside files in current folder (code, markdown, json, csv, html)…",
+                        text: Binding(
+                            get: { vm.searchQuery },
+                            set: { vm.runGlobalSearch($0) }
+                        )
+                    )
+                    .textFieldStyle(.plain)
+                    .font(AppFonts.ui(15))
+                    .foregroundStyle(p.textPrimary)
+                    .focused($inputFocused)
+                    .onSubmit {
+                        if vm.searchMode == .filename {
+                            if vm.searchSelectedIndex < vm.searchResults.count {
+                                vm.jumpToSearchResult(vm.searchResults[vm.searchSelectedIndex])
+                            }
+                        } else if vm.searchSelectedIndex < vm.contentSearchResults.count {
+                            vm.jumpToContentHit(vm.contentSearchResults[vm.searchSelectedIndex])
+                        }
+                    }
+
+                    if !vm.searchQuery.isEmpty {
+                        Button {
+                            vm.runGlobalSearch("")
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(p.textMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(p.borderControl, lineWidth: 1))
+
+                Divider().overlay(p.border)
+
+                // Results list
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        if vm.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
+                            Text(
+                                vm.searchMode == .filename
+                                    ? "Start typing to search across your Mac instantly (Fast Index + Spotlight). ↑↓ to navigate, Enter to jump, Esc to close."
+                                    : "Type 2+ characters to search inside text/code/markdown/json/csv/html files in the current folder (skips secrets & build dirs)."
+                            )
+                                .font(AppFonts.ui(12.5))
+                                .foregroundStyle(p.textMuted)
+                                .padding(.vertical, 12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else if vm.searchMode == .content {
+                            if vm.contentSearchResults.isEmpty {
+                                Text("No matching content found in this folder.")
+                                    .font(AppFonts.ui(12.5))
+                                    .foregroundStyle(p.textMuted)
+                                    .padding(.vertical, 12)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                LazyVStack(spacing: 3) {
+                                    ForEach(Array(vm.contentSearchResults.enumerated()), id: \.element.id) { idx, hit in
+                                        let selected = idx == vm.searchSelectedIndex
+                                        HStack(spacing: 10) {
+                                            Text("L\(hit.lineNumber)")
+                                                .font(AppFonts.mono(10.5, weight: .bold))
+                                                .foregroundStyle(p.accent)
+                                                .frame(width: 42, alignment: .leading)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(hit.relativePath)
+                                                    .font(AppFonts.ui(12.5, weight: .semibold))
+                                                    .foregroundStyle(p.textPrimary)
+                                                    .lineLimit(1)
+                                                Text(hit.snippet)
+                                                    .font(AppFonts.mono(10.5))
+                                                    .foregroundStyle(p.textSecondary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).fill(selected ? p.bgSelected : Color.clear))
+                                        .overlay(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).stroke(selected ? p.accent : Color.clear, lineWidth: 1.2))
+                                        .contentShape(Rectangle())
+                                        .id(idx)
+                                        .onTapGesture {
+                                            vm.jumpToContentHit(hit)
+                                        }
+                                    }
+                                }
+                            }
+                        } else if vm.searchResults.isEmpty {
+                            Text("No matching files found.")
+                                .font(AppFonts.ui(12.5))
+                                .foregroundStyle(p.textMuted)
+                                .padding(.vertical, 12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            LazyVStack(spacing: 3) {
+                                ForEach(Array(vm.searchResults.enumerated()), id: \.element.id) { idx, item in
+                                    let selected = idx == vm.searchSelectedIndex
+                                    HStack(spacing: 10) {
+                                        Text(item.isDir ? "DIR " : "FILE")
+                                            .font(AppFonts.mono(10.5, weight: .bold))
+                                            .foregroundStyle(item.isDir ? p.folder : p.code)
+                                            .frame(width: 36, alignment: .leading)
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.name)
+                                                .font(AppFonts.ui(13, weight: .semibold))
+                                                .foregroundStyle(p.textPrimary)
+                                                .lineLimit(1)
+                                            Text(item.url.deletingLastPathComponent().path)
+                                                .font(AppFonts.mono(10.5))
+                                                .foregroundStyle(p.textMuted)
+                                                .lineLimit(1)
+                                                .truncationMode(.head)
+                                        }
+                                        Spacer()
+                                        if item.fromSpotlight {
+                                            Text("Spotlight")
+                                                .font(AppFonts.mono(9.5))
+                                                .foregroundStyle(p.textMuted)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 2)
+                                                .background(RoundedRectangle(cornerRadius: 4).fill(p.bgCanvas))
+                                        }
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 7)
+                                            .fill(selected ? p.bgSelected : Color.clear)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7)
+                                            .stroke(selected ? p.accent : Color.clear, lineWidth: 1.2)
+                                    )
+                                    .contentShape(Rectangle())
+                                    .id(idx)
+                                    .onTapGesture {
+                                        vm.jumpToSearchResult(item)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .frame(height: 330)
+                    .onChange(of: vm.searchSelectedIndex) { _, newIdx in
+                        proxy.scrollTo(newIdx, anchor: nil)
+                    }
+                }
+            }
+            .padding(16)
+            .frame(width: 680)
+            .liquidGlassRounded(16, interactive: false)
+            .shadow(color: .black.opacity(0.28), radius: 28, y: 14)
+            .padding(.top, 56)
+            .onAppear {
+                inputFocused = true
+            }
+        }
+    }
+}

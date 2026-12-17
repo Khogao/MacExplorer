@@ -1,0 +1,240 @@
+import SwiftUI
+
+public struct SidebarView: View {
+    @ObservedObject var vm: ExplorerViewModel
+
+    public var body: some View {
+        let p = vm.palette
+        let currentDir = vm.currentTab?.currentDir
+
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                // Quick Access / Favorites
+                VStack(alignment: .leading, spacing: 2) {
+                    sectionHeader("FAVORITES", palette: p)
+                    ForEach(vm.quickAccess) { item in
+                        sidebarRow(
+                            icon: item.sfSymbol,
+                            iconColor: p.accent,
+                            title: item.label,
+                            isActive: vm.activeTagView == nil && currentDir == item.path.standardizedFileURL,
+                            palette: p
+                        ) {
+                            vm.navigate(to: item.path)
+                        }
+                        .dropDestination(for: URL.self) { urls, _ in
+                            vm.dropMove(urls: urls, into: item.path)
+                            return true
+                        }
+                    }
+
+                    ForEach(vm.pinnedFolders, id: \.self) { pinnedURL in
+                        sidebarRow(
+                            icon: "pin.fill",
+                            iconColor: p.folder,
+                            title: pinnedURL.lastPathComponent,
+                            isActive: vm.activeTagView == nil && currentDir == pinnedURL.standardizedFileURL,
+                            palette: p
+                        ) {
+                            vm.navigate(to: pinnedURL)
+                        }
+                        .dropDestination(for: URL.self) { urls, _ in
+                            vm.dropMove(urls: urls, into: pinnedURL)
+                            return true
+                        }
+                        .contextMenu {
+                            Button("Open in New Tab") { vm.openNewTab(dir: pinnedURL) }
+                            Button("Unpin from Favorites") { vm.togglePin(pinnedURL) }
+                        }
+                    }
+                }
+
+                // Finder Color Tags
+                VStack(alignment: .leading, spacing: 2) {
+                    let _ = vm.tagVersion
+                    sectionHeader("TAGS", palette: p)
+                    ForEach(FinderTag.allCases, id: \.self) { tag in
+                        let count = vm.userStore.count(for: tag)
+                        Button {
+                            vm.openTagView(tag)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(tag.color)
+                                    .frame(width: 9, height: 9)
+                                Text(tag.label)
+                                    .font(AppFonts.ui(12.5, weight: vm.activeTagView == tag ? .semibold : .regular))
+                                    .foregroundStyle(p.textPrimary)
+                                Spacer()
+                                if count > 0 {
+                                    Text("\(count)")
+                                        .font(AppFonts.mono(10.5))
+                                        .foregroundStyle(p.textMuted)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(vm.activeTagView == tag ? p.bgSelected : Color.clear)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                // Mounted Volumes / Drives
+                VStack(alignment: .leading, spacing: 4) {
+                    sectionHeader("VOLUMES", palette: p)
+                    ForEach(vm.drives) { drive in
+                        let isActive = vm.activeTagView == nil && currentDir == drive.root
+                        Button {
+                            vm.navigate(to: drive.root)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: drive.isNetwork ? "externaldrive.connected.to.line.below" : (drive.isRemovable ? "externaldrive" : "internaldrive"))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(drive.isNetwork ? p.markdown : p.textSecondary)
+                                    Text(drive.name)
+                                        .font(AppFonts.ui(12.5, weight: isActive ? .semibold : .medium))
+                                        .foregroundStyle(p.textPrimary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(drive.formatName)
+                                        .font(AppFonts.mono(9.5, weight: .semibold))
+                                        .foregroundStyle(p.textMuted)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 1)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 3)
+                                                .fill(p.bgCard)
+                                        )
+                                }
+
+                                if drive.totalBytes > 0 {
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule().fill(p.border)
+                                            Capsule()
+                                                .fill(drive.usedFraction > 0.88 ? p.danger : p.accent)
+                                                .frame(width: max(2, geo.size.width * drive.usedFraction))
+                                        }
+                                    }
+                                    .frame(height: 4)
+
+                                    Text("\(formatSize(drive.freeBytes)) free of \(formatSize(drive.totalBytes))")
+                                        .font(AppFonts.mono(10))
+                                        .foregroundStyle(p.textMuted)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7)
+                                    .fill(isActive ? p.bgSelected : Color.clear)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                // Network / NAS (SMB)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        sectionHeader("NETWORK / NAS", palette: p)
+                        Spacer()
+                        Button {
+                            vm.openConnectNASModal()
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(p.accent)
+                                .padding(4)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Connect to SMB / NAS Server")
+                        .accessibilityLabel("Connect to SMB or NAS Server")
+                    }
+
+                    if vm.networkLocations.isEmpty {
+                        Text("Click + to add smb:// NAS")
+                            .font(AppFonts.ui(11))
+                            .foregroundStyle(p.textMuted)
+                            .padding(.horizontal, 8)
+                    } else {
+                        ForEach(vm.networkLocations) { loc in
+                            sidebarRow(
+                                icon: "server.rack",
+                                iconColor: p.markdown,
+                                title: loc.label,
+                                isActive: false,
+                                palette: p
+                            ) {
+                                MacSystemActions.openSMBAddress(loc.address)
+                                vm.showToast("Opening \(loc.address)…")
+                            }
+                            .contextMenu {
+                                Button("Connect") { MacSystemActions.openSMBAddress(loc.address) }
+                                Button("Copy SMB Address") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(loc.address, forType: .string)
+                                }
+                                Divider()
+                                Button("Remove", role: .destructive) {
+                                    vm.removeNetworkLocation(loc.address)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 12)
+        }
+        .background(SidebarVibrancyBackground())
+    }
+
+    private func sectionHeader(_ title: String, palette: Palette) -> some View {
+        Text(title)
+            .font(AppFonts.ui(10, weight: .bold))
+            .tracking(0.8)
+            .foregroundStyle(palette.textMuted)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 2)
+    }
+
+    private func sidebarRow(
+        icon: String,
+        iconColor: Color,
+        title: String,
+        isActive: Bool,
+        palette: Palette,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(iconColor)
+                    .frame(width: 16)
+                Text(title)
+                    .font(AppFonts.ui(12.5, weight: isActive ? .semibold : .regular))
+                    .foregroundStyle(palette.textPrimary)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(isActive ? palette.bgSelected : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(isActive ? palette.accent.opacity(0.6) : Color.clear, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}

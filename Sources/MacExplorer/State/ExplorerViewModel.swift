@@ -1,0 +1,1130 @@
+import Foundation
+import SwiftUI
+import AppKit
+
+public struct ToastMessage: Identifiable {
+    public let id = UUID()
+    public let text: String
+    public let isError: Bool
+}
+
+public struct RenameState {
+    public let target: URL
+    public var draft: String
+}
+
+public enum GlobalSearchMode: String, CaseIterable, Sendable {
+    case filename = "Filename"
+    case content = "In-File Content"
+}
+
+@MainActor
+public final class ExplorerViewModel: ObservableObject {
+    @Published public var tabs: [TabState] = []
+    @Published public var activeTabIndex: Int = 0
+    @Published public var drives: [DriveInfo] = []
+    @Published public var quickAccess: [QuickAccessItem] = []
+    @Published public var pinnedFolders: [URL] = []
+    @Published public var networkLocations: [NetworkLocation] = []
+    @Published public var activeTagView: FinderTag? = nil
+    @Published public var tagVersion: Int = 0
+
+    @Published public var themeMode: ThemeMode = .system
+    @Published public var showSidebar: Bool = true
+    @Published public var showPreviewPane: Bool = true
+    @Published public var quickLookOpen: Bool = false
+
+    @Published public var editingAddress: Bool = false
+    @Published public var addressDraft: String = ""
+
+    @Published public var clipboard: ClipboardState? = nil
+    @Published public var renameState: RenameState? = nil
+    @Published public var newFolderModalOpen: Bool = false
+    @Published public var newFolderDraft: String = "New Folder"
+    @Published public var connectNASModalOpen: Bool = false
+    @Published public var nasLabelDraft: String = ""
+    @Published public var nasAddressDraft: String = "smb://"
+    @Published public var confirmPermDeletePaths: [URL]? = nil
+    @Published public var propertiesModal: FileProperties? = nil
+
+    @Published public var previewPayload: PreviewPayload = .none
+    @Published public var previewTargetURL: URL? = nil
+    @Published public var previewShowSource: Bool = false
+    @Published public var previewImageZoom: CGFloat = 1.0
+
+    // Everything-style global search overlay (Filename + In-File Content)
+    @Published public var searchOverlayOpen: Bool = false
+    @Published public var searchMode: GlobalSearchMode = .filename
+    @Published public var searchQuery: String = ""
+    @Published public var searchResults: [SearchResultItem] = []
+    @Published public var contentSearchResults: [ContentSearchHit] = []
+    @Published public var searchElapsedMs: Int = 0
+    @Published public var searchSelectedIndex: Int = 0
+    @Published public var indexMode: IndexMode = .indexing
+    @Published public var indexedCount: Int = 0
+
+    // Miller Columns cache
+    @Published public var columnCache: [URL: [FileEntry]] = [:]
+    private var columnRequested: Set<URL> = []
+
+    @Published public var toast: ToastMessage? = nil
+
+    // AI Assistant (Apple Intelligence / Gemini / Local LLM)
+    @Published public var aiConfig: AIConfig = AIConfigStore.load()
+    @Published public var aiGeminiKeyDraft: String = AIKeychain.loadGeminiAPIKey()
+    @Published public var aiModalOpen: Bool = false
+    @Published public var aiSettingsOpen: Bool = false
+    @Published public var aiPrompt: String = ""
+    @Published public var aiBusy: Bool = false
+    @Published public var aiPlan: AIFilePlan? = nil
+    @Published public var aiError: String? = nil
+    @Published public var aiUndoStack: [AIUndoBatch] = []
+    @Published public var aiPreviewSummary: String? = nil
+    @Published public var aiPreviewLoading: Bool = false
+    @Published public var discoveredLocalModels: [DiscoveredLocalModel] = []
+    @Published public var detectingLocalAI: Bool = false
+
+    private let fsWorker = FileSystemWorker()
+    private let searchIndexer = SearchIndexer()
+    private let contentSearch = ContentSearchEngine()
+    private let previewEngine = PreviewEngine()
+    private let aiAssistant = AIAssistant()
+    public let userStore = UserStore()
+
+    private var nextTabID: UInt64 = 2
+    private var previewGen: UInt64 = 0
+    private var previewTask: Task<Void, Never>?
+    private var searchTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+    private var aiTask: Task<Void, Never>?
+    private var aiSummaryTask: Task<Void, Never>?
+
+    public var palette: Palette {
+        Palette.forMode(themeMode)
+    }
+
+    public var currentTab: TabState? {
+        guard activeTabIndex >= 0, activeTabIndex < tabs.count else { return nil }
+        return tabs[activeTabIndex]
+    }
+
+    public init(initialDir: URL? = nil) {
+        let startDir = initialDir ?? FileManager.default.homeDirectoryForCurrentUser
+        let first = TabState(id: 1, initialDir: startDir.standardizedFileURL)
+        self.tabs = [first]
+        self.activeTabIndex = 0
+        self.quickAccess = defaultQuickAccess()
+        self.pinnedFolders = userStore.pinnedFolders
+        self.networkLocations = userStore.networkLocations
+
+        loadDirectory(forTabID: first.id, genID: first.loadGen, url: first.currentDir)
+        refreshVolumes()
+        startBackgroundIndexer()
+    }
+
+    // MARK: - Toast
+
+    public func showToast(_ text: String, isError: Bool = false) {
+        guard !text.isEmpty else { return }
+        toast = ToastMessage(text: text, isError: isError)
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_200_000_000)
+            guard !Task.isCancelled else { return }
+            self?.toast = nil
+        }
+    }
+
+    // MARK: - Theme & Toggles
+
+    public func toggleTheme() {
+        themeMode = themeMode.next
+        showToast("Appearance: \(themeMode.label)")
+    }
+
+    public func toggleSidebar() {
+        showSidebar.toggle()
+    }
+
+    public func togglePreviewPane() {
+        showPreviewPane.toggle()
+        if showPreviewPane {
+            syncPreviewWithFocus()
+        }
+    }
+
+    public func toggleHiddenFiles() {
+        guard activeTabIndex < tabs.count else { return }
+        tabs[activeTabIndex].showHidden.toggle()
+        tabs[activeTabIndex].rebuildView()
+        let state = tabs[activeTabIndex].showHidden ? "Showing" : "Hiding"
+        showToast("\(state) hidden files")
+    }
+
+    public func setViewMode(_ mode: ViewMode) {
+        guard activeTabIndex < tabs.count else { return }
+        tabs[activeTabIndex].viewMode = mode
+        if mode == .columns {
+            ensureColumnsLoaded()
+        }
+    }
+
+    // MARK: - Tabs
+
+    public func openNewTab(dir: URL? = nil) {
+        let target = (dir ?? currentTab?.currentDir ?? FileManager.default.homeDirectoryForCurrentUser).standardizedFileURL
+        let id = nextTabID
+        nextTabID &+= 1
+        let tab = TabState(id: id, initialDir: target)
+        tabs.append(tab)
+        activeTabIndex = tabs.count - 1
+        activeTagView = nil
+        loadDirectory(forTabID: id, genID: tab.loadGen, url: target)
+        clearPreview()
+    }
+
+    public func selectTab(index: Int) {
+        guard index >= 0, index < tabs.count else { return }
+        activeTabIndex = index
+        activeTagView = nil
+        editingAddress = false
+        renameState = nil
+        syncPreviewWithFocus()
+    }
+
+    public func closeTab(index: Int) {
+        guard tabs.count > 1, index >= 0, index < tabs.count else { return }
+        tabs.remove(at: index)
+        if activeTabIndex >= tabs.count {
+            activeTabIndex = tabs.count - 1
+        }
+        syncPreviewWithFocus()
+    }
+
+    public func closeActiveTab() {
+        closeTab(index: activeTabIndex)
+    }
+
+    // MARK: - Navigation
+
+    public func navigate(to rawURL: URL, selectAfterLoad: URL? = nil) {
+        guard activeTabIndex < tabs.count else { return }
+        let url = rawURL.standardizedFileURL
+        activeTagView = nil
+        editingAddress = false
+        renameState = nil
+        let tabID = tabs[activeTabIndex].id
+        let gen = tabs[activeTabIndex].navigateTo(url)
+        loadDirectory(forTabID: tabID, genID: gen, url: url, selectAfterLoad: selectAfterLoad)
+        clearPreview()
+    }
+
+    public func goBack() {
+        guard activeTabIndex < tabs.count else { return }
+        activeTagView = nil
+        if let (url, gen) = tabs[activeTabIndex].goBack() {
+            loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url)
+            clearPreview()
+        }
+    }
+
+    public func goForward() {
+        guard activeTabIndex < tabs.count else { return }
+        activeTagView = nil
+        if let (url, gen) = tabs[activeTabIndex].goForward() {
+            loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url)
+            clearPreview()
+        }
+    }
+
+    public func goUp() {
+        guard activeTabIndex < tabs.count else { return }
+        activeTagView = nil
+        if let (url, gen) = tabs[activeTabIndex].goUp() {
+            loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url)
+            clearPreview()
+        }
+    }
+
+    public func reload() {
+        columnCache.removeAll()
+        columnRequested.removeAll()
+        if let tag = activeTagView {
+            openTagView(tag)
+            return
+        }
+        guard activeTabIndex < tabs.count else { return }
+        let url = tabs[activeTabIndex].currentDir
+        let gen = tabs[activeTabIndex].resetForLoad()
+        loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url)
+        refreshVolumes()
+    }
+
+    public func startEditingAddress() {
+        guard let tab = currentTab else { return }
+        addressDraft = tab.currentDir.path
+        editingAddress = true
+    }
+
+    public func commitAddressBar() {
+        let raw = addressDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        editingAddress = false
+        guard !raw.isEmpty else { return }
+
+        if raw.lowercased().hasPrefix("smb://") || raw.hasPrefix("\\\\") {
+            switch normalizeSMBAddress(raw) {
+            case .success(let smb):
+                MacSystemActions.openSMBAddress(smb)
+                showToast("Connecting to \(smb)…")
+            case .failure(let err):
+                showToast(err, isError: true)
+            }
+            return
+        }
+
+        let expanded = (raw as NSString).expandingTildeInPath
+        let url = URL(fileURLWithPath: expanded).standardizedFileURL
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var isDir: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+            let directoryFlag = isDir.boolValue
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if exists {
+                    if directoryFlag {
+                        self.navigate(to: url)
+                    } else {
+                        self.navigate(to: url.deletingLastPathComponent(), selectAfterLoad: url)
+                    }
+                } else {
+                    self.showToast("Path does not exist: \(raw)", isError: true)
+                }
+            }
+        }
+    }
+
+    private func loadDirectory(forTabID tabID: UInt64, genID: UInt64, url: URL, selectAfterLoad: URL? = nil) {
+        let worker = fsWorker
+        Task.detached(priority: .userInitiated) {
+            do {
+                let entries = try await worker.listDirectory(at: url)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    guard let idx = self.tabs.firstIndex(where: { $0.id == tabID }),
+                          self.tabs[idx].loadGen == genID else { return }
+
+                    for entry in entries {
+                        if let nativeTag = entry.nativeTag {
+                            self.userStore.syncNativeTag(for: entry.path, nativeTag: nativeTag)
+                        }
+                    }
+
+                    self.tabs[idx].entries = entries
+                    self.tabs[idx].loading = false
+                    self.tabs[idx].error = nil
+                    self.tabs[idx].rebuildView()
+                    self.columnCache[url] = self.tabs[idx].filteredEntries
+
+                    if let target = selectAfterLoad?.standardizedFileURL,
+                       let row = self.tabs[idx].filteredEntries.firstIndex(where: { $0.path == target }) {
+                        self.tabs[idx].selectSingle(row: row)
+                        self.syncPreviewWithFocus()
+                    }
+                    if self.tabs[idx].viewMode == .columns {
+                        self.ensureColumnsLoaded()
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    guard let idx = self.tabs.firstIndex(where: { $0.id == tabID }),
+                          self.tabs[idx].loadGen == genID else { return }
+                    self.tabs[idx].loading = false
+                    self.tabs[idx].error = error.localizedDescription
+                    self.tabs[idx].entries = []
+                    self.tabs[idx].filteredEntries = []
+                }
+            }
+        }
+    }
+
+    public func refreshVolumes() {
+        let worker = fsWorker
+        Task.detached(priority: .utility) {
+            let volumes = await worker.listVolumes()
+            await MainActor.run { [weak self] in
+                self?.drives = volumes
+            }
+        }
+    }
+
+    // MARK: - Miller Columns
+
+    public func ensureColumnsLoaded() {
+        guard let tab = currentTab else { return }
+        let segments = breadcrumbSegments(for: tab.currentDir)
+        let dirsToLoad = segments.suffix(5).map(\.1)
+        for dir in dirsToLoad {
+            requestColumnDir(dir)
+        }
+    }
+
+    public func requestColumnDir(_ dir: URL) {
+        let std = dir.standardizedFileURL
+        if columnCache[std] != nil || columnRequested.contains(std) { return }
+        columnRequested.insert(std)
+        let worker = fsWorker
+        let showHidden = currentTab?.showHidden ?? false
+        Task.detached(priority: .userInitiated) {
+            let entries = (try? await worker.listDirectory(at: std)) ?? []
+            let filtered = entries
+                .filter { showHidden || !$0.isHidden }
+                .sorted { a, b in
+                    if a.isDir != b.isDir { return a.isDir && !b.isDir }
+                    return a.name.localizedStandardCompare(b.name) == .orderedAscending
+                }
+            await MainActor.run { [weak self] in
+                self?.columnCache[std] = filtered
+            }
+        }
+    }
+
+    // MARK: - Selection & Sorting
+
+    public func setFilterText(_ text: String) {
+        guard activeTabIndex < tabs.count else { return }
+        tabs[activeTabIndex].filterText = text
+        tabs[activeTabIndex].rebuildView()
+    }
+
+    public func setSort(_ key: SortKey) {
+        guard activeTabIndex < tabs.count else { return }
+        if tabs[activeTabIndex].sortKey == key {
+            tabs[activeTabIndex].sortOrder = tabs[activeTabIndex].sortOrder.toggled
+        } else {
+            tabs[activeTabIndex].sortKey = key
+            tabs[activeTabIndex].sortOrder = (key == .size || key == .modified) ? .desc : .asc
+        }
+        tabs[activeTabIndex].rebuildView()
+    }
+
+    public func selectRow(_ row: Int, command: Bool = false, shift: Bool = false) {
+        guard activeTabIndex < tabs.count else { return }
+        if shift {
+            tabs[activeTabIndex].selectRange(row: row)
+        } else if command {
+            tabs[activeTabIndex].toggleSelect(row: row)
+        } else {
+            tabs[activeTabIndex].selectSingle(row: row)
+        }
+        syncPreviewWithFocus()
+    }
+
+    public func selectAll() {
+        guard activeTabIndex < tabs.count else { return }
+        tabs[activeTabIndex].selectedPaths = Set(tabs[activeTabIndex].filteredEntries.map(\.path))
+    }
+
+    public func moveSelection(delta: Int, extend: Bool = false) {
+        guard activeTabIndex < tabs.count else { return }
+        let count = tabs[activeTabIndex].filteredEntries.count
+        guard count > 0 else { return }
+        let nextRow: Int
+        if let cur = tabs[activeTabIndex].focusedIndex {
+            nextRow = max(0, min(count - 1, cur + delta))
+        } else {
+            nextRow = delta >= 0 ? 0 : count - 1
+        }
+        selectRow(nextRow, command: false, shift: extend)
+    }
+
+    public func activateFocusedEntry() {
+        guard let entry = currentTab?.focusedEntry else { return }
+        activateEntry(entry)
+    }
+
+    public func activateEntry(_ entry: FileEntry) {
+        if entry.isDir {
+            navigate(to: entry.path)
+        } else {
+            MacSystemActions.openDefault(entry.path)
+        }
+    }
+
+    // MARK: - File Operations
+
+    public func openNewFolderModal() {
+        newFolderDraft = "New Folder"
+        newFolderModalOpen = true
+    }
+
+    public func commitNewFolder() {
+        guard let dir = currentTab?.currentDir else { return }
+        let name = newFolderDraft
+        newFolderModalOpen = false
+        let worker = fsWorker
+        Task.detached {
+            do {
+                let created = try await worker.createFolder(named: name, in: dir)
+                await MainActor.run { [weak self] in
+                    self?.showToast("Created folder '\(created.lastPathComponent)'")
+                    self?.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Cannot create folder: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func startRename(for url: URL? = nil) {
+        guard let target = url ?? currentTab?.focusedEntry?.path else { return }
+        renameState = RenameState(target: target, draft: target.lastPathComponent)
+    }
+
+    public func commitRename() {
+        guard let state = renameState else { return }
+        renameState = nil
+        let originalURL = state.target.standardizedFileURL
+        let worker = fsWorker
+        Task.detached {
+            do {
+                let renamed = try await worker.rename(from: originalURL, to: state.draft)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if renamed != originalURL {
+                        self.pushUndoBatch(AIUndoBatch(
+                            summary: "Rename '\(originalURL.lastPathComponent)'",
+                            steps: [.moveBack(from: renamed, to: originalURL)]
+                        ))
+                    }
+                    self.showToast("Renamed to '\(renamed.lastPathComponent)' (⌘Z to undo)")
+                    self.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Rename failed: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func cancelRename() {
+        renameState = nil
+    }
+
+    public func copySelection(paths: [URL]? = nil) {
+        let targets = paths ?? selectedPathsList()
+        guard !targets.isEmpty else { return }
+        clipboard = ClipboardState(mode: .copy, paths: targets)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects(targets as [NSURL])
+        showToast("Copied \(targets.count) item(s)")
+    }
+
+    public func cutSelection(paths: [URL]? = nil) {
+        let targets = paths ?? selectedPathsList()
+        guard !targets.isEmpty else { return }
+        clipboard = ClipboardState(mode: .cut, paths: targets)
+        showToast("Cut \(targets.count) item(s)")
+    }
+
+    public func pasteHere() {
+        guard let clip = clipboard, let dest = currentTab?.currentDir else { return }
+        if clip.mode == .cut {
+            clipboard = nil
+        }
+        let worker = fsWorker
+        Task.detached {
+            do {
+                let (count, movedPairs) = try await worker.paste(mode: clip.mode, sources: clip.paths, destDir: dest)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if !movedPairs.isEmpty {
+                        let steps = movedPairs.reversed().map { AIUndoStep.moveBack(from: $0.to, to: $0.from) }
+                        self.pushUndoBatch(AIUndoBatch(summary: "Move \(movedPairs.count) item(s)", steps: steps))
+                    }
+                    let verb = clip.mode == .copy ? "Copied" : "Moved"
+                    self.showToast("\(verb) \(count) item(s)" + (movedPairs.isEmpty ? "" : " (⌘Z to undo)"))
+                    self.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Paste failed: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func dropMove(urls: [URL], into destDir: URL) {
+        let stdDest = destDir.standardizedFileURL
+        let validSources = urls.map(\.standardizedFileURL).filter { src in
+            src != stdDest && src.deletingLastPathComponent() != stdDest && !stdDest.path.hasPrefix(src.path + "/")
+        }
+        guard !validSources.isEmpty else { return }
+        let worker = fsWorker
+        Task.detached(priority: .userInitiated) {
+            do {
+                let movedPairs = try await worker.moveItems(validSources, into: stdDest)
+                await MainActor.run { [weak self] in
+                    guard let self, !movedPairs.isEmpty else { return }
+                    let steps = movedPairs.reversed().map { AIUndoStep.moveBack(from: $0.to, to: $0.from) }
+                    self.pushUndoBatch(AIUndoBatch(summary: "Move \(movedPairs.count) item(s)", steps: steps))
+                    self.showToast("Moved \(movedPairs.count) item(s) to '\(stdDest.lastPathComponent)' (⌘Z to undo)")
+                    self.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Move failed: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func pushUndoBatch(_ batch: AIUndoBatch) {
+        guard !batch.steps.isEmpty else { return }
+        aiUndoStack.append(batch)
+        if aiUndoStack.count > 30 {
+            aiUndoStack.removeFirst()
+        }
+    }
+
+    public func trashSelection(paths: [URL]? = nil) {
+        let targets = paths ?? selectedPathsList()
+        guard !targets.isEmpty else { return }
+        let worker = fsWorker
+        Task.detached {
+            do {
+                let count = try await worker.trashItems(targets)
+                await MainActor.run { [weak self] in
+                    self?.showToast("Moved \(count) item(s) to Trash")
+                    self?.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Trash failed: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func requestPermanentDelete(paths: [URL]? = nil) {
+        let targets = paths ?? selectedPathsList()
+        guard !targets.isEmpty else { return }
+        confirmPermDeletePaths = targets
+    }
+
+    public func confirmPermanentDelete() {
+        guard let targets = confirmPermDeletePaths else { return }
+        confirmPermDeletePaths = nil
+        let worker = fsWorker
+        Task.detached {
+            do {
+                let count = try await worker.permanentlyDelete(targets)
+                await MainActor.run { [weak self] in
+                    self?.showToast("Permanently deleted \(count) item(s)")
+                    self?.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Delete failed: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func showProperties(for url: URL) {
+        let worker = fsWorker
+        Task.detached {
+            do {
+                let props = try await worker.getProperties(for: url)
+                await MainActor.run { [weak self] in
+                    self?.propertiesModal = props
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Cannot read properties: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func copyPath(_ url: URL) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(url.path, forType: .string)
+        showToast("Copied path to clipboard")
+    }
+
+    public func openTerminalHere(dir: URL? = nil) {
+        let target = dir ?? currentTab?.currentDir ?? FileManager.default.homeDirectoryForCurrentUser
+        MacSystemActions.openTerminal(at: target)
+    }
+
+    public func selectedPathsList() -> [URL] {
+        guard let tab = currentTab else { return [] }
+        if !tab.selectedPaths.isEmpty {
+            return Array(tab.selectedPaths)
+        }
+        if let focused = tab.focusedEntry {
+            return [focused.path]
+        }
+        return []
+    }
+
+    // MARK: - Tags, Pins & NAS
+
+    public func tag(for url: URL) -> FinderTag? {
+        userStore.tag(for: url)
+    }
+
+    public func setTag(_ tag: FinderTag?, for paths: [URL]) {
+        guard !paths.isEmpty else { return }
+        do {
+            try userStore.setTags(paths: paths, tag: tag)
+            tagVersion &+= 1
+            if let tag {
+                showToast("Tagged \(paths.count) item(s) as \(tag.label)")
+            } else {
+                showToast("Cleared tag on \(paths.count) item(s)")
+            }
+            if let activeTag = activeTagView {
+                openTagView(activeTag)
+            }
+        } catch {
+            showToast("Cannot save tag: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    public func openTagView(_ tag: FinderTag) {
+        guard activeTabIndex < tabs.count else { return }
+        activeTagView = tag
+        let paths = userStore.paths(with: tag)
+        let tabID = tabs[activeTabIndex].id
+        let gen = tabs[activeTabIndex].resetForLoad()
+        let worker = fsWorker
+        Task.detached {
+            let entries = await worker.listEntries(for: paths)
+            await MainActor.run { [weak self] in
+                guard let self,
+                      let idx = self.tabs.firstIndex(where: { $0.id == tabID }),
+                      self.tabs[idx].loadGen == gen else { return }
+                self.tabs[idx].entries = entries
+                self.tabs[idx].loading = false
+                self.tabs[idx].rebuildView()
+            }
+        }
+    }
+
+    public func togglePin(_ url: URL) {
+        do {
+            let pinned = try userStore.togglePin(url)
+            pinnedFolders = userStore.pinnedFolders
+            showToast(pinned ? "Pinned '\(url.lastPathComponent)' to Favorites" : "Unpinned '\(url.lastPathComponent)'")
+        } catch {
+            showToast("Cannot update pin: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    public func isPinned(_ url: URL) -> Bool {
+        userStore.isPinned(url)
+    }
+
+    public func openConnectNASModal() {
+        nasLabelDraft = ""
+        nasAddressDraft = "smb://"
+        connectNASModalOpen = true
+    }
+
+    public func commitConnectNAS() {
+        switch normalizeSMBAddress(nasAddressDraft) {
+        case .success(let smb):
+            let label = nasLabelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalLabel = label.isEmpty ? smb.replacingOccurrences(of: "smb://", with: "") : label
+            try? userStore.addNetworkLocation(label: finalLabel, address: smb)
+            networkLocations = userStore.networkLocations
+            connectNASModalOpen = false
+            MacSystemActions.openSMBAddress(smb)
+            showToast("Connecting to \(smb)…")
+        case .failure(let err):
+            showToast(err, isError: true)
+        }
+    }
+
+    public func removeNetworkLocation(_ address: String) {
+        try? userStore.removeNetworkLocation(address: address)
+        networkLocations = userStore.networkLocations
+    }
+
+    // MARK: - Preview & Quick Look
+
+    public func clearPreview() {
+        previewTask?.cancel()
+        aiSummaryTask?.cancel()
+        previewTargetURL = nil
+        previewPayload = .none
+        aiPreviewSummary = nil
+        aiPreviewLoading = false
+    }
+
+    public func syncPreviewWithFocus() {
+        guard let entry = currentTab?.focusedEntry else {
+            clearPreview()
+            return
+        }
+        NativeQuickLookController.shared.updateIfVisible(for: [entry.path])
+        if showPreviewPane || quickLookOpen {
+            requestPreview(for: entry.path)
+        }
+    }
+
+    public func toggleQuickLook() {
+        if quickLookOpen {
+            quickLookOpen = false
+            return
+        }
+        guard let entry = currentTab?.focusedEntry else { return }
+        quickLookOpen = true
+        requestPreview(for: entry.path)
+    }
+
+    public func openNativeQuickLook() {
+        let targets = selectedPathsList()
+        guard !targets.isEmpty else { return }
+        quickLookOpen = false
+        NativeQuickLookController.shared.toggle(for: targets)
+    }
+
+    public func requestPreview(for url: URL) {
+        let std = url.standardizedFileURL
+        if previewTargetURL == std, case .loading = previewPayload { return }
+        previewTargetURL = std
+        previewShowSource = false
+        previewImageZoom = 1.0
+        previewGen &+= 1
+        let gen = previewGen
+        previewPayload = .loading(std)
+        aiPreviewSummary = nil
+        aiPreviewLoading = false
+        aiSummaryTask?.cancel()
+        previewTask?.cancel()
+        let engine = previewEngine
+        previewTask = Task.detached(priority: .userInitiated) {
+            let payload = await engine.loadPreview(for: std)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.previewGen == gen else { return }
+                self.previewPayload = payload
+            }
+        }
+    }
+
+    // MARK: - Everything-Style Global Search
+
+    private func startBackgroundIndexer() {
+        let indexer = searchIndexer
+        let onProgress: @Sendable (Int) -> Void = { [weak self] partialCount in
+            Task { @MainActor in
+                self?.indexedCount = partialCount
+            }
+        }
+        Task.detached(priority: .utility) { [weak self] in
+            let count = await indexer.buildIndex(onProgress: onProgress)
+            await MainActor.run { [weak self] in
+                self?.indexedCount = count
+                self?.indexMode = .hybridReady
+            }
+        }
+    }
+
+    public func openSearchOverlay() {
+        searchOverlayOpen = true
+        searchSelectedIndex = 0
+        if !searchQuery.isEmpty {
+            runGlobalSearch(searchQuery)
+        }
+    }
+
+    public func closeSearchOverlay() {
+        searchOverlayOpen = false
+    }
+
+    public func setSearchMode(_ mode: GlobalSearchMode) {
+        searchMode = mode
+        searchSelectedIndex = 0
+        runGlobalSearch(searchQuery)
+    }
+
+    public func runGlobalSearch(_ query: String) {
+        searchQuery = query
+        searchSelectedIndex = 0
+        searchTask?.cancel()
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            searchResults = []
+            contentSearchResults = []
+            searchElapsedMs = 0
+            return
+        }
+
+        switch searchMode {
+        case .filename:
+            let indexer = searchIndexer
+            searchTask = Task.detached(priority: .userInitiated) {
+                let (results, elapsed) = await indexer.search(query: trimmed, limit: 120)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.searchQuery == query, self.searchMode == .filename else { return }
+                    self.searchResults = results
+                    self.searchElapsedMs = elapsed
+                    self.searchSelectedIndex = 0
+                }
+            }
+        case .content:
+            guard let dir = currentTab?.currentDir else { return }
+            let engine = contentSearch
+            searchTask = Task.detached(priority: .userInitiated) {
+                let (hits, elapsed) = await engine.search(query: trimmed, in: dir, limit: 120)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.searchQuery == query, self.searchMode == .content else { return }
+                    self.contentSearchResults = hits
+                    self.searchElapsedMs = elapsed
+                    self.searchSelectedIndex = 0
+                }
+            }
+        }
+    }
+
+    public func jumpToContentHit(_ hit: ContentSearchHit) {
+        searchOverlayOpen = false
+        navigate(to: hit.url.deletingLastPathComponent(), selectAfterLoad: hit.url)
+    }
+
+    public func detectLocalAIModels() {
+        detectingLocalAI = true
+        let assistant = aiAssistant
+        Task.detached(priority: .userInitiated) {
+            let found = await assistant.discoverLocalModels()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.detectingLocalAI = false
+                self.discoveredLocalModels = found
+                if let first = found.first {
+                    self.aiConfig.provider = .localOpenAI
+                    self.aiConfig.localEndpoint = first.endpoint
+                    self.aiConfig.localModel = first.model
+                    self.showToast("Found \(found.count) local model(s) (\(first.runtimeLabel))")
+                } else {
+                    self.showToast("No local LLM servers detected on ports 11434/1234/8080/8000", isError: false)
+                }
+            }
+        }
+    }
+
+    public func jumpToSearchResult(_ item: SearchResultItem) {
+        searchOverlayOpen = false
+        if item.isDir {
+            navigate(to: item.url)
+        } else {
+            navigate(to: item.url.deletingLastPathComponent(), selectAfterLoad: item.url)
+        }
+    }
+
+    // MARK: - AI Assistant (Plan -> Preview Diff -> Apply -> Undo)
+
+    public func openAIModal() {
+        aiError = nil
+        aiModalOpen = true
+    }
+
+    public func closeAIModal() {
+        aiTask?.cancel()
+        aiBusy = false
+        aiModalOpen = false
+    }
+
+    public func saveAISettings() {
+        AIConfigStore.save(aiConfig)
+        AIKeychain.saveGeminiAPIKey(aiGeminiKeyDraft)
+        aiSettingsOpen = false
+        showToast("Saved AI settings (\(aiConfig.provider.shortLabel))")
+    }
+
+    public func requestAIPlan(preset: String? = nil) {
+        if let preset {
+            aiPrompt = preset
+        }
+        let instruction = aiPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !instruction.isEmpty, let tab = currentTab else { return }
+
+        aiTask?.cancel()
+        aiBusy = true
+        aiError = nil
+        aiPlan = nil
+
+        let assistant = aiAssistant
+        let dir = tab.currentDir
+        let entries = tab.filteredEntries
+        let selectedFile = tab.focusedEntry?.path
+        let config = aiConfig
+        let apiKey = AIKeychain.loadGeminiAPIKey()
+
+        aiTask = Task.detached(priority: .userInitiated) {
+            do {
+                let plan = try await assistant.generateFilePlan(
+                    instruction: instruction,
+                    baseDir: dir,
+                    entries: entries,
+                    selectedFile: selectedFile,
+                    config: config,
+                    apiKey: apiKey
+                )
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.aiBusy = false
+                    if let viewAction = plan.viewAction {
+                        self.executeAIViewAction(viewAction)
+                        self.aiModalOpen = false
+                        self.aiPlan = nil
+                    } else {
+                        self.aiPlan = plan
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    self?.aiBusy = false
+                    self?.aiError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    public func executeAIViewAction(_ action: AIViewAction) {
+        guard activeTabIndex < tabs.count else { return }
+        switch action {
+        case .filter(let term):
+            setFilterText(term)
+            showToast("Filtered by \"\(term)\"")
+        case .sort(let key, let order):
+            tabs[activeTabIndex].sortKey = key
+            tabs[activeTabIndex].sortOrder = order
+            tabs[activeTabIndex].rebuildView()
+            showToast("Sorted by \(key.rawValue.capitalized) (\(order == .asc ? "Asc" : "Desc"))")
+        case .selectMatching(let term):
+            let lower = term.lowercased()
+            let matched = tabs[activeTabIndex].filteredEntries.filter {
+                $0.nameLower.contains(lower) || $0.extensionLower == lower
+            }
+            tabs[activeTabIndex].selectedPaths = Set(matched.map(\.path))
+            showToast("Selected \(matched.count) item(s) matching \"\(term)\"")
+        case .previewFile(let name):
+            if let row = tabs[activeTabIndex].filteredEntries.firstIndex(where: { $0.name == name }) {
+                selectRow(row)
+                showPreviewPane = true
+                syncPreviewWithFocus()
+                showToast("Previewing \"\(name)\"")
+            }
+        }
+    }
+
+    public func toggleAIPlannedOp(id: UUID) {
+        guard var plan = aiPlan,
+              let idx = plan.operations.firstIndex(where: { $0.id == id }),
+              plan.operations[idx].isValid else { return }
+        plan.operations[idx].enabled.toggle()
+        aiPlan = plan
+    }
+
+    public func applyAIPlan() {
+        guard let plan = aiPlan, plan.enabledValidCount > 0 else { return }
+        aiBusy = true
+        aiError = nil
+        let assistant = aiAssistant
+
+        Task.detached(priority: .userInitiated) {
+            do {
+                let (count, undoBatch) = try await assistant.executePlan(plan)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.aiBusy = false
+                    self.aiModalOpen = false
+                    self.aiPlan = nil
+                    if !undoBatch.steps.isEmpty {
+                        self.aiUndoStack.append(undoBatch)
+                        if self.aiUndoStack.count > 20 {
+                            self.aiUndoStack.removeFirst()
+                        }
+                    }
+                    self.showToast("AI applied \(count) change(s) — press ⌘Z to undo")
+                    self.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.aiBusy = false
+                    self?.aiError = "Execution error: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    public func undoLastAIBatch() {
+        guard let batch = aiUndoStack.popLast() else {
+            showToast("Nothing to undo", isError: false)
+            return
+        }
+        let assistant = aiAssistant
+        Task.detached(priority: .userInitiated) {
+            do {
+                let count = try await assistant.undoBatch(batch)
+                await MainActor.run { [weak self] in
+                    self?.showToast("Undid \(count) AI change(s)")
+                    self?.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Undo failed: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func summarizeCurrentPreview() {
+        guard let url = previewTargetURL else { return }
+        aiSummaryTask?.cancel()
+        aiPreviewLoading = true
+        aiPreviewSummary = nil
+
+        let assistant = aiAssistant
+        let config = aiConfig
+        let apiKey = AIKeychain.loadGeminiAPIKey()
+
+        aiSummaryTask = Task.detached(priority: .userInitiated) {
+            do {
+                let summary = try await assistant.summarizeFile(
+                    url: url,
+                    question: nil,
+                    config: config,
+                    apiKey: apiKey
+                )
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.previewTargetURL == url else { return }
+                    self.aiPreviewLoading = false
+                    self.aiPreviewSummary = summary
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.previewTargetURL == url else { return }
+                    self.aiPreviewLoading = false
+                    self.aiPreviewSummary = "Error: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+}

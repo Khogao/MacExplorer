@@ -1,0 +1,307 @@
+import Foundation
+import AppKit
+
+public actor FileSystemWorker {
+    public init() {}
+
+    public func listDirectory(at url: URL) throws -> [FileEntry] {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [
+            .isDirectoryKey,
+            .isPackageKey,
+            .fileSizeKey,
+            .contentModificationDateKey,
+            .isHiddenKey,
+            .tagNamesKey,
+            .nameKey,
+        ]
+        let urls = try fm.contentsOfDirectory(
+            at: url,
+            includingPropertiesForKeys: keys,
+            options: []
+        )
+        var results: [FileEntry] = []
+        results.reserveCapacity(urls.count)
+
+        for itemURL in urls {
+            let values = try? itemURL.resourceValues(forKeys: Set(keys))
+            let name = values?.name ?? itemURL.lastPathComponent
+            let isPackage = values?.isPackage ?? false
+            let rawIsDir = values?.isDirectory ?? false
+            let isDir = rawIsDir && !isPackage
+            let extLower = isDir ? "" : itemURL.pathExtension.lowercased()
+            let kind: FileKind = isPackage ? .executable : classifyFile(isDir: isDir, extLower: extLower)
+            let size = isDir ? 0 : UInt64(max(0, values?.fileSize ?? 0))
+            let modified = values?.contentModificationDate
+            let isHidden = (values?.isHidden ?? false) || name.hasPrefix(".")
+            let nativeTag = values?.tagNames.flatMap { FinderTag.fromNativeTagNames($0) }
+
+            results.append(FileEntry(
+                name: name,
+                path: itemURL.standardizedFileURL,
+                isDir: isDir,
+                size: size,
+                modified: modified,
+                extensionLower: extLower,
+                kind: kind,
+                isHidden: isHidden,
+                nativeTag: nativeTag
+            ))
+        }
+        return results
+    }
+
+    public func listEntries(for paths: [URL]) -> [FileEntry] {
+        let keys: Set<URLResourceKey> = [
+            .isDirectoryKey,
+            .isPackageKey,
+            .fileSizeKey,
+            .contentModificationDateKey,
+            .isHiddenKey,
+            .tagNamesKey,
+            .nameKey,
+        ]
+        var results: [FileEntry] = []
+        let fm = FileManager.default
+        for itemURL in paths {
+            guard fm.fileExists(atPath: itemURL.path) else { continue }
+            let values = try? itemURL.resourceValues(forKeys: keys)
+            let name = values?.name ?? itemURL.lastPathComponent
+            let isPackage = values?.isPackage ?? false
+            let isDir = (values?.isDirectory ?? false) && !isPackage
+            let extLower = isDir ? "" : itemURL.pathExtension.lowercased()
+            let kind: FileKind = isPackage ? .executable : classifyFile(isDir: isDir, extLower: extLower)
+            let size = isDir ? 0 : UInt64(max(0, values?.fileSize ?? 0))
+            let modified = values?.contentModificationDate
+            let isHidden = (values?.isHidden ?? false) || name.hasPrefix(".")
+            let nativeTag = values?.tagNames.flatMap { FinderTag.fromNativeTagNames($0) }
+
+            results.append(FileEntry(
+                name: name,
+                path: itemURL.standardizedFileURL,
+                isDir: isDir,
+                size: size,
+                modified: modified,
+                extensionLower: extLower,
+                kind: kind,
+                isHidden: isHidden,
+                nativeTag: nativeTag
+            ))
+        }
+        return results
+    }
+
+    public func listVolumes() -> [DriveInfo] {
+        let keys: [URLResourceKey] = [
+            .volumeNameKey,
+            .volumeTotalCapacityKey,
+            .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityKey,
+            .volumeLocalizedFormatDescriptionKey,
+            .volumeIsLocalKey,
+            .volumeIsRemovableKey,
+            .volumeIsEjectableKey,
+        ]
+        guard let urls = FileManager.default.mountedVolumeURLs(
+            includingResourceValuesForKeys: keys,
+            options: [.skipHiddenVolumes]
+        ) else {
+            return []
+        }
+
+        var drives: [DriveInfo] = []
+        for url in urls {
+            let values = try? url.resourceValues(forKeys: Set(keys))
+            let name = values?.volumeName ?? url.lastPathComponent
+            let total = UInt64(max(0, values?.volumeTotalCapacity ?? 0))
+            let freeImportant = values?.volumeAvailableCapacityForImportantUsage
+            let freeStd = values?.volumeAvailableCapacity.map { Int64($0) }
+            let free = UInt64(max(0, freeImportant ?? freeStd ?? 0))
+            let rawFormat = values?.volumeLocalizedFormatDescription ?? "APFS"
+            let formatShort: String
+            if rawFormat.localizedCaseInsensitiveContains("APFS") {
+                formatShort = "APFS"
+            } else if rawFormat.localizedCaseInsensitiveContains("SMB") {
+                formatShort = "SMB"
+            } else if rawFormat.localizedCaseInsensitiveContains("ExFAT") {
+                formatShort = "ExFAT"
+            } else if rawFormat.localizedCaseInsensitiveContains("NTFS") {
+                formatShort = "NTFS"
+            } else if rawFormat.localizedCaseInsensitiveContains("HFS") {
+                formatShort = "HFS+"
+            } else {
+                formatShort = String(rawFormat.prefix(8))
+            }
+            let isLocal = values?.volumeIsLocal ?? true
+            let isRemovable = (values?.volumeIsRemovable ?? false) || (values?.volumeIsEjectable ?? false)
+            drives.append(DriveInfo(
+                name: name.isEmpty ? url.path : name,
+                root: url.standardizedFileURL,
+                formatName: formatShort,
+                totalBytes: total,
+                freeBytes: free,
+                isNetwork: !isLocal,
+                isRemovable: isRemovable
+            ))
+        }
+        return drives
+    }
+
+    public func createFolder(named rawName: String, in directory: URL) throws -> URL {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else {
+            throw "Invalid folder name"
+        }
+        let target = directory.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        return target.standardizedFileURL
+    }
+
+    public func rename(from source: URL, to rawNewName: String) throws -> URL {
+        let newName = rawNewName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !newName.isEmpty, !newName.contains("/"), newName != ".", newName != ".." else {
+            throw "Invalid file name"
+        }
+        let dest = source.deletingLastPathComponent().appendingPathComponent(newName)
+        if source.standardizedFileURL == dest.standardizedFileURL {
+            return dest
+        }
+        try FileManager.default.moveItem(at: source, to: dest)
+        return dest.standardizedFileURL
+    }
+
+    public func paste(mode: ClipboardMode, sources: [URL], destDir: URL) throws -> (count: Int, movedPairs: [(from: URL, to: URL)]) {
+        let fm = FileManager.default
+        var completed = 0
+        var movedPairs: [(from: URL, to: URL)] = []
+        for src in sources {
+            guard fm.fileExists(atPath: src.path) else { continue }
+            var target = destDir.appendingPathComponent(src.lastPathComponent)
+            if target.standardizedFileURL == src.standardizedFileURL {
+                if mode == .cut {
+                    continue
+                }
+                target = uniqueDestinationURL(for: target)
+            } else if fm.fileExists(atPath: target.path) {
+                target = uniqueDestinationURL(for: target)
+            }
+
+            switch mode {
+            case .copy:
+                try fm.copyItem(at: src, to: target)
+            case .cut:
+                try fm.moveItem(at: src, to: target)
+                movedPairs.append((from: src.standardizedFileURL, to: target.standardizedFileURL))
+            }
+            completed += 1
+        }
+        return (completed, movedPairs)
+    }
+
+    public func moveItems(_ sources: [URL], into destDir: URL) throws -> [(from: URL, to: URL)] {
+        let result = try paste(mode: .cut, sources: sources, destDir: destDir)
+        return result.movedPairs
+    }
+
+    public func trashItems(_ paths: [URL]) throws -> Int {
+        let fm = FileManager.default
+        var count = 0
+        for url in paths {
+            guard fm.fileExists(atPath: url.path) else { continue }
+            try fm.trashItem(at: url, resultingItemURL: nil)
+            count += 1
+        }
+        return count
+    }
+
+    public func permanentlyDelete(_ paths: [URL]) throws -> Int {
+        let fm = FileManager.default
+        var count = 0
+        for url in paths {
+            guard fm.fileExists(atPath: url.path) else { continue }
+            try fm.removeItem(at: url)
+            count += 1
+        }
+        return count
+    }
+
+    public func getProperties(for url: URL) throws -> FileProperties {
+        let fm = FileManager.default
+        let attrs = try fm.attributesOfItem(atPath: url.path)
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isHiddenKey])
+        let isPackage = values?.isPackage ?? false
+        let isDir = (values?.isDirectory ?? false) && !isPackage
+        let extLower = isDir ? "" : url.pathExtension.lowercased()
+        let kind = isPackage ? FileKind.executable : classifyFile(isDir: isDir, extLower: extLower)
+        let sizeBytes = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        let created = attrs[.creationDate] as? Date
+        let modified = attrs[.modificationDate] as? Date
+        let posix = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        let perms = String(format: "%03o", posix)
+        let isHidden = (values?.isHidden ?? false) || url.lastPathComponent.hasPrefix(".")
+
+        var itemCount: Int?
+        if isDir {
+            itemCount = (try? fm.contentsOfDirectory(atPath: url.path))?.count
+        }
+
+        return FileProperties(
+            name: url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent,
+            path: url.standardizedFileURL,
+            kindLabel: kind.label,
+            isDir: isDir,
+            sizeBytes: sizeBytes,
+            itemCount: itemCount,
+            created: created,
+            modified: modified,
+            permissionsOctal: perms,
+            isHidden: isHidden
+        )
+    }
+
+    private func uniqueDestinationURL(for target: URL) -> URL {
+        let fm = FileManager.default
+        let dir = target.deletingLastPathComponent()
+        let ext = target.pathExtension
+        let stem = ext.isEmpty ? target.lastPathComponent : target.deletingPathExtension().lastPathComponent
+
+        for idx in 1...999 {
+            let suffix = idx == 1 ? " copy" : " copy \(idx)"
+            let candidateName = ext.isEmpty ? "\(stem)\(suffix)" : "\(stem)\(suffix).\(ext)"
+            let candidate = dir.appendingPathComponent(candidateName)
+            if !fm.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        return dir.appendingPathComponent("\(stem)-\(UUID().uuidString.prefix(6))")
+    }
+}
+
+public enum MacSystemActions {
+    public static func openDefault(_ url: URL) {
+        NSWorkspace.shared.open(url)
+    }
+
+    public static func revealInFinder(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+
+    public static func openTerminal(at directory: URL) {
+        let dir = directory.hasDirectoryPath ? directory : directory.deletingLastPathComponent()
+        // Prefer iTerm if installed, otherwise macOS Terminal.app
+        let fm = FileManager.default
+        let itermPath = "/Applications/iTerm.app"
+        let terminalAppURL = fm.fileExists(atPath: itermPath)
+            ? URL(fileURLWithPath: itermPath)
+            : URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+
+        let config = NSWorkspace.OpenConfiguration()
+        NSWorkspace.shared.open([dir], withApplicationAt: terminalAppURL, configuration: config)
+    }
+
+    public static func openSMBAddress(_ address: String) {
+        guard let url = URL(string: address) else { return }
+        NSWorkspace.shared.open(url)
+    }
+}

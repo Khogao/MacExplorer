@@ -1,0 +1,235 @@
+import SwiftUI
+import AppKit
+
+public enum ThemeMode: String, CaseIterable, Sendable {
+    case system
+    case light
+    case dark
+
+    public var next: ThemeMode {
+        switch self {
+        case .system: return .dark
+        case .dark: return .light
+        case .light: return .system
+        }
+    }
+
+    public var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .system: return "Auto (macOS)"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    public var sfSymbol: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max"
+        case .dark: return "moon.fill"
+        }
+    }
+}
+
+/// 100% Native macOS 27 semantic color palette — dynamically adapts to
+/// macOS System Appearance (Light / Dark), User Accent Color, Wallpaper Tinting, and Increased Contrast.
+public struct Palette: Sendable {
+    public let bgCanvas: Color
+    public let bgSidebar: Color
+    public let bgToolbar: Color
+    public let bgCard: Color
+    public let bgHover: Color
+    public let bgSelected: Color
+    public let border: Color
+    public let borderControl: Color
+    public let imageOutline: Color
+    public let textPrimary: Color
+    public let textSecondary: Color
+    public let textMuted: Color
+    public let accent: Color
+    public let folder: Color
+    public let code: Color
+    public let image: Color
+    public let markdown: Color
+    public let archive: Color
+    public let document: Color
+    public let media: Color
+    public let executable: Color
+    public let success: Color
+    public let warning: Color
+    public let danger: Color
+
+    public static func forMode(_ mode: ThemeMode) -> Palette {
+        Palette(
+            bgCanvas: Color(nsColor: .textBackgroundColor),
+            bgSidebar: Color.clear,
+            bgToolbar: Color(nsColor: .windowBackgroundColor).opacity(0.75),
+            bgCard: Color(nsColor: .controlBackgroundColor),
+            bgHover: Color(nsColor: .unemphasizedSelectedContentBackgroundColor).opacity(0.55),
+            bgSelected: Color.accentColor.opacity(0.18),
+            border: Color(nsColor: .separatorColor),
+            borderControl: Color(nsColor: .separatorColor),
+            imageOutline: Color(nsColor: .separatorColor).opacity(0.7),
+            textPrimary: Color(nsColor: .labelColor),
+            textSecondary: Color(nsColor: .secondaryLabelColor),
+            textMuted: Color(nsColor: .tertiaryLabelColor),
+            accent: Color.accentColor,
+            folder: Color(nsColor: .systemCyan),
+            code: Color(nsColor: .systemTeal),
+            image: Color(nsColor: .systemPink),
+            markdown: Color(nsColor: .systemIndigo),
+            archive: Color(nsColor: .systemOrange),
+            document: Color(nsColor: .systemBlue),
+            media: Color(nsColor: .systemPurple),
+            executable: Color(nsColor: .secondaryLabelColor),
+            success: Color(nsColor: .systemGreen),
+            warning: Color(nsColor: .systemOrange),
+            danger: Color(nsColor: .systemRed)
+        )
+    }
+
+    public func color(for kind: FileKind) -> Color {
+        switch kind {
+        case .directory: return folder
+        case .image: return image
+        case .code: return code
+        case .markdown: return markdown
+        case .archive: return archive
+        case .document: return document
+        case .audio, .video: return media
+        case .executable: return executable
+        case .other: return textSecondary
+        }
+    }
+}
+
+/// Native macOS 27 typography (SF Pro + SF Mono) snapped to a disciplined 5-step scale (CR-102).
+public enum AppFonts {
+    public static func registerBundledFonts() {
+        // Native macOS SF Pro & SF Mono are system-provided and optically tuned for Retina displays & SF Symbols.
+    }
+
+    /// 5-step UI scale: 10 (caption), 11 (footnote), 13 (body), 15 (headline), 17 (title)
+    public static let captionSize: CGFloat = 10
+    public static let footnoteSize: CGFloat = 11
+    public static let bodySize: CGFloat = 13
+    public static let headlineSize: CGFloat = 15
+    public static let titleSize: CGFloat = 17
+
+    public static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        let snapped: CGFloat
+        switch size {
+        case ..<10.75: snapped = captionSize
+        case ..<12.0: snapped = footnoteSize
+        case ..<14.25: snapped = bodySize
+        case ..<16.25: snapped = headlineSize
+        default: snapped = titleSize
+        }
+        return .system(size: snapped, weight: weight, design: .default)
+    }
+
+    public static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        let snapped: CGFloat
+        switch size {
+        case ..<10.5: snapped = captionSize
+        case ..<12.0: snapped = footnoteSize
+        default: snapped = bodySize
+        }
+        return .system(size: snapped, weight: weight, design: .monospaced).monospacedDigit()
+    }
+}
+
+/// 4-step concentric macOS 27 corner radius system (CR-403).
+public enum AppRadius {
+    public static let chip: CGFloat = 4
+    public static let control: CGFloat = 6
+    public static let card: CGFloat = 10
+    public static let modal: CGFloat = 16
+}
+
+// MARK: - macOS 27 Liquid Glass & Vibrancy Surfaces
+
+public struct SidebarVibrancyBackground: NSViewRepresentable {
+    public init() {}
+
+    public func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    public func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = .sidebar
+        nsView.blendingMode = .behindWindow
+    }
+}
+
+public struct AdaptiveGlassGroup<Content: View>: View {
+    let spacing: CGFloat
+    let content: Content
+
+    public init(spacing: CGFloat = 8, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    public var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content
+            }
+        } else {
+            content
+        }
+    }
+}
+
+public extension View {
+    @ViewBuilder
+    func liquidGlassCapsule(interactive: Bool = true, tint: Color? = nil) -> some View {
+        if #available(macOS 26.0, *) {
+            if let tint {
+                self.glassEffect(
+                    interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
+                    in: .capsule
+                )
+            } else {
+                self.glassEffect(
+                    interactive ? .regular.interactive() : .regular,
+                    in: .capsule
+                )
+            }
+        } else {
+            self
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color(nsColor: .separatorColor), lineWidth: 0.75))
+        }
+    }
+
+    @ViewBuilder
+    func liquidGlassRounded(_ radius: CGFloat = 12, interactive: Bool = false) -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(
+                interactive ? .regular.interactive() : .regular,
+                in: RoundedRectangle(cornerRadius: radius, style: .continuous)
+            )
+        } else {
+            self
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .stroke(Color(nsColor: .separatorColor), lineWidth: 0.75)
+                )
+        }
+    }
+}

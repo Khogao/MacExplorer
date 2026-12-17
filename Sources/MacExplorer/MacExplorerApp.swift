@@ -1,0 +1,236 @@
+import SwiftUI
+import AppKit
+
+@main
+struct MacExplorerApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @StateObject private var vm = ExplorerViewModel()
+
+    init() {
+        AppFonts.registerBundledFonts()
+    }
+
+    var body: some Scene {
+        WindowGroup("MacExplorer") {
+            MainWindowView(vm: vm)
+                .frame(minWidth: 960, minHeight: 620)
+                .onAppear {
+                    KeyboardRouter.shared.attach(viewModel: vm)
+                }
+        }
+        .windowStyle(.titleBar)
+        .defaultSize(width: 1320, height: 840)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Tab") { vm.openNewTab() }
+                    .keyboardShortcut("t", modifiers: .command)
+                Button("Close Tab") { vm.closeActiveTab() }
+                    .keyboardShortcut("w", modifiers: .command)
+                Divider()
+                Button("New Folder") { vm.openNewFolderModal() }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+            }
+
+            CommandMenu("Navigate") {
+                Button("Instant Everything Search") { vm.openSearchOverlay() }
+                    .keyboardShortcut("k", modifiers: .command)
+                Button("AI File Assistant") { vm.openAIModal() }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+                Button("AI File Assistant (Alt)") { vm.openAIModal() }
+                    .keyboardShortcut("i", modifiers: .command)
+                Button("AI Provider Settings…") { vm.aiSettingsOpen = true }
+                Button("Edit Path Bar") { vm.startEditingAddress() }
+                    .keyboardShortcut("l", modifiers: .command)
+                Divider()
+                Button("Back") { vm.goBack() }
+                    .keyboardShortcut("[", modifiers: .command)
+                Button("Forward") { vm.goForward() }
+                    .keyboardShortcut("]", modifiers: .command)
+                Button("Enclosing Folder") { vm.goUp() }
+                    .keyboardShortcut(.upArrow, modifiers: .command)
+                Button("Reload") { vm.reload() }
+                    .keyboardShortcut("r", modifiers: .command)
+                Divider()
+                Button("Open Terminal Here") { vm.openTerminalHere() }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
+            }
+
+            CommandMenu("View") {
+                Button("List View") { vm.setViewMode(.details) }
+                    .keyboardShortcut("1", modifiers: .command)
+                Button("Grid View") { vm.setViewMode(.grid) }
+                    .keyboardShortcut("2", modifiers: .command)
+                Button("Columns View") { vm.setViewMode(.columns) }
+                    .keyboardShortcut("3", modifiers: .command)
+                Divider()
+                Button("Toggle Sidebar") { vm.toggleSidebar() }
+                    .keyboardShortcut("s", modifiers: [.command, .option])
+                Button("Toggle Preview Pane") { vm.togglePreviewPane() }
+                    .keyboardShortcut("p", modifiers: .option)
+                Button("Toggle Hidden Files") { vm.toggleHiddenFiles() }
+                    .keyboardShortcut(".", modifiers: [.command, .shift])
+                Button("Toggle Dark / Light Theme") { vm.toggleTheme() }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
+            }
+
+            CommandMenu("File Actions") {
+                Button("Undo Last File Action") { vm.undoLastAIBatch() }
+                    .keyboardShortcut("z", modifiers: .command)
+                Divider()
+                Button("Copy") { vm.copySelection() }
+                    .keyboardShortcut("c", modifiers: .command)
+                Button("Cut") { vm.cutSelection() }
+                    .keyboardShortcut("x", modifiers: .command)
+                Button("Paste") { vm.pasteHere() }
+                    .keyboardShortcut("v", modifiers: .command)
+                Button("Select All") { vm.selectAll() }
+                    .keyboardShortcut("a", modifiers: .command)
+                Divider()
+                Button("Rename") { vm.startRename() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                Button("Move to Trash") { vm.trashSelection() }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                Button("Delete Permanently…") { vm.requestPermanentDelete() }
+                    .keyboardShortcut(.delete, modifiers: [.command, .option])
+            }
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+}
+
+/// Handles Space (Quick Look), Up/Down arrows (including inside Search Overlay & live Quick Look),
+/// Return (open), F2 (rename), and Escape without fighting active TextFields.
+@MainActor
+final class KeyboardRouter {
+    static let shared = KeyboardRouter()
+    private weak var vm: ExplorerViewModel?
+    private var monitor: Any?
+
+    func attach(viewModel: ExplorerViewModel) {
+        self.vm = viewModel
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            return self.handle(event: event)
+        }
+    }
+
+    private func handle(event: NSEvent) -> NSEvent? {
+        guard let vm else { return event }
+        let keyCode = event.keyCode
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+        // Escape always dismisses overlays/modals
+        if keyCode == 53 {
+            if vm.aiSettingsOpen {
+                vm.aiSettingsOpen = false
+                return nil
+            }
+            if vm.aiModalOpen {
+                vm.closeAIModal()
+                return nil
+            }
+            if vm.searchOverlayOpen {
+                vm.closeSearchOverlay()
+                return nil
+            }
+            if vm.quickLookOpen {
+                vm.quickLookOpen = false
+                return nil
+            }
+            if vm.editingAddress {
+                vm.editingAddress = false
+                return nil
+            }
+            if vm.renameState != nil {
+                vm.cancelRename()
+                return nil
+            }
+            if vm.newFolderModalOpen {
+                vm.newFolderModalOpen = false
+                return nil
+            }
+            if vm.connectNASModalOpen {
+                vm.connectNASModalOpen = false
+                return nil
+            }
+            if vm.confirmPermDeletePaths != nil {
+                vm.confirmPermDeletePaths = nil
+                return nil
+            }
+            if vm.propertiesModal != nil {
+                vm.propertiesModal = nil
+                return nil
+            }
+            return event
+        }
+
+        // Up/Down navigation inside Instant Search Overlay
+        if vm.searchOverlayOpen {
+            let resultCount = vm.searchMode == .filename ? vm.searchResults.count : vm.contentSearchResults.count
+            if keyCode == 125 { // Down
+                if resultCount > 0 {
+                    vm.searchSelectedIndex = min(resultCount - 1, vm.searchSelectedIndex + 1)
+                }
+                return nil
+            }
+            if keyCode == 126 { // Up
+                if vm.searchSelectedIndex > 0 {
+                    vm.searchSelectedIndex -= 1
+                }
+                return nil
+            }
+            return event
+        }
+
+        // Do not intercept typing when a text input is focused
+        if let firstResponder = NSApp.keyWindow?.firstResponder,
+           firstResponder is NSTextView || firstResponder is NSTextField {
+            return event
+        }
+
+        // Ignore modified shortcuts (handled by menu commands)
+        if mods.contains(.command) || mods.contains(.control) {
+            return event
+        }
+
+        switch keyCode {
+        case 49: // Space -> Quick Look
+            vm.toggleQuickLook()
+            return nil
+        case 125: // Down arrow (also live-updates Quick Look!)
+            vm.moveSelection(delta: 1, extend: mods.contains(.shift))
+            return nil
+        case 126: // Up arrow
+            vm.moveSelection(delta: -1, extend: mods.contains(.shift))
+            return nil
+        case 36: // Return -> Open
+            if !vm.quickLookOpen {
+                vm.activateFocusedEntry()
+                return nil
+            }
+        case 120: // F2 -> Rename
+            vm.startRename()
+            return nil
+        case 51: // Backspace -> Go Up
+            if mods.isEmpty {
+                vm.goUp()
+                return nil
+            }
+        default:
+            break
+        }
+
+        return event
+    }
+}

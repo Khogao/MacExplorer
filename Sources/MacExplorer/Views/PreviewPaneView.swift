@@ -1,0 +1,745 @@
+import SwiftUI
+import AppKit
+
+public struct PreviewPaneView: View {
+    @ObservedObject var vm: ExplorerViewModel
+    let isModal: Bool
+
+    public init(vm: ExplorerViewModel, isModal: Bool = false) {
+        self.vm = vm
+        self.isModal = isModal
+    }
+
+    public var body: some View {
+        let p = vm.palette
+        VStack(alignment: .leading, spacing: 0) {
+            // Header
+            HStack(spacing: 8) {
+                Text(isModal ? "QUICK LOOK" : "PREVIEW")
+                    .font(AppFonts.ui(10.5, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(p.accent)
+
+                if let url = vm.previewTargetURL {
+                    Text(url.lastPathComponent)
+                        .font(AppFonts.ui(12.5, weight: .semibold))
+                        .foregroundStyle(p.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer()
+
+                if let url = vm.previewTargetURL {
+                    if vm.previewPayload.supportsSourceToggle {
+                        Button {
+                            vm.previewShowSource.toggle()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: vm.previewShowSource ? "globe" : "chevron.left.forwardslash.chevron.right")
+                                    .font(.system(size: 10.5))
+                                Text(vm.previewShowSource ? "Web" : "Code")
+                                    .font(AppFonts.ui(11, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(p.textPrimary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
+                            .fixedSize()
+                        }
+                        .buttonStyle(.plain)
+                        .help(vm.previewShowSource ? "Switch to Live Rendered View" : "Switch to Raw Source Code")
+                        .accessibilityLabel(vm.previewShowSource ? "Switch to Rendered View" : "Switch to Source Code")
+                    }
+
+                    Button {
+                        vm.summarizeCurrentPreview()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10.5))
+                            Text(vm.aiPreviewLoading ? "…" : "AI")
+                                .font(AppFonts.ui(11, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(p.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgCard))
+                        .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(vm.aiPreviewLoading)
+                    .help("Summarize this file with \(vm.aiConfig.provider.shortLabel)")
+                    .accessibilityLabel("Summarize file with AI")
+
+                    Button {
+                        vm.openNativeQuickLook()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "eye")
+                                .font(.system(size: 10.5))
+                            Text("QL")
+                                .font(AppFonts.ui(11, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(p.textSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgCard))
+                        .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open native Apple Quick Look panel")
+                    .accessibilityLabel("Open native macOS Quick Look")
+
+                    Button {
+                        MacSystemActions.openDefault(url)
+                    } label: {
+                        Image(systemName: "arrow.up.forward.square")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(p.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open with Default App")
+                    .accessibilityLabel("Open with Default App")
+                }
+
+                if isModal {
+                    Button {
+                        vm.quickLookOpen = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(p.textSecondary)
+                            .padding(5)
+                            .background(Circle().fill(p.bgCard))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close Quick Look")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(p.bgToolbar)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(p.border).frame(height: 1)
+            }
+
+            // Optional AI Quick Summary Banner
+            if let summary = vm.aiPreviewSummary {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label("AI Summary (\(vm.aiConfig.provider.shortLabel))", systemImage: "sparkles")
+                            .font(AppFonts.ui(10, weight: .bold))
+                            .foregroundStyle(p.accent)
+                        Spacer()
+                        if summary.hasPrefix("Error:") {
+                            Button("Settings") {
+                                vm.aiSettingsOpen = true
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                        Button {
+                            vm.aiPreviewSummary = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(p.textMuted)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Dismiss AI Summary")
+                    }
+                    Text(summary)
+                        .font(AppFonts.ui(11))
+                        .foregroundStyle(p.textPrimary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(10)
+                .background(p.bgCard.opacity(0.85))
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(p.border).frame(height: 1)
+                }
+            }
+
+            // Body
+            previewBody(palette: p)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(p.bgCanvas)
+        }
+    }
+
+    @ViewBuilder
+    private func previewBody(palette p: Palette) -> some View {
+        switch vm.previewPayload {
+        case .none:
+            VStack(spacing: 8) {
+                Image(systemName: "eye.slash")
+                    .font(.system(size: 26))
+                    .foregroundStyle(p.textMuted)
+                Text("Select a file to preview")
+                    .font(AppFonts.ui(12.5))
+                    .foregroundStyle(p.textMuted)
+                Text("Press Space for Quick Look")
+                    .font(AppFonts.ui(11))
+                    .foregroundStyle(p.textMuted.opacity(0.7))
+            }
+
+        case .loading(let url):
+            VStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Loading \(url.lastPathComponent)…")
+                    .font(AppFonts.ui(12))
+                    .foregroundStyle(p.textMuted)
+            }
+
+        case .web(let url, let rawLines, let truncated, let fileSize, let label):
+            if vm.previewShowSource {
+                codeScrollView(language: label, lines: rawLines, truncated: truncated, fileSize: fileSize, palette: p)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(p.accent)
+                        Text(label)
+                            .font(AppFonts.mono(10.5, weight: .semibold))
+                            .foregroundStyle(p.accent)
+                        Text("· \(formatSize(fileSize))")
+                            .font(AppFonts.mono(10.5))
+                            .foregroundStyle(p.textMuted)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(p.bgCard.opacity(0.6))
+
+                    HTMLWebPreviewView(url: url)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+
+        case .pdf(let url, let fileSize):
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Text("PDF Document")
+                        .font(AppFonts.mono(10.5, weight: .semibold))
+                        .foregroundStyle(p.document)
+                    Text("· \(formatSize(fileSize))")
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textMuted)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(p.bgCard.opacity(0.6))
+
+                NativePDFPreviewView(url: url)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+        case .media(let url, let isVideo, let fileSize):
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(isVideo ? "Video" : "Audio")
+                        .font(AppFonts.mono(10.5, weight: .semibold))
+                        .foregroundStyle(p.media)
+                    Text("· \(formatSize(fileSize))")
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textMuted)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(p.bgCard.opacity(0.6))
+
+                NativeMediaPreviewView(url: url)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(isVideo ? 0 : 16)
+            }
+
+        case .quickLookDoc(let url, let kindLabel, let fileSize):
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(kindLabel)
+                        .font(AppFonts.mono(10.5, weight: .semibold))
+                        .foregroundStyle(p.document)
+                    Text("· \(formatSize(fileSize))")
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textMuted)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(p.bgCard.opacity(0.6))
+
+                EmbeddedQuickLookView(url: url)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+        case .csv(_, let headers, let rows, let rawLines, let truncated, let fileSize):
+            if vm.previewShowSource {
+                codeScrollView(language: "CSV", lines: rawLines, truncated: truncated, fileSize: fileSize, palette: p)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Text("Table Preview")
+                            .font(AppFonts.mono(10.5, weight: .semibold))
+                            .foregroundStyle(p.code)
+                        Text("· \(rows.count) rows · \(headers.count) cols · \(formatSize(fileSize))")
+                            .font(AppFonts.mono(10.5))
+                            .foregroundStyle(p.textMuted)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(p.bgCard.opacity(0.6))
+
+                    ScrollView([.vertical, .horizontal]) {
+                        LazyVStack(alignment: .leading, spacing: 1) {
+                            if !headers.isEmpty {
+                                HStack(spacing: 1) {
+                                    ForEach(Array(headers.enumerated()), id: \.offset) { _, h in
+                                        Text(h)
+                                            .font(AppFonts.ui(11, weight: .semibold))
+                                            .foregroundStyle(p.textPrimary)
+                                            .frame(width: 130, alignment: .leading)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 5)
+                                            .background(p.bgToolbar)
+                                    }
+                                }
+                            }
+                            ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, cols in
+                                HStack(spacing: 1) {
+                                    ForEach(0..<max(headers.count, cols.count), id: \.self) { cIdx in
+                                        Text(cIdx < cols.count ? cols[cIdx] : "")
+                                            .font(AppFonts.mono(11))
+                                            .foregroundStyle(p.textSecondary)
+                                            .lineLimit(1)
+                                            .frame(width: 130, alignment: .leading)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 4)
+                                            .background(rIdx % 2 == 0 ? p.bgCanvas : p.bgCard.opacity(0.4))
+                                    }
+                                }
+                            }
+                        }
+                        .padding(8)
+                    }
+                }
+            }
+
+        case .jsonTree(_, let nodes, let rawLines, let truncated, let fileSize):
+            if vm.previewShowSource {
+                codeScrollView(language: "JSON", lines: rawLines, truncated: truncated, fileSize: fileSize, palette: p)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Text("JSON Tree")
+                            .font(AppFonts.mono(10.5, weight: .semibold))
+                            .foregroundStyle(p.code)
+                        Text("· \(formatSize(fileSize))")
+                            .font(AppFonts.mono(10.5))
+                            .foregroundStyle(p.textMuted)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(p.bgCard.opacity(0.6))
+
+                    List(nodes, children: \.children) { node in
+                        HStack(spacing: 6) {
+                            Text(node.key)
+                                .font(AppFonts.mono(11, weight: .semibold))
+                                .foregroundStyle(p.textPrimary)
+                            Text(node.valueSummary)
+                                .font(AppFonts.mono(11))
+                                .foregroundStyle(jsonColor(node.leafKind, palette: p))
+                                .lineLimit(1)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .listStyle(.inset)
+                }
+            }
+
+        case .image(_, let cgImage, let w, let h, let fileSize):
+            VStack(spacing: 8) {
+                ScrollView([.horizontal, .vertical]) {
+                    Image(decorative: cgImage, scale: 1.0)
+                        .resizable()
+                        .scaledToFit()
+                        .scaleEffect(vm.previewImageZoom)
+                        .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                                .stroke(p.imageOutline, lineWidth: 1)
+                        )
+                        .padding(12)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                HStack(spacing: 10) {
+                    Text("\(w) × \(h) px · \(formatSize(fileSize))")
+                        .font(AppFonts.mono(11))
+                        .foregroundStyle(p.textMuted)
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Button {
+                            vm.previewImageZoom = max(0.5, vm.previewImageZoom - 0.25)
+                        } label: {
+                            Image(systemName: "minus.magnifyingglass")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Zoom out image")
+
+                        Button {
+                            vm.previewImageZoom = 1.0
+                        } label: {
+                            Text("\(Int((vm.previewImageZoom * 100).rounded()))%")
+                                .font(AppFonts.mono(10.5))
+                                .frame(width: 38)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Reset image zoom")
+
+                        Button {
+                            vm.previewImageZoom = min(4.0, vm.previewImageZoom + 0.25)
+                        } label: {
+                            Image(systemName: "plus.magnifyingglass")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Zoom in image")
+                    }
+                    .foregroundStyle(p.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .liquidGlassCapsule(interactive: true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+            }
+
+        case .code(_, let language, let lines, let truncated, let fileSize):
+            codeScrollView(language: language, lines: lines, truncated: truncated, fileSize: fileSize, palette: p)
+
+        case .markdown(_, let raw, let truncated, let fileSize):
+            if vm.previewShowSource {
+                codeScrollView(language: "Markdown", lines: raw.components(separatedBy: .newlines), truncated: truncated, fileSize: fileSize, palette: p)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Text("Markdown")
+                            .font(AppFonts.mono(10.5, weight: .semibold))
+                            .foregroundStyle(p.markdown)
+                        Text("· \(formatSize(fileSize))")
+                            .font(AppFonts.mono(10.5))
+                            .foregroundStyle(p.textMuted)
+                        if truncated {
+                            Text("(truncated)")
+                                .font(AppFonts.ui(10.5))
+                                .foregroundStyle(p.warning)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(p.bgCard.opacity(0.6))
+
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(raw.components(separatedBy: .newlines).prefix(1500).enumerated()), id: \.offset) { _, line in
+                                markdownLineView(line, palette: p)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .textSelection(.enabled)
+                    }
+                }
+            }
+
+        case .archive(_, let entries, let total, let fileSize):
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Text("ZIP Archive")
+                        .font(AppFonts.mono(10.5, weight: .semibold))
+                        .foregroundStyle(p.archive)
+                    Text("· \(total) entries · \(formatSize(fileSize))")
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textMuted)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(p.bgCard.opacity(0.6))
+
+                ScrollView(.vertical) {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(entries.enumerated()), id: \.offset) { _, item in
+                            Text(item)
+                                .font(AppFonts.mono(11.5))
+                                .foregroundStyle(item.hasSuffix("/") ? p.folder : p.textPrimary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(10)
+                }
+            }
+
+        case .directory(_, let folders, let files, let sample):
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 32))
+                        .foregroundStyle(p.folder)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(folders) folders · \(files) files")
+                            .font(AppFonts.ui(13, weight: .semibold))
+                            .foregroundStyle(p.textPrimary)
+                        Text("\(folders + files) visible items")
+                            .font(AppFonts.mono(11))
+                            .foregroundStyle(p.textMuted)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 14)
+
+                Divider().overlay(p.border)
+
+                ScrollView(.vertical) {
+                    LazyVStack(alignment: .leading, spacing: 5) {
+                        ForEach(Array(sample.enumerated()), id: \.offset) { _, item in
+                            HStack(spacing: 6) {
+                                Image(systemName: item.isDir ? "folder.fill" : "doc")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(item.isDir ? p.folder : p.textMuted)
+                                    .frame(width: 14)
+                                Text(item.name)
+                                    .font(AppFonts.ui(12))
+                                    .foregroundStyle(p.textSecondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 12)
+                }
+            }
+
+        case .hex(_, let hexLines, let fileSize, let kindLabel):
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Text("\(kindLabel) · Binary Hex (first 4 KB)")
+                        .font(AppFonts.mono(10.5, weight: .semibold))
+                        .foregroundStyle(p.textSecondary)
+                    Text("· \(formatSize(fileSize))")
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textMuted)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(p.bgCard.opacity(0.6))
+
+                ScrollView([.vertical, .horizontal]) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(hexLines.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(AppFonts.mono(10.5))
+                                .foregroundStyle(p.textSecondary)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(10)
+                }
+            }
+
+        case .error(_, let msg):
+            VStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 24))
+                    .foregroundStyle(p.warning)
+                Text(msg)
+                    .font(AppFonts.ui(12.5))
+                    .foregroundStyle(p.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private func jsonColor(_ kind: JSONLeafKind, palette p: Palette) -> Color {
+        switch kind {
+        case .string: return p.folder
+        case .number: return p.accent
+        case .bool: return p.markdown
+        case .null: return p.textMuted
+        case .container: return p.textSecondary
+        }
+    }
+
+    private func codeScrollView(language: String, lines: [String], truncated: Bool, fileSize: UInt64, palette p: Palette) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(language)
+                    .font(AppFonts.mono(10.5, weight: .semibold))
+                    .foregroundStyle(p.code)
+                Text("· \(lines.count) lines · \(formatSize(fileSize))")
+                    .font(AppFonts.mono(10.5))
+                    .foregroundStyle(p.textMuted)
+                if truncated {
+                    Text("(truncated at 512 KB)")
+                        .font(AppFonts.ui(10.5))
+                        .foregroundStyle(p.warning)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(p.bgCard.opacity(0.6))
+
+            ScrollView([.vertical, .horizontal]) {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(lines.prefix(2000).enumerated()), id: \.offset) { idx, line in
+                        HStack(alignment: .top, spacing: 10) {
+                            Text("\(idx + 1)")
+                                .font(AppFonts.mono(11))
+                                .foregroundStyle(p.textMuted.opacity(0.55))
+                                .frame(width: 36, alignment: .trailing)
+                            Text(SyntaxHighlighter.highlight(line: line, palette: p))
+                                .font(AppFonts.mono(11.5))
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+                .padding(10)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func markdownLineView(_ line: String, palette p: Palette) -> some View {
+        if line.hasPrefix("### ") {
+            Text(line.dropFirst(4))
+                .font(AppFonts.ui(13.5, weight: .bold))
+                .foregroundStyle(p.textPrimary)
+                .padding(.top, 4)
+        } else if line.hasPrefix("## ") {
+            Text(line.dropFirst(3))
+                .font(AppFonts.ui(15, weight: .bold))
+                .foregroundStyle(p.accent)
+                .padding(.top, 6)
+        } else if line.hasPrefix("# ") {
+            Text(line.dropFirst(2))
+                .font(AppFonts.ui(17, weight: .bold))
+                .foregroundStyle(p.textPrimary)
+                .padding(.top, 6)
+        } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
+            HStack(alignment: .top, spacing: 6) {
+                Text("•").foregroundStyle(p.accent)
+                Text(inlineMarkdown(String(line.dropFirst(2))))
+                    .font(AppFonts.ui(12.5))
+                    .foregroundStyle(p.textPrimary)
+            }
+        } else if line.hasPrefix("```") {
+            Text(line)
+                .font(AppFonts.mono(11))
+                .foregroundStyle(p.textMuted)
+        } else if line.trimmingCharacters(in: .whitespaces).isEmpty {
+            Spacer().frame(height: 4)
+        } else {
+            Text(inlineMarkdown(line))
+                .font(AppFonts.ui(12.5))
+                .foregroundStyle(p.textPrimary)
+        }
+    }
+
+    private func inlineMarkdown(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text)) ?? AttributedString(text)
+    }
+}
+
+public struct QuickLookModalOverlay: View {
+    @ObservedObject var vm: ExplorerViewModel
+
+    public var body: some View {
+        ZStack {
+            Color.black.opacity(0.32)
+                .ignoresSafeArea()
+                .onTapGesture { vm.quickLookOpen = false }
+
+            PreviewPaneView(vm: vm, isModal: true)
+                .frame(minWidth: 620, maxWidth: 920, minHeight: 460, maxHeight: 700)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .liquidGlassRounded(16, interactive: false)
+                .shadow(color: .black.opacity(0.32), radius: 28, y: 14)
+                .padding(36)
+        }
+    }
+}
+
+private enum SyntaxHighlighter {
+    private static let keywords: Set<String> = [
+        "func", "let", "var", "struct", "class", "enum", "actor", "protocol", "import", "return",
+        "if", "else", "guard", "switch", "case", "for", "while", "in", "public", "private", "internal",
+        "static", "async", "await", "try", "catch", "throw", "throws", "nil", "true", "false", "self",
+        "fn", "pub", "use", "mod", "match", "impl", "trait", "mut", "const", "type", "where", "def",
+        "from", "as", "with", "yield", "lambda", "function", "export", "default", "interface", "package"
+    ]
+
+    static func highlight(line: String, palette p: Palette) -> AttributedString {
+        var result = AttributedString(line)
+        result.foregroundColor = p.textPrimary
+
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("//") || trimmed.hasPrefix("#") || trimmed.hasPrefix("--") {
+            result.foregroundColor = p.textMuted
+            return result
+        }
+
+        // Highlight string literals and keywords lightly for sub-millisecond performance
+        var idx = line.startIndex
+        while idx < line.endIndex {
+            let ch = line[idx]
+            if ch == "\"" || ch == "'" {
+                let quote = ch
+                let start = idx
+                idx = line.index(after: idx)
+                while idx < line.endIndex {
+                    if line[idx] == "\\" {
+                        idx = line.index(after: idx)
+                        if idx < line.endIndex { idx = line.index(after: idx) }
+                        continue
+                    }
+                    if line[idx] == quote {
+                        idx = line.index(after: idx)
+                        break
+                    }
+                    idx = line.index(after: idx)
+                }
+                if let range = Range(start..<idx, in: result) {
+                    result[range].foregroundColor = p.folder
+                }
+            } else if ch.isLetter || ch == "_" {
+                let start = idx
+                while idx < line.endIndex && (line[idx].isLetter || line[idx].isNumber || line[idx] == "_") {
+                    idx = line.index(after: idx)
+                }
+                let word = String(line[start..<idx])
+                if keywords.contains(word), let range = Range(start..<idx, in: result) {
+                    result[range].foregroundColor = p.accent
+                }
+            } else {
+                idx = line.index(after: idx)
+            }
+        }
+        return result
+    }
+}

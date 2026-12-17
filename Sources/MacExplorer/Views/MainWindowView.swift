@@ -1,0 +1,653 @@
+import SwiftUI
+
+public struct MainWindowView: View {
+    @ObservedObject var vm: ExplorerViewModel
+    @FocusState private var addressFieldFocused: Bool
+
+    public init(vm: ExplorerViewModel) {
+        self.vm = vm
+    }
+
+    public var body: some View {
+        let p = vm.palette
+        ZStack {
+            VStack(spacing: 0) {
+                tabBar(palette: p)
+                toolbar(palette: p)
+
+                // Main 3-pane content
+                HSplitView {
+                    if vm.showSidebar {
+                        SidebarView(vm: vm)
+                            .frame(minWidth: 190, idealWidth: 215, maxWidth: 290)
+                    }
+
+                    FileTableView(vm: vm)
+                        .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+
+                    if vm.showPreviewPane {
+                        PreviewPaneView(vm: vm, isModal: false)
+                            .frame(minWidth: 260, idealWidth: 340, maxWidth: 520)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                statusBar(palette: p)
+            }
+            .background(p.bgCanvas)
+
+            // Space Quick Look Modal
+            if vm.quickLookOpen {
+                QuickLookModalOverlay(vm: vm)
+            }
+
+            // Cmd+K Instant Everything Search Overlay
+            if vm.searchOverlayOpen {
+                SearchOverlayView(vm: vm)
+            }
+
+            // Cmd+Shift+K AI File Assistant Overlay
+            if vm.aiModalOpen {
+                AIOverlayView(vm: vm)
+            }
+
+            if vm.aiSettingsOpen {
+                AISettingsModalView(vm: vm)
+            }
+
+            // Modals
+            if vm.newFolderModalOpen {
+                newFolderModal(palette: p)
+            }
+
+            if vm.connectNASModalOpen {
+                connectNASModal(palette: p)
+            }
+
+            if let paths = vm.confirmPermDeletePaths {
+                confirmDeleteModal(paths: paths, palette: p)
+            }
+
+            if let props = vm.propertiesModal {
+                propertiesModalView(props: props, palette: p)
+            }
+
+            // Toast notification
+            if let toast = vm.toast {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 8) {
+                        Image(systemName: toast.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(toast.isError ? p.danger : p.success)
+                        Text(toast.text)
+                            .font(AppFonts.ui(12.5, weight: .medium))
+                            .foregroundStyle(p.textPrimary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .liquidGlassCapsule(interactive: false)
+                    .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
+                    .padding(.bottom, 36)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .preferredColorScheme(vm.themeMode.colorScheme)
+    }
+
+    // MARK: - Tab Bar
+
+    private func tabBar(palette p: Palette) -> some View {
+        HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(Array(vm.tabs.enumerated()), id: \.element.id) { idx, tab in
+                        let active = idx == vm.activeTabIndex
+                        HStack(spacing: 6) {
+                            Image(systemName: "folder.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(active ? p.accent : p.folder.opacity(0.75))
+                            Text(tab.title)
+                                .font(AppFonts.ui(12, weight: active ? .semibold : .regular))
+                                .foregroundStyle(active ? p.textPrimary : p.textSecondary)
+                                .lineLimit(1)
+                                .frame(maxWidth: 150, alignment: .leading)
+
+                            if vm.tabs.count > 1 {
+                                Button {
+                                    vm.closeTab(index: idx)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(p.textMuted)
+                                        .padding(3)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Close tab \(tab.title)")
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(active ? p.bgCard : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(active ? p.borderControl.opacity(0.5) : Color.clear, lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                        .onTapGesture { vm.selectTab(index: idx) }
+                    }
+
+                    Button {
+                        vm.openNewTab()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(p.textSecondary)
+                            .frame(width: 24, height: 24)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(p.bgCard.opacity(0.6)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("New Tab (⌘T)")
+                    .accessibilityLabel("New Tab")
+                }
+            }
+
+            Spacer()
+
+            // Quick toolbar toggles on right side of tab bar (Liquid Glass control group)
+            AdaptiveGlassGroup(spacing: 6) {
+                HStack(spacing: 6) {
+                    // View Mode switcher
+                    if let tab = vm.currentTab {
+                        HStack(spacing: 2) {
+                            ForEach(ViewMode.allCases, id: \.self) { mode in
+                                let selected = tab.viewMode == mode
+                                Button {
+                                    vm.setViewMode(mode)
+                                } label: {
+                                    Image(systemName: mode.sfSymbol)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(selected ? p.accent : p.textSecondary)
+                                        .frame(width: 26, height: 22)
+                                        .background(Capsule().fill(selected ? p.bgSelected : Color.clear))
+                                }
+                                .buttonStyle(.plain)
+                                .help("\(mode.rawValue) View")
+                            }
+                        }
+                        .padding(3)
+                        .liquidGlassCapsule(interactive: true)
+                    }
+
+                    iconToggleButton(
+                        symbol: "sidebar.left",
+                        active: vm.showSidebar,
+                        palette: p,
+                        help: "Toggle Sidebar (⌘⌥S)"
+                    ) {
+                        vm.toggleSidebar()
+                    }
+
+                    if !vm.aiUndoStack.isEmpty {
+                        iconToggleButton(
+                            symbol: "arrow.uturn.backward",
+                            active: false,
+                            palette: p,
+                            help: "Undo Last Action (⌘Z)"
+                        ) {
+                            vm.undoLastAIBatch()
+                        }
+                    }
+
+                    iconToggleButton(
+                        symbol: vm.themeMode.sfSymbol,
+                        active: vm.themeMode != .system,
+                        palette: p,
+                        help: "Appearance: \(vm.themeMode.label) (⌘⇧D)"
+                    ) {
+                        vm.toggleTheme()
+                    }
+
+                    iconToggleButton(
+                        symbol: "sidebar.right",
+                        active: vm.showPreviewPane,
+                        palette: p,
+                        help: "Toggle Preview Pane (⌥P)"
+                    ) {
+                        vm.togglePreviewPane()
+                    }
+
+                    iconToggleButton(
+                        symbol: "terminal",
+                        active: false,
+                        palette: p,
+                        help: "Open Terminal Here (⌘⌥T)"
+                    ) {
+                        vm.openTerminalHere()
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.bar)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(p.border).frame(height: 1)
+        }
+    }
+
+    // MARK: - Navigation & Breadcrumb Toolbar
+
+    private func toolbar(palette p: Palette) -> some View {
+        HStack(spacing: 8) {
+            // Back / Forward / Up / Reload (Liquid Glass capsule cluster)
+            AdaptiveGlassGroup(spacing: 4) {
+                HStack(spacing: 2) {
+                    navButton("chevron.left", enabled: vm.currentTab?.canGoBack ?? false, palette: p, help: "Back (⌘[)") {
+                        vm.goBack()
+                    }
+                    navButton("chevron.right", enabled: vm.currentTab?.canGoForward ?? false, palette: p, help: "Forward (⌘])") {
+                        vm.goForward()
+                    }
+                    navButton("chevron.up", enabled: vm.currentTab?.canGoUp ?? false, palette: p, help: "Up (⌘↑)") {
+                        vm.goUp()
+                    }
+                    navButton("arrow.clockwise", enabled: true, palette: p, help: "Reload (⌘R)") {
+                        vm.reload()
+                    }
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+                .liquidGlassCapsule(interactive: true)
+            }
+
+            // Breadcrumbs or Editable Address Bar
+            if vm.editingAddress {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(p.accent)
+                    TextField("Path or smb://server/share", text: $vm.addressDraft)
+                        .textFieldStyle(.plain)
+                        .font(AppFonts.mono(12))
+                        .foregroundStyle(p.textPrimary)
+                        .focused($addressFieldFocused)
+                        .onSubmit { vm.commitAddressBar() }
+                        .onExitCommand { vm.editingAddress = false }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 7).fill(p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(p.accent, lineWidth: 1.2))
+                .onAppear { addressFieldFocused = true }
+            } else {
+                HStack(spacing: 4) {
+                    if let tag = vm.activeTagView {
+                        Circle().fill(tag.color).frame(width: 8, height: 8)
+                        Text("Tag: \(tag.label)")
+                            .font(AppFonts.ui(12, weight: .semibold))
+                            .foregroundStyle(p.textPrimary)
+                        Spacer()
+                    } else if let dir = vm.currentTab?.currentDir {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 3) {
+                                let segs = breadcrumbSegments(for: dir)
+                                ForEach(Array(segs.enumerated()), id: \.offset) { idx, seg in
+                                    Button {
+                                        vm.navigate(to: seg.1)
+                                    } label: {
+                                        Text(seg.0)
+                                            .font(AppFonts.ui(12, weight: idx == segs.count - 1 ? .semibold : .regular))
+                                            .foregroundStyle(idx == segs.count - 1 ? p.textPrimary : p.textSecondary)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 2)
+                                            .background(RoundedRectangle(cornerRadius: 4).fill(Color.clear))
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if idx < segs.count - 1 {
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .foregroundStyle(p.textMuted)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(minLength: 4)
+                    }
+
+                    Button {
+                        vm.startEditingAddress()
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(p.textMuted)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Edit Path (⌘L)")
+                    .accessibilityLabel("Edit Path")
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 7).fill(p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(p.border, lineWidth: 1))
+                .onTapGesture(count: 2) {
+                    vm.startEditingAddress()
+                }
+            }
+
+            // Inline Folder Filter
+            HStack(spacing: 5) {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .font(.system(size: 11))
+                    .foregroundStyle(p.textMuted)
+                TextField(
+                    "Filter…",
+                    text: Binding(
+                        get: { vm.currentTab?.filterText ?? "" },
+                        set: { vm.setFilterText($0) }
+                    )
+                )
+                .textFieldStyle(.plain)
+                .font(AppFonts.ui(12))
+                .foregroundStyle(p.textPrimary)
+                .frame(width: 115)
+
+                if !(vm.currentTab?.filterText.isEmpty ?? true) {
+                    Button {
+                        vm.setFilterText("")
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(p.textMuted)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7).fill(p.bgCanvas))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(p.border, lineWidth: 1))
+
+            // Global Everything Search & AI Action Pills (Liquid Glass)
+            AdaptiveGlassGroup(spacing: 6) {
+                HStack(spacing: 6) {
+                    Button {
+                        vm.openSearchOverlay()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(p.accent)
+                            Text("Search")
+                                .font(AppFonts.ui(12, weight: .medium))
+                                .foregroundStyle(p.textPrimary)
+                            Text("⌘K")
+                                .font(AppFonts.mono(10))
+                                .foregroundStyle(p.textMuted)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(p.bgCard.opacity(0.7)))
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .liquidGlassCapsule(interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Instant Everything Search (⌘K)")
+                    .accessibilityLabel("Instant Everything Search")
+
+                    Button {
+                        vm.openAIModal()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(p.accent)
+                            Text("AI")
+                                .font(AppFonts.ui(12, weight: .medium))
+                                .foregroundStyle(p.textPrimary)
+                            Text("⌘⇧K")
+                                .font(AppFonts.mono(10))
+                                .foregroundStyle(p.textMuted)
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(p.bgCard.opacity(0.7)))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .liquidGlassCapsule(interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .help("AI File Assistant (⌘⇧K)")
+                    .accessibilityLabel("AI File Assistant")
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(.bar)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(p.border).frame(height: 1)
+        }
+    }
+
+    // MARK: - Status Bar
+
+    private func statusBar(palette p: Palette) -> some View {
+        let tab = vm.currentTab
+        let totalItems = tab?.filteredEntries.count ?? 0
+        let selectedCount = tab?.selectedPaths.count ?? 0
+        let selectedSize = tab?.selectedTotalSize ?? 0
+
+        return HStack(spacing: 12) {
+            Text("\(totalItems) items")
+                .font(AppFonts.mono(11))
+                .foregroundStyle(p.textSecondary)
+
+            if selectedCount > 0 {
+                Text("·  \(selectedCount) selected (\(formatSize(selectedSize)))")
+                    .font(AppFonts.mono(11))
+                    .foregroundStyle(p.textPrimary)
+            }
+
+            if let tab, tab.showHidden {
+                Text("·  Hidden: ON")
+                    .font(AppFonts.mono(10.5))
+                    .foregroundStyle(p.warning)
+            }
+
+            Spacer()
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(vm.indexMode == .indexing ? p.warning : p.success)
+                    .frame(width: 6, height: 6)
+                Text("\(vm.indexMode.label): \(vm.indexedCount.formatted())")
+                    .font(AppFonts.mono(10.5))
+                    .foregroundStyle(p.textMuted)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(.bar)
+        .overlay(alignment: .top) {
+            Rectangle().fill(p.border).frame(height: 1)
+        }
+    }
+
+    // MARK: - Modals
+
+    private func newFolderModal(palette p: Palette) -> some View {
+        modalBackdrop(palette: p, onDismiss: { vm.newFolderModalOpen = false }) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("New Folder")
+                    .font(AppFonts.ui(15, weight: .bold))
+                    .foregroundStyle(p.textPrimary)
+                TextField("Folder name", text: $vm.newFolderDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { vm.commitNewFolder() }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { vm.newFolderModalOpen = false }
+                    Button("Create") { vm.commitNewFolder() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(p.accent)
+                }
+            }
+            .frame(width: 340)
+        }
+    }
+
+    private func connectNASModal(palette p: Palette) -> some View {
+        modalBackdrop(palette: p, onDismiss: { vm.connectNASModalOpen = false }) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Connect to NAS / SMB")
+                    .font(AppFonts.ui(15, weight: .bold))
+                    .foregroundStyle(p.textPrimary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Label (optional)").font(AppFonts.ui(11.5)).foregroundStyle(p.textSecondary)
+                    TextField("e.g. Home NAS", text: $vm.nasLabelDraft)
+                        .textFieldStyle(.roundedBorder)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("SMB Address").font(AppFonts.ui(11.5)).foregroundStyle(p.textSecondary)
+                    TextField("smb://192.168.1.10/Share", text: $vm.nasAddressDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { vm.commitConnectNAS() }
+                }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { vm.connectNASModalOpen = false }
+                    Button("Connect") { vm.commitConnectNAS() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(p.accent)
+                }
+            }
+            .frame(width: 380)
+        }
+    }
+
+    private func confirmDeleteModal(paths: [URL], palette p: Palette) -> some View {
+        modalBackdrop(palette: p, onDismiss: { vm.confirmPermDeletePaths = nil }) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(p.danger)
+                    Text("Permanently Delete \(paths.count) Item(s)?")
+                        .font(AppFonts.ui(14.5, weight: .bold))
+                        .foregroundStyle(p.textPrimary)
+                }
+                Text("This action bypasses the Trash and cannot be undone.")
+                    .font(AppFonts.ui(12.5))
+                    .foregroundStyle(p.textSecondary)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { vm.confirmPermDeletePaths = nil }
+                    Button("Delete Permanently", role: .destructive) { vm.confirmPermanentDelete() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(p.danger)
+                }
+            }
+            .frame(width: 380)
+        }
+    }
+
+    private func propertiesModalView(props: FileProperties, palette p: Palette) -> some View {
+        modalBackdrop(palette: p, onDismiss: { vm.propertiesModal = nil }) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Properties")
+                        .font(AppFonts.ui(15, weight: .bold))
+                        .foregroundStyle(p.textPrimary)
+                    Spacer()
+                    Button { vm.propertiesModal = nil } label: {
+                        Image(systemName: "xmark").foregroundStyle(p.textMuted)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Divider().overlay(p.border)
+                propRow("Name", props.name, palette: p)
+                propRow("Kind", props.kindLabel, palette: p)
+                propRow("Path", props.path.path, palette: p)
+                if let count = props.itemCount {
+                    propRow("Items", "\(count) items", palette: p)
+                } else {
+                    propRow("Size", "\(formatSize(props.sizeBytes)) (\(props.sizeBytes.formatted()) bytes)", palette: p)
+                }
+                propRow("Modified", formatDate(props.modified), palette: p)
+                propRow("Created", formatDate(props.created), palette: p)
+                propRow("Permissions", "0\(props.permissionsOctal)", palette: p)
+                HStack {
+                    Spacer()
+                    Button("Copy Path") { vm.copyPath(props.path) }
+                    Button("Done") { vm.propertiesModal = nil }
+                        .buttonStyle(.borderedProminent)
+                        .tint(p.accent)
+                }
+                .padding(.top, 4)
+            }
+            .frame(width: 440)
+        }
+    }
+
+    private func propRow(_ label: String, _ value: String, palette p: Palette) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(label)
+                .font(AppFonts.ui(12, weight: .semibold))
+                .foregroundStyle(p.textMuted)
+                .frame(width: 84, alignment: .trailing)
+            Text(value)
+                .font(AppFonts.mono(11.5))
+                .foregroundStyle(p.textPrimary)
+                .textSelection(.enabled)
+            Spacer()
+        }
+    }
+
+    private func modalBackdrop<Content: View>(
+        palette p: Palette,
+        onDismiss: @escaping () -> Void,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        ZStack {
+            Color.black.opacity(0.32)
+                .ignoresSafeArea()
+                .onTapGesture(perform: onDismiss)
+            content()
+                .padding(18)
+                .liquidGlassRounded(16, interactive: false)
+                .shadow(color: .black.opacity(0.28), radius: 24, y: 12)
+        }
+    }
+
+    private func navButton(_ symbol: String, enabled: Bool, palette p: Palette, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(enabled ? p.textPrimary : p.textMuted.opacity(0.4))
+                .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private func iconToggleButton(symbol: String, active: Bool, palette p: Palette, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(active ? p.accent : p.textSecondary)
+                .frame(width: 28, height: 24)
+                .liquidGlassCapsule(interactive: true, tint: active ? p.accent.opacity(0.22) : nil)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
