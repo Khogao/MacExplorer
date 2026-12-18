@@ -212,12 +212,13 @@ public struct PreviewPaneView: View {
                             .font(AppFonts.mono(10.5))
                             .foregroundStyle(p.textMuted)
                         Spacer()
+                        zoomPill(palette: p)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(p.bgCard.opacity(0.6))
 
-                    HTMLWebPreviewView(url: url)
+                    HTMLWebPreviewView(url: url, zoomFactor: vm.previewImageZoom)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -232,12 +233,13 @@ public struct PreviewPaneView: View {
                         .font(AppFonts.mono(10.5))
                         .foregroundStyle(p.textMuted)
                     Spacer()
+                    zoomPill(palette: p)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(p.bgCard.opacity(0.6))
 
-                NativePDFPreviewView(url: url)
+                NativePDFPreviewView(url: url, zoomFactor: vm.previewImageZoom, fitToken: vm.previewFitToken)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
@@ -593,39 +595,7 @@ public struct PreviewPaneView: View {
                         }
                     }
                     Spacer()
-                    HStack(spacing: 4) {
-                        Button {
-                            vm.previewImageZoom = max(0.5, vm.previewImageZoom - 0.25)
-                        } label: {
-                            Image(systemName: "minus.magnifyingglass")
-                                .font(.system(size: 11))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Zoom out image")
-
-                        Button {
-                            vm.previewImageZoom = 1.0
-                        } label: {
-                            Text("\(Int((vm.previewImageZoom * 100).rounded()))%")
-                                .font(AppFonts.mono(10.5))
-                                .frame(width: 38)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Reset image zoom")
-
-                        Button {
-                            vm.previewImageZoom = min(4.0, vm.previewImageZoom + 0.25)
-                        } label: {
-                            Image(systemName: "plus.magnifyingglass")
-                                .font(.system(size: 11))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Zoom in image")
-                    }
-                    .foregroundStyle(p.textSecondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .liquidGlassCapsule(interactive: true)
+                    zoomPill(palette: p)
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)
@@ -811,6 +781,50 @@ public struct PreviewPaneView: View {
         }
     }
 
+    private func zoomPill(palette p: Palette) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                vm.zoomOutPreview()
+            } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Zoom Out (- or ⌘-)")
+            .accessibilityLabel("Zoom Out")
+
+            Button {
+                vm.zoomFitPreview()
+            } label: {
+                Text(abs(vm.previewImageZoom - 1.0) < 0.01 ? "Fit" : "\(Int((vm.previewImageZoom * 100).rounded()))%")
+                    .font(AppFonts.mono(10, weight: .semibold))
+                    .frame(minWidth: 32)
+            }
+            .buttonStyle(.plain)
+            .help("Fit All / Reset 100% (0 or ⌘0)")
+            .accessibilityLabel("Zoom Fit All")
+
+            Button {
+                vm.zoomInPreview()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Zoom In (+ or ⌘+)")
+            .accessibilityLabel("Zoom In")
+        }
+        .foregroundStyle(p.textSecondary)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .liquidGlassCapsule(interactive: true)
+        .fixedSize()
+    }
+
     private func formatDuration(_ seconds: Double) -> String {
         let total = max(0, Int(seconds.rounded()))
         let h = total / 3600
@@ -847,21 +861,23 @@ public struct PreviewPaneView: View {
                         .foregroundStyle(p.warning)
                 }
                 Spacer()
+                zoomPill(palette: p)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(p.bgCard.opacity(0.6))
 
+            let scaledCodeSize = max(9.0, min(22.0, 11.5 * vm.previewImageZoom))
             ScrollView([.vertical, .horizontal]) {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(lines.prefix(2000).enumerated()), id: \.offset) { idx, line in
                         HStack(alignment: .top, spacing: 10) {
                             Text("\(idx + 1)")
-                                .font(AppFonts.mono(11))
+                                .font(Font.system(size: scaledCodeSize, design: .monospaced).monospacedDigit())
                                 .foregroundStyle(p.textMuted.opacity(0.55))
-                                .frame(width: 36, alignment: .trailing)
+                                .frame(width: 38, alignment: .trailing)
                             Text(SyntaxHighlighter.highlight(line: line, palette: p))
-                                .font(AppFonts.mono(11.5))
+                                .font(Font.system(size: scaledCodeSize, design: .monospaced))
                                 .textSelection(.enabled)
                         }
                     }

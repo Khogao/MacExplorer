@@ -63,6 +63,13 @@ struct MacExplorerApp: App {
                 Button("Columns View") { vm.setViewMode(.columns) }
                     .keyboardShortcut("3", modifiers: .command)
                 Divider()
+                Button("Zoom In") { vm.zoomInPreview() }
+                    .keyboardShortcut("=", modifiers: .command)
+                Button("Zoom Out") { vm.zoomOutPreview() }
+                    .keyboardShortcut("-", modifiers: .command)
+                Button("Zoom Fit / All (100%)") { vm.zoomFitPreview() }
+                    .keyboardShortcut("0", modifiers: .command)
+                Divider()
                 Button("Toggle Sidebar") { vm.toggleSidebar() }
                     .keyboardShortcut("s", modifiers: [.command, .option])
                 Button("Toggle Preview Pane") { vm.togglePreviewPane() }
@@ -212,6 +219,21 @@ final class KeyboardRouter {
         case 49: // Space -> Quick Look
             vm.toggleQuickLook()
             return nil
+        case 24, 69: // '+' / '=' / Numpad '+' -> Zoom In
+            if vm.quickLookOpen || vm.showPreviewPane {
+                vm.zoomInPreview()
+                return nil
+            }
+        case 27, 78: // '-' / Numpad '-' -> Zoom Out
+            if vm.quickLookOpen || vm.showPreviewPane {
+                vm.zoomOutPreview()
+                return nil
+            }
+        case 29, 82: // '0' / Numpad '0' -> Fit All (100%)
+            if vm.quickLookOpen || vm.showPreviewPane {
+                vm.zoomFitPreview()
+                return nil
+            }
         case 125: // Down arrow (also live-updates Quick Look!)
             vm.moveSelection(delta: 1, extend: mods.contains(.shift))
             return nil

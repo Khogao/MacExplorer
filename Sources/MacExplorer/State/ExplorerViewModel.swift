@@ -51,6 +51,7 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var previewTargetURL: URL? = nil
     @Published public var previewShowSource: Bool = false
     @Published public var previewImageZoom: CGFloat = 1.0
+    @Published public var previewFitToken: Int = 0
 
     // Everything-style global search overlay (Filename + In-File Content)
     @Published public var searchOverlayOpen: Bool = false
@@ -929,6 +930,19 @@ public final class ExplorerViewModel: ObservableObject {
         if showPreviewPane || quickLookOpen {
             requestPreview(for: entry.path)
         }
+    }
+
+    public func zoomInPreview() {
+        previewImageZoom = min(4.0, ((previewImageZoom + 0.25) * 100).rounded() / 100)
+    }
+
+    public func zoomOutPreview() {
+        previewImageZoom = max(0.5, ((previewImageZoom - 0.25) * 100).rounded() / 100)
+    }
+
+    public func zoomFitPreview() {
+        previewImageZoom = 1.0
+        previewFitToken &+= 1
     }
 
     public func toggleQuickLook() {

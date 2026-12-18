@@ -10,6 +10,12 @@ import QuickLookUI
 /// (allowing relative CSS, JS, and images in the same folder while blocking popup windows).
 public struct HTMLWebPreviewView: NSViewRepresentable {
     public let url: URL
+    public let zoomFactor: CGFloat
+
+    public init(url: URL, zoomFactor: CGFloat = 1.0) {
+        self.url = url
+        self.zoomFactor = zoomFactor
+    }
 
     public final class Coordinator: NSObject {
         var loadedURL: URL?
@@ -23,11 +29,15 @@ public struct HTMLWebPreviewView: NSViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: config)
         // Keep standard browser page background so unstyled HTML (black text) stays readable in Dark Mode
         webView.setValue(true, forKey: "drawsBackground")
+        webView.pageZoom = zoomFactor
         loadIfNeeded(webView, coordinator: context.coordinator)
         return webView
     }
 
     public func updateNSView(_ webView: WKWebView, context: Context) {
+        if abs(webView.pageZoom - zoomFactor) > 0.01 {
+            webView.pageZoom = zoomFactor
+        }
         loadIfNeeded(webView, coordinator: context.coordinator)
     }
 
@@ -40,12 +50,23 @@ public struct HTMLWebPreviewView: NSViewRepresentable {
     }
 }
 
-/// Full multi-page interactive PDF reader via Apple PDFKit.
+/// Full multi-page interactive PDF reader via Apple PDFKit with Zoom In/Out/Fit support.
 public struct NativePDFPreviewView: NSViewRepresentable {
     public let url: URL
+    public let zoomFactor: CGFloat
+    public let fitToken: Int
+
+    public init(url: URL, zoomFactor: CGFloat = 1.0, fitToken: Int = 0) {
+        self.url = url
+        self.zoomFactor = zoomFactor
+        self.fitToken = fitToken
+    }
 
     public final class Coordinator {
         var loadedURL: URL?
+        var lastZoom: CGFloat = 1.0
+        var lastFitToken: Int = 0
+        var baseFitScale: CGFloat = 1.0
     }
 
     public func makeCoordinator() -> Coordinator { Coordinator() }
@@ -62,6 +83,23 @@ public struct NativePDFPreviewView: NSViewRepresentable {
 
     public func updateNSView(_ view: PDFView, context: Context) {
         loadIfNeeded(view, coordinator: context.coordinator)
+        let coord = context.coordinator
+        if coord.lastFitToken != fitToken {
+            coord.lastFitToken = fitToken
+            coord.lastZoom = 1.0
+            view.autoScales = true
+        } else if abs(coord.lastZoom - zoomFactor) > 0.01 {
+            if abs(coord.lastZoom - 1.0) < 0.01 {
+                coord.baseFitScale = max(0.25, view.scaleFactor)
+            }
+            coord.lastZoom = zoomFactor
+            if abs(zoomFactor - 1.0) < 0.01 {
+                view.autoScales = true
+            } else {
+                view.autoScales = false
+                view.scaleFactor = coord.baseFitScale * zoomFactor
+            }
+        }
     }
 
     private func loadIfNeeded(_ view: PDFView, coordinator: Coordinator) {
