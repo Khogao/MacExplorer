@@ -162,7 +162,7 @@ fn office_xml_text(xml: &str, out: &mut String) {
     }
 }
 
-fn decode_xml_entities(s: &str, out: &mut String) {
+pub(crate) fn decode_xml_entities(s: &str, out: &mut String) {
     let mut rest = s;
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
@@ -179,6 +179,18 @@ fn decode_xml_entities(s: &str, out: &mut String) {
             "gt" => Some('>'),
             "quot" => Some('"'),
             "apos" => Some('\''),
+            // Common HTML named entities (EPUB/MOBI text); harmless for OOXML.
+            "nbsp" => Some('\u{a0}'),
+            "ndash" => Some('–'),
+            "mdash" => Some('—'),
+            "hellip" => Some('…'),
+            "lsquo" => Some('‘'),
+            "rsquo" => Some('’'),
+            "ldquo" => Some('“'),
+            "rdquo" => Some('”'),
+            "laquo" => Some('«'),
+            "raquo" => Some('»'),
+            "copy" => Some('©'),
             _ if ent.starts_with("#x") || ent.starts_with("#X") => {
                 u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32)
             }
@@ -209,7 +221,7 @@ fn part_number(name: &str) -> u32 {
 /// Entry count from the zip end-of-central-directory record (last <= 64 KiB of the file),
 /// read before `ZipArchive` indexes every entry: a 49 MB file of 600k empty entries otherwise
 /// costs ~180 MB RAM per file. `None` for ZIP64 (0xFFFF) or a missing record.
-fn zip_entry_count(f: &mut File) -> Option<u64> {
+pub(crate) fn zip_entry_count(f: &mut File) -> Option<u64> {
     const EOCD_MIN: u64 = 22;
     let len = f.seek(SeekFrom::End(0)).ok()?;
     if len < EOCD_MIN {

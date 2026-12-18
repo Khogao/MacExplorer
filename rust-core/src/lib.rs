@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod ebook;
 pub mod search;
 pub mod storage;
 
@@ -170,6 +171,23 @@ pub unsafe extern "C" fn explorer_core_search_dir(
         let cancel = borrow_cancel_token(cancel_token);
         let hits = search::fast_dir_search(Path::new(&root), &toks, &exts, max_results as usize, cancel);
         to_c_json(&hits)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Text-only e-book preview for EPUB/FB2/MOBI/AZW/AZW3 (returns JSON `EbookPreview`).
+/// `max_chars` bounds the chapter text returned.
+///
+/// # Safety
+/// `path` must be NULL or a valid NUL-terminated UTF-8 C string.
+/// Free the returned string with `explorer_core_free_string`.
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_ebook_preview(path: *const c_char, max_chars: u32) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(p) = from_c_str(path) else {
+            return to_c_json(&ebook::EbookPreview { error: Some("Null FFI path argument".into()), ..Default::default() });
+        };
+        to_c_json(&ebook::extract_ebook_preview(Path::new(&p), max_chars as usize))
     }))
     .unwrap_or(std::ptr::null_mut())
 }

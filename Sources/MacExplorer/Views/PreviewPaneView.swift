@@ -329,6 +329,9 @@ public struct PreviewPaneView: View {
         case .markdown(_, let raw, let truncated, let fileSize):
             markdownPreview(raw: raw, truncated: truncated, fileSize: fileSize, palette: p)
 
+        case .ebook(_, let book, let fileSize):
+            ebookPreview(book: book, fileSize: fileSize, palette: p)
+
         case .archive(let url, let formatLabel, let entries, let total, let fileSize):
             archivePreview(url: url, formatLabel: formatLabel, entries: entries, total: total, fileSize: fileSize, palette: p)
 

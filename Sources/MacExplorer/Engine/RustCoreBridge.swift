@@ -24,6 +24,27 @@ public struct RustContentSearchResult: Codable, Sendable {
     public static let empty = RustContentSearchResult(hits: [], host_extract_paths: [])
 }
 
+public struct RustEbookChapter: Codable, Sendable {
+    public let title: String
+    public let text: String
+}
+
+/// Text-only e-book preview from the Rust core (EPUB/FB2/MOBI/AZW/AZW3).
+public struct RustEbookPreview: Codable, Sendable {
+    public let format: String
+    public let title: String
+    public let authors: [String]
+    public let language: String
+    public let publisher: String
+    public let description: String
+    public let cover_base64: String?
+    public let cover_mime: String
+    public let chapters: [RustEbookChapter]
+    public let truncated: Bool
+    public let drm: Bool
+    public let error: String?
+}
+
 public struct RustDirSearchHit: Codable, Sendable {
     public let path: String
     public let name: String
@@ -172,6 +193,18 @@ public enum RustCoreBridge {
             return nil
         }
         return hits
+    }
+
+    /// Metadata, cover and opening chapters of an e-book; `nil` only if the core returned no JSON.
+    public static func ebookPreview(at url: URL, maxChars: UInt32 = 60_000) async -> RustEbookPreview? {
+        let path = url.path
+        return await withCheckedContinuation { continuation in
+            ffiQueue.async {
+                let json = path.withCString { takeOwnedString(explorer_core_ebook_preview($0, maxChars)) }
+                let book = json.data(using: .utf8).flatMap { try? JSONDecoder().decode(RustEbookPreview.self, from: $0) }
+                continuation.resume(returning: book)
+            }
+        }
     }
 
     public static func extractArchiveClean(archiveURL: URL, destDir: URL) async -> RustArchiveExtractResult {

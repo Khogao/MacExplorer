@@ -34,6 +34,28 @@ public struct JSONTreeNode: Identifiable, Sendable {
     public let children: [JSONTreeNode]?
 }
 
+/// One paragraph or chapter heading of an e-book preview, pre-split for a lazy list.
+public struct EbookBlock: Identifiable, Sendable {
+    public let id: Int
+    public let isHeading: Bool
+    public let text: String
+}
+
+public struct EbookPreviewInfo: Sendable {
+    public let format: String
+    public let title: String
+    public let authors: [String]
+    public let language: String
+    public let publisher: String
+    public let description: String
+    public let cover: CGImage?
+    public let blocks: [EbookBlock]
+    public let chapterCount: Int
+    public let truncated: Bool
+    public let drm: Bool
+    public let message: String?
+}
+
 public enum PreviewPayload: Sendable {
     case none
     case loading(URL)
@@ -51,6 +73,7 @@ public enum PreviewPayload: Sendable {
     case code(url: URL, language: String, lines: [String], truncated: Bool, fileSize: UInt64)
     case markdown(url: URL, raw: String, truncated: Bool, fileSize: UInt64)
     case archive(url: URL, formatLabel: String, entries: [String], totalEntries: Int, fileSize: UInt64)
+    case ebook(url: URL, book: EbookPreviewInfo, fileSize: UInt64)
     case directory(url: URL, folderCount: Int, fileCount: Int, sampleChildren: [DirectorySampleItem])
     case packageInfo(url: URL, typeLabel: String, isPhotosLibrary: Bool)
     case cloudPlaceholder(url: URL, displayName: String, fileSize: UInt64)
@@ -72,6 +95,7 @@ public actor PreviewEngine {
     private static let maxHexBytes = 4096
     private static let maxImagePixels = 1600
     private static let maxZipEntries = 2000
+    static let ebookExtensions: Set<String> = ["epub", "fb2", "mobi", "azw", "azw3", "prc"]
 
     public init() {}
 
@@ -81,6 +105,12 @@ public actor PreviewEngine {
         let isPackage = values?.isPackage ?? false
         let isDir = (values?.isDirectory ?? false) && !isPackage
         let fileSize = UInt64(max(0, values?.fileSize ?? 0))
+
+        // E-books first: Apple Books keeps an EPUB as an unpacked `.epub` folder (often a package).
+        if Self.ebookExtensions.contains(url.pathExtension.lowercased()),
+           let book = await loadEbookPreview(url: url, isFolder: values?.isDirectory ?? false) {
+            return .ebook(url: url, book: book, fileSize: fileSize)
+        }
 
         if isDir {
             return loadDirectoryPreview(url: url)
@@ -255,6 +285,52 @@ public actor PreviewEngine {
             return .error(url: url, message: "Cannot read file (permission denied)")
         }
         return loadHexDump(url: url, fileSize: fileSize, kindLabel: kind.label)
+    }
+
+    /// `nil` lets a folder that merely ends in `.epub` fall back to the normal folder/package preview.
+    private func loadEbookPreview(url: URL, isFolder: Bool) async -> EbookPreviewInfo? {
+        guard let raw = await RustCoreBridge.ebookPreview(at: url) else { return nil }
+        if isFolder && raw.error != nil { return nil }
+        var cover: CGImage?
+        if let b64 = raw.cover_base64, let data = Data(base64Encoded: b64),
+           let src = CGImageSourceCreateWithData(data as CFData, nil) {
+            let opts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 600,
+            ]
+            cover = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+        }
+        var blocks: [EbookBlock] = []
+        for chapter in raw.chapters {
+            let heading = chapter.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !heading.isEmpty {
+                blocks.append(EbookBlock(id: blocks.count, isHeading: true, text: heading))
+            }
+            var paragraphs = chapter.text.components(separatedBy: "\n\n")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            // The heading is usually repeated as the chapter's first paragraph.
+            if !heading.isEmpty, paragraphs.first == heading { paragraphs.removeFirst() }
+            for para in paragraphs {
+                blocks.append(EbookBlock(id: blocks.count, isHeading: false, text: para))
+            }
+        }
+        let description = raw.description.count > 800 ? String(raw.description.prefix(800)) + "…" : raw.description
+        return EbookPreviewInfo(
+            format: raw.format,
+            title: raw.title,
+            authors: raw.authors,
+            language: raw.language,
+            publisher: raw.publisher,
+            description: description,
+            cover: cover,
+            blocks: blocks,
+            chapterCount: raw.chapters.count,
+            truncated: raw.truncated,
+            drm: raw.drm,
+            message: raw.error
+        )
     }
 
     private func loadDirectoryPreview(url: URL) -> PreviewPayload {

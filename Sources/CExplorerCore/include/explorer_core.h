@@ -11,6 +11,7 @@ void explorer_core_free_string(char *ptr);
 char *explorer_core_scan_storage(const char *root_path, const void *cancel_token);
 char *explorer_core_find_duplicates(const char *root_path, uint64_t min_bytes, uint32_t max_groups, const void *cancel_token);
 char *explorer_core_content_search(const char *root_path, const char *query, uint32_t max_hits, const void *cancel_token);
+char *explorer_core_ebook_preview(const char *path, uint32_t max_chars);
 void *explorer_core_cancel_token_new(void);
 void explorer_core_cancel_token_cancel(void *token);
 void explorer_core_cancel_token_free(void *token);
