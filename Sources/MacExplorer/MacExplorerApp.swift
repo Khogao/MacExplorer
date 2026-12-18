@@ -262,12 +262,14 @@ final class KeyboardRouter {
         }
 
         // Ignore modified shortcuts (handled by menu commands)
-        if mods.contains(.command) || mods.contains(.control) {
+        let userMods = mods.intersection([.command, .option, .control, .shift])
+        if userMods.contains(.command) || userMods.contains(.control) {
             return event
         }
 
         // Folder Tree keyboard navigation (Up/Down move, Right expand/step in, Left collapse/up 1 level)
-        if vm.folderTreeFocused && vm.showSidebar && vm.showFolderTree && !vm.quickLookOpen && mods.isEmpty {
+        // NOTE: Arrow keys on macOS always include .numericPad & .function in modifierFlags, so check userMods.isEmpty!
+        if vm.folderTreeFocused && vm.showSidebar && vm.showFolderTree && !vm.quickLookOpen && userMods.isEmpty {
             switch keyCode {
             case 126: // Up arrow -> previous folder in tree
                 vm.moveFolderTreeSelection(delta: -1)
