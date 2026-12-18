@@ -77,12 +77,18 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var columnCache: [URL: [FileEntry]] = [:]
     private var columnRequested: Set<URL> = []
 
-    // Sidebar Navigation Folder Tree (Windows Explorer-style)
+    // Sidebar Navigation Folder Tree (Windows Explorer-style) & collapsible sections
     @Published public var showFolderTree: Bool = {
         if UserDefaults.standard.object(forKey: "ui.showFolderTree") == nil {
             return true
         }
         return UserDefaults.standard.bool(forKey: "ui.showFolderTree")
+    }()
+    @Published public var showTagsSection: Bool = {
+        if UserDefaults.standard.object(forKey: "ui.showTagsSection") == nil {
+            return false
+        }
+        return UserDefaults.standard.bool(forKey: "ui.showTagsSection")
     }()
     @Published public var treeExpandedPaths: Set<String> = []
     @Published public var treeChildrenCache: [String: [URL]] = [:]
@@ -569,6 +575,11 @@ public final class ExplorerViewModel: ObservableObject {
         if showFolderTree {
             syncFolderTreeToCurrentDir()
         }
+    }
+
+    public func toggleTagsSection() {
+        showTagsSection.toggle()
+        UserDefaults.standard.set(showTagsSection, forKey: "ui.showTagsSection")
     }
 
     public func collapseTreeToCurrentDir() {

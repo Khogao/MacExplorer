@@ -101,38 +101,70 @@ public struct SidebarView: View {
                     }
                 }
 
-                // Finder Color Tags
+                // Finder Color Tags (collapsible to save space for Folder Tree & Volumes)
                 VStack(alignment: .leading, spacing: 2) {
                     let _ = vm.tagVersion
-                    sectionHeader("TAGS", palette: p)
-                    ForEach(FinderTag.allCases, id: \.self) { tag in
-                        let count = vm.userStore.count(for: tag)
-                        Button {
-                            vm.openTagView(tag)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(tag.color)
-                                    .frame(width: 9, height: 9)
-                                Text(tag.label)
-                                    .font(AppFonts.ui(12.5, weight: vm.activeTagView == tag ? .semibold : .regular))
-                                    .foregroundStyle(p.textPrimary)
-                                Spacer()
-                                if count > 0 {
-                                    Text("\(count)")
-                                        .font(AppFonts.mono(10.5))
-                                        .foregroundStyle(p.textMuted)
+                    Button {
+                        vm.toggleTagsSection()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: vm.showTagsSection ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(p.textMuted)
+                                .frame(width: 10)
+                            Text("TAGS")
+                                .font(AppFonts.ui(10, weight: .bold))
+                                .tracking(0.8)
+                                .foregroundStyle(p.textMuted)
+                            Spacer()
+                            if !vm.showTagsSection {
+                                HStack(spacing: 3) {
+                                    ForEach(FinderTag.allCases, id: \.self) { tag in
+                                        Circle()
+                                            .fill(tag.color)
+                                            .frame(width: 6, height: 6)
+                                    }
                                 }
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
-                                    .fill(vm.activeTagView == tag ? p.bgSelected : Color.clear)
-                            )
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(vm.showTagsSection ? "Collapse Tags" : "Expand Color Tags")
+                    .accessibilityLabel(vm.showTagsSection ? "Collapse Color Tags" : "Expand Color Tags")
+
+                    if vm.showTagsSection {
+                        ForEach(FinderTag.allCases, id: \.self) { tag in
+                            let count = vm.userStore.count(for: tag)
+                            Button {
+                                vm.openTagView(tag)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(tag.color)
+                                        .frame(width: 9, height: 9)
+                                    Text(tag.label)
+                                        .font(AppFonts.ui(12.5, weight: vm.activeTagView == tag ? .semibold : .regular))
+                                        .foregroundStyle(p.textPrimary)
+                                    Spacer()
+                                    if count > 0 {
+                                        Text("\(count)")
+                                            .font(AppFonts.mono(10.5))
+                                            .foregroundStyle(p.textMuted)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                                        .fill(vm.activeTagView == tag ? p.bgSelected : Color.clear)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
 
