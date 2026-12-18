@@ -26,7 +26,13 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var quickAccess: [QuickAccessItem] = []
     @Published public var pinnedFolders: [URL] = []
     @Published public var networkLocations: [NetworkLocation] = []
-    @Published public var activeTagView: FinderTag? = nil
+    public var activeTagView: FinderTag? {
+        get { currentTab?.activeTag }
+        set {
+            guard activeTabIndex < tabs.count else { return }
+            tabs[activeTabIndex].activeTag = newValue
+        }
+    }
     @Published public var tagVersion: Int = 0
 
     @Published public var themeMode: ThemeMode = .system
@@ -269,7 +275,6 @@ public final class ExplorerViewModel: ObservableObject {
     public func selectTab(index: Int) {
         guard index >= 0, index < tabs.count else { return }
         activeTabIndex = index
-        activeTagView = nil
         editingAddress = false
         renameState = nil
         syncFolderTreeToCurrentDir()
@@ -1564,26 +1569,38 @@ public final class ExplorerViewModel: ObservableObject {
         let assistant = aiAssistant
 
         Task.detached(priority: .userInitiated) {
-            do {
-                let (count, undoBatch) = try await assistant.executePlan(plan)
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.aiBusy = false
+            let result = await assistant.executePlan(plan)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.aiBusy = false
+
+                // Sync any applied tags into UserStore so already-tagged files update immediately in UI
+                if !result.taggedOps.isEmpty {
+                    for (url, tag) in result.taggedOps {
+                        try? self.userStore.setTags(paths: [url], tag: tag)
+                    }
+                    self.tagVersion &+= 1
+                }
+
+                // Always preserve undo steps for any operations that succeeded (even on partial mid-batch error)
+                if !result.undoBatch.steps.isEmpty {
+                    self.aiUndoStack.append(result.undoBatch)
+                    if self.aiUndoStack.count > 20 {
+                        self.aiUndoStack.removeFirst()
+                    }
+                }
+
+                if let err = result.errorMessage {
+                    self.aiError = "Execution stopped after \(result.appliedCount) change(s): \(err)"
+                    if result.appliedCount > 0 {
+                        self.reload()
+                    }
+                } else {
                     self.aiModalOpen = false
                     self.aiPlan = nil
-                    if !undoBatch.steps.isEmpty {
-                        self.aiUndoStack.append(undoBatch)
-                        if self.aiUndoStack.count > 20 {
-                            self.aiUndoStack.removeFirst()
-                        }
-                    }
-                    self.showToast("AI applied \(count) change(s) — press ⌘Z to undo")
+                    let undoHint = result.undoBatch.steps.isEmpty ? "" : " — press ⌘Z to undo"
+                    self.showToast("AI applied \(result.appliedCount) change(s)\(undoHint)")
                     self.reload()
-                }
-            } catch {
-                await MainActor.run { [weak self] in
-                    self?.aiBusy = false
-                    self?.aiError = "Execution error: \(error.localizedDescription)"
                 }
             }
         }

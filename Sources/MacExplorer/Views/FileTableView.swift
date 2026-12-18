@@ -132,34 +132,7 @@ public struct FileTableView: View {
                             }
                         }
 
-                        Spacer(minLength: 4)
-
-                        // 1-click Column Picker menu (+ / show / hide columns)
-                        Menu {
-                            ForEach(DetailsColumnID.allCases.filter { $0 != .name }) { col in
-                                let visible = vm.detailsColumns.order.contains(col)
-                                Button {
-                                    vm.toggleDetailsColumn(col)
-                                } label: {
-                                    Label(col.title, systemImage: visible ? "checkmark" : "")
-                                }
-                            }
-                            Divider()
-                            Button("Reset Columns to Default") {
-                                vm.resetDetailsColumns()
-                            }
-                        } label: {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(p.textMuted)
-                                .frame(width: 22, height: 20)
-                                .contentShape(Rectangle())
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .frame(width: 24)
-                        .help("Customize Columns (Add / Hide / Reset)")
-                        .accessibilityLabel("Customize Columns")
+                        Spacer(minLength: 28)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
@@ -210,6 +183,41 @@ public struct FileTableView: View {
                 }
                 .frame(width: totalRowWidth, alignment: .leading)
             }
+            .overlay(alignment: .topTrailing) {
+                // Pinned 1-click Column Picker menu (never scrolls off-screen when many columns are enabled)
+                Menu {
+                    ForEach(DetailsColumnID.allCases.filter { $0 != .name }) { col in
+                        let visible = vm.detailsColumns.order.contains(col)
+                        Button {
+                            vm.toggleDetailsColumn(col)
+                        } label: {
+                            Label(col.title, systemImage: visible ? "checkmark" : "")
+                        }
+                    }
+                    Divider()
+                    Button("Reset Columns to Default") {
+                        vm.resetDetailsColumns()
+                    }
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(p.textMuted)
+                        .frame(width: 28, height: 29)
+                        .background(p.bgToolbar)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(p.border.opacity(0.7)).frame(width: 1)
+                        }
+                        .overlay(alignment: .bottom) {
+                            Rectangle().fill(p.border).frame(height: 1)
+                        }
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 28, height: 29)
+                .help("Customize Columns (Add / Hide / Reset)")
+                .accessibilityLabel("Customize Columns")
+            }
         }
     }
 
@@ -243,6 +251,8 @@ public struct FileTableView: View {
                     Spacer(minLength: 0)
                 }
             }
+            .padding(.leading, col.isTrailingAligned ? 0 : 6)
+            .padding(.trailing, col.isTrailingAligned ? 6 : 0)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -288,58 +298,14 @@ public struct FileTableView: View {
             LazyVGrid(columns: cols, spacing: 10) {
                 let _ = vm.tagVersion
                 ForEach(Array(tab.filteredEntries.enumerated()), id: \.element.id) { index, entry in
-                    let isSelected = tab.selectedPaths.contains(entry.path)
-                    let tag = vm.tag(for: entry.path)
-                    VStack(spacing: 6) {
-                        ZStack(alignment: .topTrailing) {
-                            Image(systemName: entry.kind.sfSymbol)
-                                .font(.system(size: 32, weight: .light))
-                                .foregroundStyle(p.color(for: entry.kind))
-                                .frame(width: 54, height: 48)
-                            if let tag {
-                                Circle()
-                                    .fill(tag.color)
-                                    .frame(width: 8, height: 8)
-                                    .offset(x: 4, y: 2)
-                            }
-                        }
-                        Text(entry.name)
-                            .font(AppFonts.ui(12, weight: isSelected ? .semibold : .regular))
-                            .foregroundStyle(p.textPrimary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                            .frame(height: 32, alignment: .top)
-                        Text(entry.isDir ? "Folder" : formatSize(entry.size))
-                            .font(AppFonts.mono(10))
-                            .foregroundStyle(p.textMuted)
-                    }
-                    .padding(8)
-                    .frame(maxWidth: .infinity)
-                    .background(
-                        RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
-                            .fill(isSelected ? p.bgSelected : p.bgCard.opacity(0.45))
+                    GridItemCardView(
+                        vm: vm,
+                        entry: entry,
+                        index: index,
+                        isSelected: tab.selectedPaths.contains(entry.path),
+                        tag: vm.tag(for: entry.path),
+                        palette: p
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
-                            .stroke(isSelected ? p.accent : p.border.opacity(0.6), lineWidth: isSelected ? 1.5 : 1)
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        vm.activateEntry(entry)
-                    }
-                    .onTapGesture(count: 1) {
-                        let mods = NSEvent.modifierFlags
-                        vm.selectRow(index, command: mods.contains(.command), shift: mods.contains(.shift))
-                    }
-                    .contextMenu {
-                        FileContextMenu(vm: vm, entry: entry)
-                    }
-                    .draggable(entry.path)
-                    .dropDestination(for: URL.self) { urls, _ in
-                        guard entry.isDir else { return false }
-                        vm.dropMove(urls: urls, into: entry.path)
-                        return true
-                    }
                 }
             }
             .padding(12)
@@ -470,6 +436,8 @@ private struct FileRowView: View {
             ForEach(columns) { col in
                 let colW = (col == .name) ? nameWidth : vm.detailsColumns.width(for: col)
                 cellView(for: col, isRenaming: isRenaming)
+                    .padding(.leading, col.isTrailingAligned ? 0 : 6)
+                    .padding(.trailing, col.isTrailingAligned ? 6 : 0)
                     .frame(width: colW, alignment: col.isTrailingAligned ? .trailing : .leading)
                     .padding(.trailing, 8)
             }
@@ -679,5 +647,94 @@ public struct EmptyCanvasContextMenu: View {
         Button("Reload Folder") { vm.reload() }
         Divider()
         Button("AI File Assistant…") { vm.openAIModal() }
+    }
+}
+
+@MainActor
+private struct GridItemCardView: View {
+    @ObservedObject var vm: ExplorerViewModel
+    let entry: FileEntry
+    let index: Int
+    let isSelected: Bool
+    let tag: FinderTag?
+    let palette: Palette
+
+    @FocusState private var renameFocused: Bool
+
+    var body: some View {
+        let isRenaming = (vm.renameState?.target == entry.path)
+        VStack(spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: entry.kind.sfSymbol)
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(palette.color(for: entry.kind))
+                    .frame(width: 54, height: 48)
+                if let tag {
+                    Circle()
+                        .fill(tag.color)
+                        .frame(width: 8, height: 8)
+                        .offset(x: 4, y: 2)
+                }
+            }
+
+            if isRenaming {
+                TextField("", text: Binding(
+                    get: { vm.renameState?.draft ?? entry.name },
+                    set: { vm.renameState?.draft = $0 }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .font(AppFonts.ui(11.5))
+                .multilineTextAlignment(.center)
+                .focused($renameFocused)
+                .onAppear {
+                    DispatchQueue.main.async { renameFocused = true }
+                }
+                .onSubmit { vm.commitRename() }
+                .onExitCommand { vm.cancelRename() }
+                .frame(height: 32)
+            } else {
+                Text(entry.name)
+                    .font(AppFonts.ui(12, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(palette.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .frame(height: 32, alignment: .top)
+            }
+
+            Text(entry.isDir ? "Folder" : formatSize(entry.size))
+                .font(AppFonts.mono(10))
+                .foregroundStyle(palette.textMuted)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
+                .fill(isSelected ? palette.bgSelected : palette.bgCard.opacity(0.45))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
+                .stroke(isSelected ? palette.accent : palette.border.opacity(0.6), lineWidth: isSelected ? 1.5 : 1)
+        )
+        .contentShape(Rectangle())
+        .help(entry.name)
+        .accessibilityLabel(entry.name)
+        .onTapGesture(count: 2) {
+            guard !isRenaming else { return }
+            vm.activateEntry(entry)
+        }
+        .onTapGesture(count: 1) {
+            guard !isRenaming else { return }
+            let mods = NSEvent.modifierFlags
+            vm.selectRow(index, command: mods.contains(.command), shift: mods.contains(.shift))
+        }
+        .contextMenu {
+            FileContextMenu(vm: vm, entry: entry)
+        }
+        .draggable(entry.path)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard entry.isDir else { return false }
+            vm.dropMove(urls: urls, into: entry.path)
+            return true
+        }
     }
 }

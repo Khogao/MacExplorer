@@ -14,11 +14,14 @@ public struct PreviewPaneView: View {
         let p = vm.palette
         VStack(alignment: .leading, spacing: 0) {
             // Header
-            HStack(spacing: 8) {
-                Text(isModal ? "QUICK LOOK" : "PREVIEW")
-                    .font(AppFonts.ui(10.5, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(p.accent)
+            HStack(spacing: 6) {
+                if isModal || vm.previewTargetURL == nil {
+                    Text(isModal ? "QUICK LOOK" : "PREVIEW")
+                        .font(AppFonts.ui(10.5, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(p.accent)
+                        .fixedSize()
+                }
 
                 if let url = vm.previewTargetURL {
                     Text(url.lastPathComponent)
@@ -26,9 +29,13 @@ public struct PreviewPaneView: View {
                         .foregroundStyle(p.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .frame(minWidth: 50, alignment: .leading)
+                        .layoutPriority(0)
+                        .help(url.lastPathComponent)
+                        .accessibilityLabel(url.lastPathComponent)
                 }
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 if let url = vm.previewTargetURL {
                     if vm.previewPayload.supportsSourceToggle {

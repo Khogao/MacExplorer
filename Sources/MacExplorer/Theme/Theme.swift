@@ -96,7 +96,7 @@ public struct Palette: Sendable {
             imageOutline: Color(nsColor: .separatorColor).opacity(0.7),
             textPrimary: Color(nsColor: .labelColor),
             textSecondary: Color(nsColor: .secondaryLabelColor),
-            textMuted: Color(nsColor: .tertiaryLabelColor),
+            textMuted: Color(nsColor: .secondaryLabelColor).opacity(0.82),
             accent: Color.accentColor,
             folder: Color(nsColor: .systemCyan),
             code: Color(nsColor: .systemTeal),

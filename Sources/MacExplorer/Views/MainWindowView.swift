@@ -3,6 +3,8 @@ import SwiftUI
 public struct MainWindowView: View {
     @ObservedObject var vm: ExplorerViewModel
     @FocusState private var addressFieldFocused: Bool
+    @FocusState private var newFolderFieldFocused: Bool
+    @FocusState private var nasAddressFieldFocused: Bool
     @StateObject private var sidebarResize = PreviewResizeBox()
     @StateObject private var previewResize = PreviewResizeBox()
 
@@ -237,6 +239,11 @@ public struct MainWindowView: View {
                         .liquidGlassCapsule(interactive: true)
                     }
 
+                    Rectangle()
+                        .fill(p.border.opacity(0.8))
+                        .frame(width: 1, height: 14)
+                        .padding(.horizontal, 1)
+
                     iconToggleButton(
                         symbol: "sidebar.left",
                         active: vm.showSidebar,
@@ -246,16 +253,19 @@ public struct MainWindowView: View {
                         vm.toggleSidebar()
                     }
 
-                    if !vm.aiUndoStack.isEmpty {
-                        iconToggleButton(
-                            symbol: "arrow.uturn.backward",
-                            active: false,
-                            palette: p,
-                            help: "Undo Last Action (⌘Z)"
-                        ) {
-                            vm.undoLastAIBatch()
-                        }
+                    iconToggleButton(
+                        symbol: "sidebar.right",
+                        active: vm.showPreviewPane,
+                        palette: p,
+                        help: "Toggle Preview Pane (⌥P)"
+                    ) {
+                        vm.togglePreviewPane()
                     }
+
+                    Rectangle()
+                        .fill(p.border.opacity(0.8))
+                        .frame(width: 1, height: 14)
+                        .padding(.horizontal, 1)
 
                     Button {
                         vm.toggleTheme()
@@ -266,26 +276,25 @@ public struct MainWindowView: View {
                             Text(vm.themeMode.shortLabel)
                                 .font(AppFonts.ui(11, weight: .medium))
                         }
-                        .foregroundStyle(vm.themeMode != .system ? p.accent : p.textSecondary)
+                        .foregroundStyle(p.textSecondary)
                         .padding(.horizontal, 8)
                         .frame(height: 24)
-                        .liquidGlassCapsule(
-                            interactive: true,
-                            tint: vm.themeMode != .system ? p.accent.opacity(0.22) : nil
-                        )
+                        .liquidGlassCapsule(interactive: true, tint: nil)
                         .fixedSize()
                     }
                     .buttonStyle(.plain)
                     .help("Switch Appearance: Auto / Dark / Light (⌘⇧D)")
                     .accessibilityLabel("Appearance: \(vm.themeMode.label)")
 
-                    iconToggleButton(
-                        symbol: "sidebar.right",
-                        active: vm.showPreviewPane,
-                        palette: p,
-                        help: "Toggle Preview Pane (⌥P)"
-                    ) {
-                        vm.togglePreviewPane()
+                    if !vm.aiUndoStack.isEmpty {
+                        iconToggleButton(
+                            symbol: "arrow.uturn.backward",
+                            active: false,
+                            palette: p,
+                            help: "Undo Last Action (⌘Z)"
+                        ) {
+                            vm.undoLastAIBatch()
+                        }
                     }
 
                     iconToggleButton(
@@ -537,10 +546,12 @@ public struct MainWindowView: View {
                 Circle()
                     .fill(vm.indexMode == .indexing ? p.warning : p.success)
                     .frame(width: 6, height: 6)
-                Text("\(vm.indexMode.label): \(vm.indexedCount.formatted())")
+                Text(vm.indexMode == .indexing ? "Indexing…" : "Indexed: \(vm.indexedCount.formatted())")
                     .font(AppFonts.mono(10.5))
                     .foregroundStyle(p.textMuted)
             }
+            .help("\(vm.indexMode.label) active — press ⌘K for instant search")
+            .accessibilityLabel("\(vm.indexMode.label): \(vm.indexedCount) items indexed")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
@@ -668,7 +679,12 @@ public struct MainWindowView: View {
                     .foregroundStyle(p.textPrimary)
                 TextField("Folder name", text: $vm.newFolderDraft)
                     .textFieldStyle(.roundedBorder)
+                    .focused($newFolderFieldFocused)
+                    .onAppear {
+                        DispatchQueue.main.async { newFolderFieldFocused = true }
+                    }
                     .onSubmit { vm.commitNewFolder() }
+                    .onExitCommand { vm.newFolderModalOpen = false }
                 HStack {
                     Spacer()
                     Button("Cancel") { vm.newFolderModalOpen = false }
@@ -691,12 +707,18 @@ public struct MainWindowView: View {
                     Text("Label (optional)").font(AppFonts.ui(11.5)).foregroundStyle(p.textSecondary)
                     TextField("e.g. Home NAS", text: $vm.nasLabelDraft)
                         .textFieldStyle(.roundedBorder)
+                        .onExitCommand { vm.connectNASModalOpen = false }
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("SMB Address").font(AppFonts.ui(11.5)).foregroundStyle(p.textSecondary)
                     TextField("smb://192.168.1.10/Share", text: $vm.nasAddressDraft)
                         .textFieldStyle(.roundedBorder)
+                        .focused($nasAddressFieldFocused)
+                        .onAppear {
+                            DispatchQueue.main.async { nasAddressFieldFocused = true }
+                        }
                         .onSubmit { vm.commitConnectNAS() }
+                        .onExitCommand { vm.connectNASModalOpen = false }
                 }
                 HStack {
                     Spacer()

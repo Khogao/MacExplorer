@@ -328,6 +328,7 @@ public struct TabState: Identifiable {
     public var loading: Bool = true
     public var loadGen: UInt64 = 1
     public var error: String?
+    public var activeTag: FinderTag? = nil
 
     public init(id: UInt64, initialDir: URL) {
         self.id = id
@@ -337,6 +338,9 @@ public struct TabState: Identifiable {
     }
 
     public var title: String {
+        if let activeTag {
+            return "Tag: \(activeTag.label)"
+        }
         if currentDir.path == "/" {
             return "Macintosh HD"
         }

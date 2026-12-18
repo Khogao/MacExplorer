@@ -154,8 +154,10 @@ import Testing
     #expect(!plan.operations[3].isValid)
 
     let assistant = AIAssistant()
-    let (applied, undoBatch) = try await assistant.executePlan(plan)
-    #expect(applied == 2)
+    let execResult = await assistant.executePlan(plan)
+    #expect(execResult.errorMessage == nil)
+    #expect(execResult.appliedCount == 2)
+    let undoBatch = execResult.undoBatch
     #expect(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("PDFs/report.pdf").path))
 
     let undone = try await assistant.undoBatch(undoBatch)

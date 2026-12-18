@@ -32,7 +32,7 @@ public struct ColumnsView: View {
                                     HStack {
                                         Text(seg.0)
                                             .font(AppFonts.ui(11.5, weight: .semibold))
-                                            .foregroundStyle(p.textSecondary)
+                                            .foregroundStyle(isLast ? p.textPrimary : p.textSecondary)
                                             .lineLimit(1)
                                         Spacer()
                                         Text("\(entries.count)")
@@ -63,48 +63,15 @@ public struct ColumnsView: View {
                                                 ForEach(entries) { entry in
                                                     let isAncestor = (nextPath == entry.path)
                                                     let isFocused = (tab.focusedEntry?.path == entry.path)
-                                                    let highlight = isAncestor || isFocused
-                                                    HStack(spacing: 6) {
-                                                        Image(systemName: entry.kind.sfSymbol)
-                                                            .font(.system(size: 12.5))
-                                                            .foregroundStyle(p.color(for: entry.kind))
-                                                            .frame(width: 16)
-                                                        Text(entry.name)
-                                                            .font(AppFonts.ui(12.5, weight: highlight ? .semibold : .regular))
-                                                            .foregroundStyle(p.textPrimary)
-                                                            .lineLimit(1)
-                                                        Spacer()
-                                                        if entry.isDir {
-                                                            Image(systemName: "chevron.right")
-                                                                .font(.system(size: 9.5, weight: .semibold))
-                                                                .foregroundStyle(p.textMuted)
-                                                        }
-                                                    }
-                                                    .padding(.horizontal, 8)
-                                                    .padding(.vertical, 5)
-                                                    .background(
-                                                        RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
-                                                            .fill(highlight ? p.bgSelected : Color.clear)
+                                                    ColumnEntryRowView(
+                                                        vm: vm,
+                                                        entry: entry,
+                                                        dirURL: dirURL,
+                                                        tab: tab,
+                                                        isFocused: isFocused,
+                                                        isAncestor: isAncestor,
+                                                        palette: p
                                                     )
-                                                    .contentShape(Rectangle())
-                                                    .onTapGesture(count: 2) {
-                                                        vm.activateEntry(entry)
-                                                    }
-                                                    .onTapGesture(count: 1) {
-                                                        if entry.isDir {
-                                                            vm.navigate(to: entry.path)
-                                                        } else {
-                                                            if dirURL == tab.currentDir.standardizedFileURL,
-                                                               let row = tab.filteredEntries.firstIndex(where: { $0.path == entry.path }) {
-                                                                vm.selectRow(row)
-                                                            } else {
-                                                                vm.navigate(to: dirURL, selectAfterLoad: entry.path)
-                                                            }
-                                                        }
-                                                    }
-                                                    .contextMenu {
-                                                        FileContextMenu(vm: vm, entry: entry)
-                                                    }
                                                 }
                                             }
                                             .padding(4)
@@ -145,5 +112,86 @@ public struct ColumnsView: View {
                 }
             }
         )
+    }
+}
+
+@MainActor
+private struct ColumnEntryRowView: View {
+    @ObservedObject var vm: ExplorerViewModel
+    let entry: FileEntry
+    let dirURL: URL
+    let tab: TabState
+    let isFocused: Bool
+    let isAncestor: Bool
+    let palette: Palette
+
+    @FocusState private var renameFocused: Bool
+
+    var body: some View {
+        let isRenaming = (vm.renameState?.target == entry.path)
+        let rowFill: Color = isFocused ? palette.bgSelected : (isAncestor ? palette.bgHover : Color.clear)
+        HStack(spacing: 6) {
+            Image(systemName: entry.kind.sfSymbol)
+                .font(.system(size: 12.5))
+                .foregroundStyle(palette.color(for: entry.kind))
+                .frame(width: 16)
+
+            if isRenaming {
+                TextField("", text: Binding(
+                    get: { vm.renameState?.draft ?? entry.name },
+                    set: { vm.renameState?.draft = $0 }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .font(AppFonts.ui(12))
+                .focused($renameFocused)
+                .onAppear {
+                    DispatchQueue.main.async { renameFocused = true }
+                }
+                .onSubmit { vm.commitRename() }
+                .onExitCommand { vm.cancelRename() }
+            } else {
+                Text(entry.name)
+                    .font(AppFonts.ui(12.5, weight: (isFocused || isAncestor) ? .semibold : .regular))
+                    .foregroundStyle(palette.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 4)
+            if entry.isDir && !isRenaming {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(isFocused ? palette.accent : palette.textMuted)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                .fill(rowFill)
+        )
+        .contentShape(Rectangle())
+        .help(entry.name)
+        .accessibilityLabel(entry.name)
+        .onTapGesture(count: 2) {
+            guard !isRenaming else { return }
+            vm.activateEntry(entry)
+        }
+        .onTapGesture(count: 1) {
+            guard !isRenaming else { return }
+            if entry.isDir {
+                vm.navigate(to: entry.path)
+            } else {
+                if dirURL == tab.currentDir.standardizedFileURL,
+                   let row = tab.filteredEntries.firstIndex(where: { $0.path == entry.path }) {
+                    vm.selectRow(row)
+                } else {
+                    vm.navigate(to: dirURL, selectAfterLoad: entry.path)
+                }
+            }
+        }
+        .contextMenu {
+            FileContextMenu(vm: vm, entry: entry)
+        }
     }
 }

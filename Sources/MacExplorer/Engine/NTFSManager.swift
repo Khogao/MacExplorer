@@ -158,15 +158,16 @@ public actor NTFSManager {
 
         let sh: String
         if let anylinuxfs = status.anylinuxfsPath {
-            // Unmount read-only macOS FSKit mount, then mount via anylinuxfs (Linux kernel ntfs3)
+            // Unmount read-only macOS FSKit mount synchronously first; abort if unmount fails.
+            // Then launch anylinuxfs (Linux kernel ntfs3) in background.
             sh = """
-            /usr/sbin/diskutil unmount '\(deviceNode)' && \
+            /usr/sbin/diskutil unmount '\(deviceNode)' || exit 1; \
             /usr/bin/nohup '\(anylinuxfs)' '\(deviceNode)' >/dev/null 2>&1 </dev/null & \
             sleep 2
             """
         } else if let ntfs3g = status.ntfs3gPath {
             sh = """
-            /usr/sbin/diskutil unmount '\(deviceNode)' && \
+            /usr/sbin/diskutil unmount '\(deviceNode)' || exit 1; \
             /bin/mkdir -p '\(mountPoint)' && \
             '\(ntfs3g)' '\(deviceNode)' '\(mountPoint)' -o local,allow_other,auto_xattr,volname='\(mountName)'
             """
@@ -190,17 +191,25 @@ public actor NTFSManager {
             throw "NTFS remount failed: \(stderr.isEmpty ? "exit \(exitCode)" : stderr)"
         }
 
-        // Wait briefly if anylinuxfs mounted under /Volumes/<name> or /Volumes/<diskNsM>
+        // Verify the volume actually mounted in Read-Write mode (poll briefly for anylinuxfs microVM)
         let fm = FileManager.default
-        if fm.fileExists(atPath: mountPoint) {
-            return URL(fileURLWithPath: mountPoint).standardizedFileURL
-        }
         let diskShort = URL(fileURLWithPath: deviceNode).lastPathComponent
-        let altMount = "/Volumes/\(diskShort)"
-        if fm.fileExists(atPath: altMount) {
-            return URL(fileURLWithPath: altMount).standardizedFileURL
+        let candidates = [
+            URL(fileURLWithPath: mountPoint).standardizedFileURL,
+            URL(fileURLWithPath: "/Volumes/\(diskShort)").standardizedFileURL,
+        ]
+        for attempt in 0..<6 {
+            for candidate in candidates where fm.fileExists(atPath: candidate.path) {
+                let st = Self.statVolume(at: candidate)
+                if st.fsType != nil && !st.isReadOnly {
+                    return candidate
+                }
+            }
+            if attempt < 5 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
         }
-        return URL(fileURLWithPath: "/Volumes").standardizedFileURL
+        throw "Volume '\(drive.name)' did not mount in Read-Write mode. Check if another NTFS driver or process is holding the disk."
     }
 
     /// Safely flushes and ejects an external/NTFS volume (handles both standard disks and anylinuxfs mounts).

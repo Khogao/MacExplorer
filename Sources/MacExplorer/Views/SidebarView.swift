@@ -6,6 +6,11 @@ public struct SidebarView: View {
     public var body: some View {
         let p = vm.palette
         let currentDir = vm.currentTab?.currentDir
+        let matchedShortcut = vm.activeTagView == nil && currentDir != nil && (
+            vm.quickAccess.contains { $0.path.standardizedFileURL == currentDir }
+            || vm.pinnedFolders.contains { $0.standardizedFileURL == currentDir }
+            || vm.drives.contains { $0.root == currentDir }
+        )
 
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
@@ -93,11 +98,14 @@ public struct SidebarView: View {
 
                     if vm.showFolderTree {
                         let nodes = vm.visibleFolderTreeNodes()
-                        LazyVStack(alignment: .leading, spacing: 1) {
-                            ForEach(nodes) { node in
-                                folderTreeRow(node: node, palette: p)
+                        ScrollView(.vertical, showsIndicators: true) {
+                            LazyVStack(alignment: .leading, spacing: 1) {
+                                ForEach(nodes) { node in
+                                    folderTreeRow(node: node, matchedShortcut: matchedShortcut, palette: p)
+                                }
                             }
                         }
+                        .frame(maxHeight: 280)
                     }
                 }
 
@@ -340,15 +348,21 @@ public struct SidebarView: View {
         .background(SidebarVibrancyBackground())
     }
 
-    private func folderTreeRow(node: ExplorerViewModel.FolderTreeNode, palette p: Palette) -> some View {
-        let indent = CGFloat(min(node.depth, 8)) * 12
+    private func folderTreeRow(
+        node: ExplorerViewModel.FolderTreeNode,
+        matchedShortcut: Bool,
+        palette p: Palette
+    ) -> some View {
+        let indent = CGFloat(min(node.depth, 6)) * 10
+        let primarySelected = node.isCurrent && !matchedShortcut
+        let secondarySelected = node.isCurrent && matchedShortcut
         return HStack(spacing: 3) {
             Button {
                 vm.toggleTreeExpanded(node.url)
             } label: {
                 Image(systemName: node.isExpanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(node.isCurrent ? p.accent : p.textMuted)
+                    .foregroundStyle(primarySelected ? p.accent : p.textMuted)
                     .frame(width: 14, height: 18)
                     .contentShape(Rectangle())
             }
@@ -362,13 +376,13 @@ public struct SidebarView: View {
                 HStack(spacing: 6) {
                     Image(systemName: node.icon)
                         .font(.system(size: 11.5))
-                        .foregroundStyle(node.isCurrent ? p.accent : (node.isRoot ? p.textSecondary : p.folder))
+                        .foregroundStyle(primarySelected ? p.accent : (node.isRoot ? p.textSecondary : p.folder))
                         .frame(width: 14)
                     Text(node.name)
                         .font(AppFonts.ui(12, weight: node.isCurrent ? .semibold : (node.isAncestor ? .medium : .regular)))
                         .foregroundStyle(node.isCurrent ? p.textPrimary : (node.isAncestor ? p.textPrimary : p.textSecondary))
                         .lineLimit(1)
-                        .truncationMode(.middle)
+                        .truncationMode(.tail)
                     Spacer(minLength: 2)
                 }
                 .padding(.vertical, 4)
@@ -376,16 +390,18 @@ public struct SidebarView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .help(node.name)
+            .accessibilityLabel(node.name)
         }
         .padding(.leading, 6 + indent)
         .padding(.trailing, 6)
         .background(
             RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
-                .fill(node.isCurrent ? p.bgSelected : Color.clear)
+                .fill(primarySelected ? p.bgSelected : (secondarySelected ? p.bgHover.opacity(0.65) : Color.clear))
         )
         .overlay(
             RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
-                .stroke(node.isCurrent ? p.accent.opacity(0.6) : Color.clear, lineWidth: 1)
+                .stroke(primarySelected ? p.accent.opacity(0.6) : Color.clear, lineWidth: 1)
         )
         .dropDestination(for: URL.self) { urls, _ in
             vm.dropMove(urls: urls, into: node.url)

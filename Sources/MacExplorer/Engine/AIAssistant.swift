@@ -633,12 +633,22 @@ public actor AIAssistant {
         )
     }
 
-    public func executePlan(_ plan: AIFilePlan) throws -> (appliedCount: Int, undoBatch: AIUndoBatch) {
+    public struct AIPlanExecutionResult: Sendable {
+        public let appliedCount: Int
+        public let undoBatch: AIUndoBatch
+        public let taggedOps: [(URL, FinderTag)]
+        public let errorMessage: String?
+    }
+
+    public func executePlan(_ plan: AIFilePlan) -> AIPlanExecutionResult {
         let fm = FileManager.default
         var undoSteps: [AIUndoStep] = []
+        var taggedOps: [(URL, FinderTag)] = []
         var applied = 0
+        var errorMessage: String? = nil
 
         for op in plan.operations where op.enabled && op.isValid {
+            do {
             switch op.kind {
             case .mkdir:
                 let rel = op.destRel.isEmpty ? op.sourceRel : op.destRel
@@ -693,11 +703,21 @@ public actor AIAssistant {
                       let tag = FinderTag.fromNativeTagNames([tName]),
                       fm.fileExists(atPath: srcURL.path) else { continue }
                 try? (srcURL as NSURL).setResourceValue([tag.rawValue], forKey: .tagNamesKey)
+                taggedOps.append((srcURL.standardizedFileURL, tag))
                 applied += 1
+            }
+            } catch {
+                errorMessage = error.localizedDescription
+                break
             }
         }
 
-        return (applied, AIUndoBatch(summary: plan.summary, steps: undoSteps.reversed()))
+        return AIPlanExecutionResult(
+            appliedCount: applied,
+            undoBatch: AIUndoBatch(summary: plan.summary, steps: undoSteps.reversed()),
+            taggedOps: taggedOps,
+            errorMessage: errorMessage
+        )
     }
 
     public func undoBatch(_ batch: AIUndoBatch) throws -> Int {

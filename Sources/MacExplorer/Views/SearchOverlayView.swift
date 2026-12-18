@@ -169,10 +169,10 @@ public struct SearchOverlayView: View {
                                 ForEach(Array(vm.searchResults.enumerated()), id: \.element.id) { idx, item in
                                     let selected = idx == vm.searchSelectedIndex
                                     HStack(spacing: 10) {
-                                        Text(item.isDir ? "DIR " : "FILE")
-                                            .font(AppFonts.mono(10.5, weight: .bold))
+                                        Image(systemName: item.isDir ? "folder.fill" : "doc.text")
+                                            .font(.system(size: 13))
                                             .foregroundStyle(item.isDir ? p.folder : p.code)
-                                            .frame(width: 36, alignment: .leading)
+                                            .frame(width: 20, alignment: .center)
 
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(item.name)
@@ -221,9 +221,10 @@ public struct SearchOverlayView: View {
                 }
             }
             .padding(16)
-            .frame(width: 680)
+            .frame(maxWidth: 680)
             .liquidGlassRounded(16, interactive: false)
             .shadow(color: .black.opacity(0.28), radius: 28, y: 14)
+            .padding(.horizontal, 24)
             .padding(.top, 56)
             .onAppear {
                 inputFocused = true

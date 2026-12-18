@@ -85,7 +85,7 @@ public struct AIOverlayView: View {
                 // Prompt bar
                 HStack(spacing: 8) {
                     TextField(
-                        "Ask about selected file or describe file action (e.g. file này chứa gì?, Organize by type…)",
+                        "Ask about selected file or describe a folder action (e.g. Summarize this file, Organize by type…)",
                         text: $vm.aiPrompt
                     )
                     .textFieldStyle(.plain)
@@ -253,9 +253,10 @@ public struct AIOverlayView: View {
                 }
             }
             .padding(16)
-            .frame(width: 720)
+            .frame(maxWidth: 720)
             .liquidGlassRounded(AppRadius.modal, interactive: false)
             .shadow(color: .black.opacity(0.28), radius: 28, y: 14)
+            .padding(.horizontal, 24)
             .padding(.top, 52)
             .onAppear { promptFocused = true }
         }
@@ -385,7 +386,7 @@ public struct AISettingsModalView: View {
                         TextField("qwen3", text: $vm.aiConfig.localModel)
                             .textFieldStyle(.roundedBorder)
 
-                        Text("Quick Presets (Phase 2 Ready)")
+                        Text("Local Runtime Presets")
                             .font(AppFonts.ui(10, weight: .semibold))
                             .foregroundStyle(p.textMuted)
                         HStack(spacing: 6) {
