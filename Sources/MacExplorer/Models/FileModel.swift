@@ -160,13 +160,13 @@ public enum DetailsColumnID: String, CaseIterable, Codable, Identifiable, Sendab
 
     public var maxWidth: Double {
         switch self {
-        case .name: return 680
-        case .modified, .created: return 240
-        case .kind: return 200
-        case .fileExtension: return 140
-        case .size: return 180
-        case .tags: return 160
-        case .folder: return 420
+        case .name: return 1200
+        case .modified, .created: return 320
+        case .kind: return 280
+        case .fileExtension: return 180
+        case .size: return 220
+        case .tags: return 240
+        case .folder: return 520
         }
     }
 

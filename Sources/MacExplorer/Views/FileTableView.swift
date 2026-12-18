@@ -81,8 +81,11 @@ public struct FileTableView: View {
                 acc + (col == .name ? 0 : vm.detailsColumns.width(for: col))
             }
             let chromeOverhead: CGFloat = CGFloat(columns.count) * 8 + 44
+            let hasCustomNameW = vm.detailsColumns.widths[DetailsColumnID.name.rawValue] != nil
             let baseNameW = vm.detailsColumns.width(for: .name)
-            let nameW = max(baseNameW, geo.size.width - nonNameSum - chromeOverhead)
+            let nameW = hasCustomNameW
+                ? baseNameW
+                : max(baseNameW, geo.size.width - nonNameSum - chromeOverhead)
 
             let resolvedWidth: (DetailsColumnID) -> CGFloat = { col in
                 col == .name ? nameW : vm.detailsColumns.width(for: col)
@@ -101,6 +104,19 @@ public struct FileTableView: View {
                             HStack(spacing: 0) {
                                 detailsColumnHeaderButton(col: col, index: idx, total: columns.count, tab: tab, palette: p)
                                     .frame(width: colW, alignment: col.isTrailingAligned ? .trailing : .leading)
+                                    .draggable("col:\(col.rawValue)")
+                                    .dropDestination(for: String.self) { items, _ in
+                                        guard let payload = items.first,
+                                              payload.hasPrefix("col:"),
+                                              let src = DetailsColumnID(rawValue: String(payload.dropFirst(4))) else {
+                                            return false
+                                        }
+                                        vm.moveDetailsColumn(from: src, to: col)
+                                        return true
+                                    }
+                                    .contextMenu {
+                                        detailsColumnContextMenu(col: col, index: idx, total: columns.count)
+                                    }
 
                                 ColumnResizeHandle(
                                     column: col,
@@ -113,19 +129,6 @@ public struct FileTableView: View {
                                         vm.resetDetailsColumnWidth(col)
                                     }
                                 )
-                            }
-                            .draggable("col:\(col.rawValue)")
-                            .dropDestination(for: String.self) { items, _ in
-                                guard let payload = items.first,
-                                      payload.hasPrefix("col:"),
-                                      let src = DetailsColumnID(rawValue: String(payload.dropFirst(4))) else {
-                                    return false
-                                }
-                                vm.moveDetailsColumn(from: src, to: col)
-                                return true
-                            }
-                            .contextMenu {
-                                detailsColumnContextMenu(col: col, index: idx, total: columns.count)
                             }
                         }
 
@@ -420,7 +423,7 @@ private struct ColumnResizeHandle: View {
         .contentShape(Rectangle())
         .onHover { box.setHovering($0) }
         .onDisappear { box.resetCursor() }
-        .gesture(
+        .highPriorityGesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in
                     if box.dragStartWidth == nil {
