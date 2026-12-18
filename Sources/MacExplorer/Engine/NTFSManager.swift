@@ -79,13 +79,20 @@ public struct ExternalLinuxPartition: Identifiable, Hashable, Sendable {
 public actor NTFSManager {
     public init() {}
 
-    /// Fast zero-subprocess POSIX `statfs` query to get BSD device node (e.g. `/dev/disk4s1`) and read-only flag.
-    public nonisolated static func statVolume(at url: URL) -> (deviceNode: String?, fsType: String?, isReadOnly: Bool) {
+    /// Fast zero-subprocess POSIX `statfs` query to get BSD device node (e.g. `/dev/disk4s1`),
+    /// filesystem type, read-only flag, and kernel-accurate total/available bytes.
+    public nonisolated static func statVolume(at url: URL) -> (
+        deviceNode: String?,
+        fsType: String?,
+        isReadOnly: Bool,
+        totalBytes: UInt64,
+        freeBytes: UInt64
+    ) {
         var buf = statfs()
         let ok = url.path.withCString { cPath in
             statfs(cPath, &buf) == 0
         }
-        guard ok else { return (nil, nil, false) }
+        guard ok else { return (nil, nil, false, 0, 0) }
 
         let dev = withUnsafePointer(to: buf.f_mntfromname) { ptr in
             ptr.withMemoryRebound(to: CChar.self, capacity: Int(MNAMELEN)) { String(cString: $0) }
@@ -94,7 +101,16 @@ public actor NTFSManager {
             ptr.withMemoryRebound(to: CChar.self, capacity: Int(MFSTYPENAMELEN)) { String(cString: $0) }
         }
         let isRO = (buf.f_flags & UInt32(MNT_RDONLY)) != 0
-        return (dev.isEmpty ? nil : dev, fsType.isEmpty ? nil : fsType, isRO)
+        let blockSize = UInt64(buf.f_bsize)
+        let total = UInt64(buf.f_blocks).multipliedReportingOverflow(by: blockSize)
+        let free = UInt64(buf.f_bavail).multipliedReportingOverflow(by: blockSize)
+        return (
+            dev.isEmpty ? nil : dev,
+            fsType.isEmpty ? nil : fsType,
+            isRO,
+            total.overflow ? 0 : total.partialValue,
+            free.overflow ? 0 : free.partialValue
+        )
     }
 
     /// Validates a BSD device node strictly (`/dev/diskNsM`) before passing to any mount/unmount command (ECC security).

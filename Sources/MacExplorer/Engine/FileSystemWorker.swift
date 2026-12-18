@@ -136,10 +136,16 @@ public actor FileSystemWorker {
         for url in urls {
             let values = try? url.resourceValues(forKeys: Set(keys))
             let name = values?.volumeName ?? url.lastPathComponent
-            let total = UInt64(max(0, values?.volumeTotalCapacity ?? 0))
-            let freeImportant = values?.volumeAvailableCapacityForImportantUsage
-            let freeStd = values?.volumeAvailableCapacity.map { Int64($0) }
-            let free = UInt64(max(0, freeImportant ?? freeStd ?? 0))
+            let stat = NTFSManager.statVolume(at: url)
+            let capacity = Self.resolveVolumeCapacity(
+                totalResource: values?.volumeTotalCapacity.map { Int64($0) },
+                freeImportant: values?.volumeAvailableCapacityForImportantUsage,
+                freeStandard: values?.volumeAvailableCapacity.map { Int64($0) },
+                statTotal: stat.totalBytes,
+                statFree: stat.freeBytes
+            )
+            let total = capacity.totalBytes
+            let free = capacity.freeBytes
             let rawFormat = values?.volumeLocalizedFormatDescription ?? "APFS"
             let formatShort: String
             if rawFormat.localizedCaseInsensitiveContains("APFS") {
@@ -157,7 +163,6 @@ public actor FileSystemWorker {
             }
             let isLocal = values?.volumeIsLocal ?? true
             let isRemovable = (values?.volumeIsRemovable ?? false) || (values?.volumeIsEjectable ?? false)
-            let stat = NTFSManager.statVolume(at: url)
             let isNTFS = formatShort == "NTFS"
                 || (stat.fsType?.localizedCaseInsensitiveContains("ntfs") ?? false)
                 || (stat.fsType?.localizedCaseInsensitiveContains("fuse") ?? false && rawFormat.localizedCaseInsensitiveContains("ntfs"))
@@ -176,6 +181,33 @@ public actor FileSystemWorker {
             ))
         }
         return drives
+    }
+
+    /// Resolves total & available bytes for a mounted volume.
+    /// FSKit / non-APFS volumes (such as NTFS) frequently return `0` (non-nil) for
+    /// `volumeAvailableCapacityForImportantUsageKey`; fall back to `volumeAvailableCapacityKey`
+    /// and kernel-level POSIX `statfs` when needed.
+    public nonisolated static func resolveVolumeCapacity(
+        totalResource: Int64?,
+        freeImportant: Int64?,
+        freeStandard: Int64?,
+        statTotal: UInt64,
+        statFree: UInt64
+    ) -> (totalBytes: UInt64, freeBytes: UInt64) {
+        let totalFromRes = totalResource.flatMap { $0 > 0 ? UInt64($0) : nil }
+        let total = totalFromRes ?? statTotal
+
+        let free: UInt64
+        if let imp = freeImportant, imp > 0 {
+            free = UInt64(imp)
+        } else if let std = freeStandard, std > 0 {
+            free = UInt64(std)
+        } else {
+            free = statFree
+        }
+
+        let clampedFree = total > 0 ? min(free, total) : free
+        return (total, clampedFree)
     }
 
     public func createFolder(named rawName: String, in directory: URL) throws -> URL {

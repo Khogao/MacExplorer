@@ -311,6 +311,38 @@ import Testing
     #expect(fuseOnly.preferredBackend == .fuseT)
     let missing = NTFSDriverStatus(anylinuxfsPath: nil, ntfs3gPath: nil, hasFuseT: false, hasMacFUSE: false, hasHomebrew: false)
     #expect(missing.preferredBackend == .none)
+
+    // Regression: FSKit NTFS volumes return volumeAvailableCapacityForImportantUsage == 0 (non-nil)
+    // and must fall back to volumeAvailableCapacity or POSIX statfs f_bavail * f_bsize.
+    let fskitFallback = FileSystemWorker.resolveVolumeCapacity(
+        totalResource: 500_107_825_152,
+        freeImportant: 0,
+        freeStandard: 0,
+        statTotal: 500_107_825_152,
+        statFree: 348_246_704_128
+    )
+    #expect(fskitFallback.totalBytes == 500_107_825_152)
+    #expect(fskitFallback.freeBytes == 348_246_704_128)
+
+    // APFS volume with valid important-usage capacity keeps purgeable-aware value
+    let apfs = FileSystemWorker.resolveVolumeCapacity(
+        totalResource: 994_662_584_320,
+        freeImportant: 870_000_000_000,
+        freeStandard: 810_000_000_000,
+        statTotal: 994_662_584_320,
+        statFree: 810_000_000_000
+    )
+    #expect(apfs.freeBytes == 870_000_000_000)
+
+    // Genuinely full disk stays 0 B free
+    let fullDisk = FileSystemWorker.resolveVolumeCapacity(
+        totalResource: 100_000,
+        freeImportant: 0,
+        freeStandard: 0,
+        statTotal: 100_000,
+        statFree: 0
+    )
+    #expect(fullDisk.freeBytes == 0)
 }
 
 @Test func archiveEngineZipSlipAndTarExtraction() async throws {
