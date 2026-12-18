@@ -250,6 +250,11 @@ public actor SearchIndexer {
 
                 if group.wait(timeout: deadline) == .timedOut {
                     if proc.isRunning { proc.terminate() }
+                    DispatchQueue.global(qos: .utility).async {
+                        proc.waitUntilExit()
+                    }
+                    continuation.resume(returning: [])
+                    return
                 } else {
                     proc.waitUntilExit()
                 }

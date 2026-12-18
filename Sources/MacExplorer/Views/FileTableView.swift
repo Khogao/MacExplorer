@@ -45,7 +45,7 @@ public struct FileTableView: View {
             )
         }
 
-        if tab.filteredEntries.isEmpty {
+        if tab.filteredEntries.isEmpty && tab.viewMode != .columns {
             return AnyView(
                 VStack(spacing: 8) {
                     Image(systemName: tab.filterText.isEmpty ? "folder" : "magnifyingglass")
@@ -95,7 +95,7 @@ public struct FileTableView: View {
                 columns.reduce(0) { $0 + resolvedWidth($1) + 8 } + 44
             )
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal, showsIndicators: true) {
                 VStack(spacing: 0) {
                     // Sortable, Reorderable, Resizable column header bar
                     HStack(spacing: 0) {
@@ -461,6 +461,7 @@ private struct FileRowView: View {
     let palette: Palette
 
     @StateObject private var hover = RowHoverBox()
+    @FocusState private var renameFocused: Bool
 
     var body: some View {
         let isHovered = hover.isHovered
@@ -489,9 +490,11 @@ private struct FileRowView: View {
             hover.isHovered = hovering
         }
         .onTapGesture(count: 2) {
+            guard !isRenaming else { return }
             vm.activateEntry(entry)
         }
         .onTapGesture(count: 1) {
+            guard !isRenaming else { return }
             let mods = NSEvent.modifierFlags
             vm.selectRow(index, command: mods.contains(.command), shift: mods.contains(.shift))
         }
@@ -523,6 +526,8 @@ private struct FileRowView: View {
                     ))
                     .textFieldStyle(.roundedBorder)
                     .font(AppFonts.ui(12.5))
+                    .focused($renameFocused)
+                    .onAppear { renameFocused = true }
                     .onSubmit { vm.commitRename() }
                     .onExitCommand { vm.cancelRename() }
                 } else {

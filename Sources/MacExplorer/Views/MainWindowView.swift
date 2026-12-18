@@ -22,8 +22,8 @@ public struct MainWindowView: View {
                     let maxSidebarW = min(340, max(200, geo.size.width * 0.30))
                     let clampedSidebarW = vm.showSidebar ? min(max(vm.sidebarWidth, 180), maxSidebarW) : 0
                     let reservedLeft = vm.showSidebar ? (clampedSidebarW + 8) : 0
-                    let maxPreviewW = max(280, min(geo.size.width * 0.72, geo.size.width - reservedLeft - 300))
-                    let clampedPreviewW = min(max(vm.previewPaneWidth, 240), maxPreviewW)
+                    let maxPreviewW = max(290, min(geo.size.width * 0.72, geo.size.width - reservedLeft - 300))
+                    let clampedPreviewW = min(max(vm.previewPaneWidth, 290), maxPreviewW)
                     HStack(spacing: 0) {
                         if vm.showSidebar {
                             SidebarView(vm: vm)
@@ -68,9 +68,15 @@ public struct MainWindowView: View {
                                 }
                             )
 
-                            PreviewPaneView(vm: vm, isModal: false)
-                                .frame(width: clampedPreviewW)
-                                .frame(maxHeight: .infinity)
+                            if vm.quickLookOpen {
+                                p.bgCanvas
+                                    .frame(width: clampedPreviewW)
+                                    .frame(maxHeight: .infinity)
+                            } else {
+                                PreviewPaneView(vm: vm, isModal: false)
+                                    .frame(width: clampedPreviewW)
+                                    .frame(maxHeight: .infinity)
+                            }
                         }
                     }
                 }
@@ -803,6 +809,7 @@ public struct MainWindowView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(enabled ? p.textPrimary : p.textMuted.opacity(0.4))
                 .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -901,6 +908,9 @@ private final class PreviewResizeBox: ObservableObject {
     }
 
     func resetCursor() {
+        isHovering = false
+        isDragging = false
+        dragStartWidth = nil
         if cursorPushed {
             NSCursor.pop()
             cursorPushed = false

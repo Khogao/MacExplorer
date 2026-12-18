@@ -342,3 +342,25 @@ import Testing
     let extracted = try await engine.extractSingleEntry("note.txt", from: archiveURL, into: outDir)
     #expect(try String(contentsOf: extracted, encoding: .utf8) == "hello archive")
 }
+
+@Test func detailsColumnConfigClampsAndPreservesName() {
+    let cfg = DetailsColumnConfig(order: [.modified, .size], widths: ["size": 9999, "modified": 10])
+    #expect(cfg.order.first == .name)
+    #expect(cfg.width(for: .size) == CGFloat(DetailsColumnID.size.maxWidth))
+    #expect(cfg.width(for: .modified) == CGFloat(DetailsColumnID.modified.minWidth))
+}
+
+@Test func fileSystemWorkerBlocksSelfDescendantPaste() async throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("MacExplorerSelfPaste-\(UUID().uuidString)")
+    let parent = tmp.appendingPathComponent("Parent")
+    let child = parent.appendingPathComponent("Child")
+    try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    let worker = FileSystemWorker()
+    let (copyCount, _) = try await worker.paste(mode: .copy, sources: [parent], destDir: child)
+    #expect(copyCount == 0)
+    let (cutCount, moved) = try await worker.paste(mode: .cut, sources: [parent], destDir: parent)
+    #expect(cutCount == 0)
+    #expect(moved.isEmpty)
+}

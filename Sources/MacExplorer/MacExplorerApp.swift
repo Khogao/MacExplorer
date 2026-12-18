@@ -81,26 +81,71 @@ struct MacExplorerApp: App {
             }
 
             CommandMenu("File Actions") {
-                Button("Undo Last File Action") { vm.undoLastAIBatch() }
-                    .keyboardShortcut("z", modifiers: .command)
+                Button("Undo Last File Action") {
+                    if Self.isEditingTextInput() {
+                        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+                    } else {
+                        vm.undoLastAIBatch()
+                    }
+                }
+                .keyboardShortcut("z", modifiers: .command)
                 Divider()
-                Button("Copy") { vm.copySelection() }
-                    .keyboardShortcut("c", modifiers: .command)
-                Button("Cut") { vm.cutSelection() }
-                    .keyboardShortcut("x", modifiers: .command)
-                Button("Paste") { vm.pasteHere() }
-                    .keyboardShortcut("v", modifiers: .command)
-                Button("Select All") { vm.selectAll() }
-                    .keyboardShortcut("a", modifiers: .command)
+                Button("Copy") {
+                    if Self.isEditingTextInput() {
+                        NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
+                    } else {
+                        vm.copySelection()
+                    }
+                }
+                .keyboardShortcut("c", modifiers: .command)
+                Button("Cut") {
+                    if Self.isEditingTextInput() {
+                        NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
+                    } else {
+                        vm.cutSelection()
+                    }
+                }
+                .keyboardShortcut("x", modifiers: .command)
+                Button("Paste") {
+                    if Self.isEditingTextInput() {
+                        NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
+                    } else {
+                        vm.pasteHere()
+                    }
+                }
+                .keyboardShortcut("v", modifiers: .command)
+                Button("Select All") {
+                    if Self.isEditingTextInput() {
+                        NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+                    } else {
+                        vm.selectAll()
+                    }
+                }
+                .keyboardShortcut("a", modifiers: .command)
                 Divider()
-                Button("Rename") { vm.startRename() }
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
-                Button("Move to Trash") { vm.trashSelection() }
-                    .keyboardShortcut(.delete, modifiers: .command)
-                Button("Delete Permanently…") { vm.requestPermanentDelete() }
-                    .keyboardShortcut(.delete, modifiers: [.command, .option])
+                Button("Rename") {
+                    guard !Self.isEditingTextInput() else { return }
+                    vm.startRename()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                Button("Move to Trash") {
+                    guard !Self.isEditingTextInput() else { return }
+                    vm.trashSelection()
+                }
+                .keyboardShortcut(.delete, modifiers: .command)
+                Button("Delete Permanently…") {
+                    guard !Self.isEditingTextInput() else { return }
+                    vm.requestPermanentDelete()
+                }
+                .keyboardShortcut(.delete, modifiers: [.command, .option])
             }
         }
+    }
+
+    @MainActor
+    private static func isEditingTextInput() -> Bool {
+        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        return responder is NSTextView || responder is NSTextField
     }
 }
 
@@ -204,6 +249,12 @@ final class KeyboardRouter {
             return event
         }
 
+        // Block file-list shortcuts while any modal dialog is open
+        if vm.aiModalOpen || vm.aiSettingsOpen || vm.newFolderModalOpen || vm.connectNASModalOpen
+            || vm.confirmPermDeletePaths != nil || vm.propertiesModal != nil || vm.ntfsSetupModalDrive != nil {
+            return event
+        }
+
         // Do not intercept typing when a text input is focused
         if let firstResponder = NSApp.keyWindow?.firstResponder,
            firstResponder is NSTextView || firstResponder is NSTextField {
@@ -246,10 +297,12 @@ final class KeyboardRouter {
                 return nil
             }
         case 120: // F2 -> Rename
-            vm.startRename()
-            return nil
+            if !vm.quickLookOpen {
+                vm.startRename()
+                return nil
+            }
         case 51: // Backspace -> Go Up
-            if mods.isEmpty {
+            if mods.isEmpty && !vm.quickLookOpen {
                 vm.goUp()
                 return nil
             }

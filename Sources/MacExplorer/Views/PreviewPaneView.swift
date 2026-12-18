@@ -628,6 +628,7 @@ public struct PreviewPaneView: View {
                         ScrollView([.horizontal, .vertical]) {
                             Image(decorative: cgImage, scale: 1.0)
                                 .resizable()
+                                .scaledToFit()
                                 .frame(width: targetW, height: targetH)
                                 .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
                                 .overlay(

@@ -47,55 +47,68 @@ public struct ColumnsView: View {
                                     }
 
                                     ScrollView(.vertical) {
-                                        LazyVStack(spacing: 1) {
-                                            ForEach(entries) { entry in
-                                                let isAncestor = (nextPath == entry.path)
-                                                let isFocused = (tab.focusedEntry?.path == entry.path)
-                                                let highlight = isAncestor || isFocused
-                                                HStack(spacing: 6) {
-                                                    Image(systemName: entry.kind.sfSymbol)
-                                                        .font(.system(size: 12.5))
-                                                        .foregroundStyle(p.color(for: entry.kind))
-                                                        .frame(width: 16)
-                                                    Text(entry.name)
-                                                        .font(AppFonts.ui(12.5, weight: highlight ? .semibold : .regular))
-                                                        .foregroundStyle(p.textPrimary)
-                                                        .lineLimit(1)
-                                                    Spacer()
-                                                    if entry.isDir {
-                                                        Image(systemName: "chevron.right")
-                                                            .font(.system(size: 9.5, weight: .semibold))
-                                                            .foregroundStyle(p.textMuted)
-                                                    }
-                                                }
-                                                .padding(.horizontal, 8)
-                                                .padding(.vertical, 5)
-                                                .background(
-                                                    RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
-                                                        .fill(highlight ? p.bgSelected : Color.clear)
-                                                )
-                                                .contentShape(Rectangle())
-                                                .onTapGesture(count: 2) {
-                                                    vm.activateEntry(entry)
-                                                }
-                                                .onTapGesture(count: 1) {
-                                                    if entry.isDir {
-                                                        vm.navigate(to: entry.path)
-                                                    } else {
-                                                        if dirURL == tab.currentDir.standardizedFileURL,
-                                                           let row = tab.filteredEntries.firstIndex(where: { $0.path == entry.path }) {
-                                                            vm.selectRow(row)
-                                                        } else {
-                                                            vm.navigate(to: dirURL, selectAfterLoad: entry.path)
+                                        if entries.isEmpty && isLast {
+                                            VStack(spacing: 6) {
+                                                Image(systemName: "folder")
+                                                    .font(.system(size: 20))
+                                                    .foregroundStyle(p.textMuted.opacity(0.6))
+                                                Text("Empty folder")
+                                                    .font(AppFonts.ui(11.5))
+                                                    .foregroundStyle(p.textMuted)
+                                            }
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.top, 36)
+                                        } else {
+                                            LazyVStack(spacing: 1) {
+                                                ForEach(entries) { entry in
+                                                    let isAncestor = (nextPath == entry.path)
+                                                    let isFocused = (tab.focusedEntry?.path == entry.path)
+                                                    let highlight = isAncestor || isFocused
+                                                    HStack(spacing: 6) {
+                                                        Image(systemName: entry.kind.sfSymbol)
+                                                            .font(.system(size: 12.5))
+                                                            .foregroundStyle(p.color(for: entry.kind))
+                                                            .frame(width: 16)
+                                                        Text(entry.name)
+                                                            .font(AppFonts.ui(12.5, weight: highlight ? .semibold : .regular))
+                                                            .foregroundStyle(p.textPrimary)
+                                                            .lineLimit(1)
+                                                        Spacer()
+                                                        if entry.isDir {
+                                                            Image(systemName: "chevron.right")
+                                                                .font(.system(size: 9.5, weight: .semibold))
+                                                                .foregroundStyle(p.textMuted)
                                                         }
                                                     }
-                                                }
-                                                .contextMenu {
-                                                    FileContextMenu(vm: vm, entry: entry)
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 5)
+                                                    .background(
+                                                        RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                                                            .fill(highlight ? p.bgSelected : Color.clear)
+                                                    )
+                                                    .contentShape(Rectangle())
+                                                    .onTapGesture(count: 2) {
+                                                        vm.activateEntry(entry)
+                                                    }
+                                                    .onTapGesture(count: 1) {
+                                                        if entry.isDir {
+                                                            vm.navigate(to: entry.path)
+                                                        } else {
+                                                            if dirURL == tab.currentDir.standardizedFileURL,
+                                                               let row = tab.filteredEntries.firstIndex(where: { $0.path == entry.path }) {
+                                                                vm.selectRow(row)
+                                                            } else {
+                                                                vm.navigate(to: dirURL, selectAfterLoad: entry.path)
+                                                            }
+                                                        }
+                                                    }
+                                                    .contextMenu {
+                                                        FileContextMenu(vm: vm, entry: entry)
+                                                    }
                                                 }
                                             }
+                                            .padding(4)
                                         }
-                                        .padding(4)
                                     }
                                 }
                                 .frame(width: colWidth)

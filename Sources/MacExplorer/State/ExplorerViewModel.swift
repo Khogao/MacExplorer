@@ -234,6 +234,12 @@ public final class ExplorerViewModel: ObservableObject {
         guard activeTabIndex < tabs.count else { return }
         tabs[activeTabIndex].showHidden.toggle()
         tabs[activeTabIndex].rebuildView()
+        columnCache.removeAll()
+        columnRequested.removeAll()
+        invalidateFolderTreeCache()
+        if tabs[activeTabIndex].viewMode == .columns {
+            ensureColumnsLoaded()
+        }
         let state = tabs[activeTabIndex].showHidden ? "Showing" : "Hiding"
         showToast("\(state) hidden files")
     }
@@ -266,14 +272,24 @@ public final class ExplorerViewModel: ObservableObject {
         activeTagView = nil
         editingAddress = false
         renameState = nil
+        syncFolderTreeToCurrentDir()
+        if tabs[index].viewMode == .columns {
+            ensureColumnsLoaded()
+        }
         syncPreviewWithFocus()
     }
 
     public func closeTab(index: Int) {
         guard tabs.count > 1, index >= 0, index < tabs.count else { return }
         tabs.remove(at: index)
-        if activeTabIndex >= tabs.count {
+        if index < activeTabIndex {
+            activeTabIndex -= 1
+        } else if activeTabIndex >= tabs.count {
             activeTabIndex = tabs.count - 1
+        }
+        syncFolderTreeToCurrentDir()
+        if let tab = currentTab, tab.viewMode == .columns {
+            ensureColumnsLoaded()
         }
         syncPreviewWithFocus()
     }
@@ -326,6 +342,7 @@ public final class ExplorerViewModel: ObservableObject {
     public func reload() {
         columnCache.removeAll()
         columnRequested.removeAll()
+        invalidateFolderTreeCache()
         if let tag = activeTagView {
             openTagView(tag)
             return
@@ -335,6 +352,17 @@ public final class ExplorerViewModel: ObservableObject {
         let gen = tabs[activeTabIndex].resetForLoad()
         loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url)
         refreshVolumes()
+    }
+
+    public func invalidateFolderTreeCache() {
+        treeChildrenCache.removeAll()
+        treeLoadingPaths.removeAll()
+        if showFolderTree {
+            for expandedPath in treeExpandedPaths {
+                loadTreeChildrenIfNeeded(for: URL(fileURLWithPath: expandedPath))
+            }
+            syncFolderTreeToCurrentDir()
+        }
     }
 
     public func startEditingAddress() {
@@ -931,15 +959,15 @@ public final class ExplorerViewModel: ObservableObject {
 
     public func pasteHere() {
         guard let clip = clipboard, let dest = currentTab?.currentDir else { return }
-        if clip.mode == .cut {
-            clipboard = nil
-        }
         let worker = fsWorker
         Task.detached {
             do {
                 let (count, movedPairs) = try await worker.paste(mode: clip.mode, sources: clip.paths, destDir: dest)
                 await MainActor.run { [weak self] in
                     guard let self else { return }
+                    if clip.mode == .cut && count > 0 {
+                        self.clipboard = nil
+                    }
                     if !movedPairs.isEmpty {
                         let steps = movedPairs.reversed().map { AIUndoStep.moveBack(from: $0.to, to: $0.from) }
                         self.pushUndoBatch(AIUndoBatch(summary: "Move \(movedPairs.count) item(s)", steps: steps))

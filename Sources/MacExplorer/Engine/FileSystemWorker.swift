@@ -201,12 +201,18 @@ public actor FileSystemWorker {
 
     public func paste(mode: ClipboardMode, sources: [URL], destDir: URL) throws -> (count: Int, movedPairs: [(from: URL, to: URL)]) {
         let fm = FileManager.default
+        let stdDest = destDir.standardizedFileURL
         var completed = 0
         var movedPairs: [(from: URL, to: URL)] = []
-        for src in sources {
+        for rawSrc in sources {
+            let src = rawSrc.standardizedFileURL
             guard fm.fileExists(atPath: src.path) else { continue }
-            var target = destDir.appendingPathComponent(src.lastPathComponent)
-            if target.standardizedFileURL == src.standardizedFileURL {
+            // Never copy/move a folder into itself or one of its descendants
+            if stdDest == src || stdDest.path.hasPrefix(src.path + "/") {
+                continue
+            }
+            var target = stdDest.appendingPathComponent(src.lastPathComponent)
+            if target.standardizedFileURL == src {
                 if mode == .cut {
                     continue
                 }

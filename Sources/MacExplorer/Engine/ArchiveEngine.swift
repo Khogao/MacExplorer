@@ -49,26 +49,24 @@ public actor ArchiveEngine {
         return true
     }
 
-    public func listContents(of url: URL) -> ArchiveListing? {
+    /// Returns all raw entry paths inside the archive (uncapped, used for full Zip-Slip validation).
+    private func listAllRawEntries(of url: URL) -> [String]? {
         let ext = url.pathExtension.lowercased()
-        let args: [String]
-        let exe: String
-
-        if ext == "zip" {
-            exe = "/usr/bin/zipinfo"
-            args = ["-1", url.path]
-        } else {
-            exe = "/usr/bin/bsdtar"
-            args = ["-tf", url.path]
-        }
-
+        let exe = (ext == "zip") ? "/usr/bin/zipinfo" : "/usr/bin/bsdtar"
+        let args = (ext == "zip") ? ["-1", url.path] : ["-tf", url.path]
         guard let output = runCapture(executable: exe, arguments: args) else {
             return nil
         }
-        let allLines = output
+        return output
             .split(separator: "\n")
             .map(String.init)
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    public func listContents(of url: URL) -> ArchiveListing? {
+        guard let allLines = listAllRawEntries(of: url) else {
+            return nil
+        }
         let capped = Array(allLines.prefix(Self.maxListedEntries))
         return ArchiveListing(
             formatLabel: Self.formatLabel(for: url),
@@ -77,12 +75,12 @@ public actor ArchiveEngine {
         )
     }
 
-    /// Safely extracts the entire archive into a new sibling subfolder `<stem>/` (never overwrites parent dir; checks Zip-Slip first).
+    /// Safely extracts the entire archive into a new sibling subfolder `<stem>/` (never overwrites parent dir; checks ALL entries for Zip-Slip first).
     public func extractAll(archiveURL: URL, into parentDir: URL) throws -> URL {
-        guard let listing = listContents(of: archiveURL) else {
+        guard let allEntries = listAllRawEntries(of: archiveURL) else {
             throw "Cannot inspect archive '\(archiveURL.lastPathComponent)'."
         }
-        for entry in listing.entries {
+        for entry in allEntries {
             guard Self.isSafeArchiveEntryPath(entry) else {
                 throw "Blocked unsafe archive entry (Zip-Slip protection): '\(entry)'"
             }
@@ -114,7 +112,7 @@ public actor ArchiveEngine {
 
         let (code, stderr) = try runStatus(
             executable: "/usr/bin/bsdtar",
-            arguments: ["-xf", archiveURL.path, "-C", tmp.path, entryPath]
+            arguments: ["-xf", archiveURL.path, "-C", tmp.path, "--", entryPath]
         )
         guard code == 0 else {
             throw "Extract entry failed: \(stderr.isEmpty ? "exit \(code)" : stderr)"

@@ -331,8 +331,12 @@ public actor PreviewEngine {
     private func loadImageThumbnail(url: URL, fileSize: UInt64) -> PreviewPayload? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
-        let origW = (props?[kCGImagePropertyPixelWidth] as? Int) ?? 0
-        let origH = (props?[kCGImagePropertyPixelHeight] as? Int) ?? 0
+        let rawW = (props?[kCGImagePropertyPixelWidth] as? Int) ?? 0
+        let rawH = (props?[kCGImagePropertyPixelHeight] as? Int) ?? 0
+        let orientation = (props?[kCGImagePropertyOrientation] as? Int) ?? 1
+        let isTransposed = (orientation >= 5 && orientation <= 8)
+        let origW = isTransposed ? rawH : rawW
+        let origH = isTransposed ? rawW : rawH
 
         // Extract concise camera EXIF summary if available (e.g. "FUJIFILM X-T2 · f/2.0 · ISO 200")
         var exifParts: [String] = []

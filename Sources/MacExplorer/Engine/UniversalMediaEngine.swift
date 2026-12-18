@@ -88,7 +88,18 @@ public actor UniversalMediaEngine {
         }
 
         let probe = probeWithFFprobe(url: url)
-        let cachedURL = transcodePreview(url: url, isVideo: isVideo, videoCodec: probe.codec, ffmpegPath: ffmpeg)
+        guard !Task.isCancelled else {
+            return UniversalMediaInfo(
+                playableURL: nil,
+                isVideo: isVideo,
+                formatLabel: label,
+                hasFFmpeg: true,
+                durationSeconds: probe.duration,
+                resolution: probe.resolution,
+                codecLabel: probe.codec
+            )
+        }
+        let cachedURL = await transcodePreview(url: url, isVideo: isVideo, videoCodec: probe.codec, ffmpegPath: ffmpeg)
         return UniversalMediaInfo(
             playableURL: cachedURL,
             isVideo: isVideo,
@@ -178,7 +189,18 @@ public actor UniversalMediaEngine {
         }
     }
 
-    private func transcodePreview(url: URL, isVideo: Bool, videoCodec: String?, ffmpegPath: String) -> URL? {
+    private nonisolated static func deterministicPathHash(_ input: String) -> String {
+        // Stable 64-bit FNV-1a hash so media preview cache survives app restarts
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in input.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return String(hash, radix: 16)
+    }
+
+    private func transcodePreview(url: URL, isVideo: Bool, videoCodec: String?, ffmpegPath: String) async -> URL? {
+        guard !Task.isCancelled else { return nil }
         let fm = FileManager.default
         try? fm.createDirectory(at: Self.cacheDir, withIntermediateDirectories: true)
         pruneCacheIfNeeded()
@@ -186,7 +208,7 @@ public actor UniversalMediaEngine {
         let attrs = try? fm.attributesOfItem(atPath: url.path)
         let size = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
         let mtime = Int((attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
-        let key = "\(url.path.hashValue)_\(size)_\(mtime)".replacingOccurrences(of: "-", with: "n")
+        let key = "\(Self.deterministicPathHash(url.path))_\(size)_\(mtime)"
         let outExt = isVideo ? "mp4" : "m4a"
         let outURL = Self.cacheDir.appendingPathComponent("prev_full_\(key).\(outExt)")
         if fm.fileExists(atPath: outURL.path) {
@@ -211,9 +233,10 @@ public actor UniversalMediaEngine {
                     "-movflags", "+faststart",
                     outURL.path,
                 ]
-                if runFFmpeg(ffmpegPath: ffmpegPath, arguments: remuxArgs, outURL: outURL) {
+                if await runFFmpeg(ffmpegPath: ffmpegPath, arguments: remuxArgs, outURL: outURL) {
                     return outURL
                 }
+                guard !Task.isCancelled else { return nil }
             }
 
             // Fallback: full-duration Apple Silicon VideoToolbox hardware transcode (no 90s truncation)
@@ -225,7 +248,7 @@ public actor UniversalMediaEngine {
                 "-movflags", "+faststart",
                 outURL.path,
             ]
-            return runFFmpeg(ffmpegPath: ffmpegPath, arguments: transcodeArgs, outURL: outURL) ? outURL : nil
+            return await runFFmpeg(ffmpegPath: ffmpegPath, arguments: transcodeArgs, outURL: outURL) ? outURL : nil
         } else {
             // Full-duration audio conversion (no 180s truncation)
             let audioArgs = [
@@ -233,28 +256,38 @@ public actor UniversalMediaEngine {
                 "-vn", "-c:a", "aac", "-b:a", "192k",
                 outURL.path,
             ]
-            return runFFmpeg(ffmpegPath: ffmpegPath, arguments: audioArgs, outURL: outURL) ? outURL : nil
+            return await runFFmpeg(ffmpegPath: ffmpegPath, arguments: audioArgs, outURL: outURL) ? outURL : nil
         }
     }
 
-    private func runFFmpeg(ffmpegPath: String, arguments: [String], outURL: URL) -> Bool {
-        let fm = FileManager.default
+    private func runFFmpeg(ffmpegPath: String, arguments: [String], outURL: URL) async -> Bool {
+        guard !Task.isCancelled else { return false }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: ffmpegPath)
         proc.arguments = arguments
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-            proc.waitUntilExit()
-            if proc.terminationStatus == 0, fm.fileExists(atPath: outURL.path) {
-                return true
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let fm = FileManager.default
+                    do {
+                        try proc.run()
+                        proc.waitUntilExit()
+                        if proc.terminationStatus == 0, fm.fileExists(atPath: outURL.path) {
+                            continuation.resume(returning: true)
+                            return
+                        }
+                    } catch {}
+                    try? fm.removeItem(at: outURL)
+                    continuation.resume(returning: false)
+                }
             }
-            try? fm.removeItem(at: outURL)
-            return false
-        } catch {
-            try? fm.removeItem(at: outURL)
-            return false
+        } onCancel: {
+            if proc.isRunning {
+                proc.terminate()
+            }
         }
     }
 
