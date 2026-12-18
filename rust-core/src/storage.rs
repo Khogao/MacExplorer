@@ -6,6 +6,13 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+#[inline]
+fn is_cancelled(cancel: &Option<Arc<AtomicBool>>) -> bool {
+    cancel.as_deref().is_some_and(|c| c.load(Ordering::Relaxed))
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StorageItem {
@@ -26,7 +33,10 @@ pub struct DuplicateGroup {
 
 /// Multi-threaded Storage Breakdown scanner (jwalk + rayon).
 /// Lists immediate children of `root`, computing exact deep size of every subfolder in parallel.
-pub fn scan_storage(root: &Path) -> Vec<StorageItem> {
+pub fn scan_storage(root: &Path, cancel: Option<Arc<AtomicBool>>) -> Vec<StorageItem> {
+    if is_cancelled(&cancel) {
+        return Vec::new();
+    }
     let entries: Vec<PathBuf> = match fs::read_dir(root) {
         Ok(rd) => rd
             .filter_map(|e| e.ok().map(|de| de.path()))
@@ -43,6 +53,9 @@ pub fn scan_storage(root: &Path) -> Vec<StorageItem> {
     let mut items: Vec<StorageItem> = entries
         .par_iter()
         .filter_map(|path| {
+            if is_cancelled(&cancel) {
+                return None;
+            }
             let meta = fs::symlink_metadata(path).ok()?;
             if meta.file_type().is_symlink() {
                 return None;
@@ -63,6 +76,9 @@ pub fn scan_storage(root: &Path) -> Vec<StorageItem> {
             let mut total_bytes: u64 = 0;
             let mut count: usize = 0;
             for entry in WalkDir::new(path).skip_hidden(false).follow_links(false).into_iter().flatten() {
+                if is_cancelled(&cancel) {
+                    return None;
+                }
                 if entry.file_type().is_file() {
                     if let Ok(m) = entry.metadata() {
                         total_bytes = total_bytes.saturating_add(m.len());
@@ -81,13 +97,24 @@ pub fn scan_storage(root: &Path) -> Vec<StorageItem> {
         })
         .collect();
 
+    if is_cancelled(&cancel) {
+        return Vec::new();
+    }
     items.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
     items
 }
 
 /// 3-stage BLAKE3 duplicate finder (Size -> 64KB Prefix Hash -> Full Streaming Hash).
 /// Safely skips symlinks, hidden/system folders (`.git`, `node_modules`), and tiny files `< min_bytes`.
-pub fn find_duplicates(root: &Path, min_bytes: u64, max_groups: usize) -> Vec<DuplicateGroup> {
+pub fn find_duplicates(
+    root: &Path,
+    min_bytes: u64,
+    max_groups: usize,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Vec<DuplicateGroup> {
+    if is_cancelled(&cancel) {
+        return Vec::new();
+    }
     let min_size = min_bytes.max(1);
     let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
 

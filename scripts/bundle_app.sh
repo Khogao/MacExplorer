@@ -14,6 +14,7 @@ for arg in "$@"; do
 done
 
 export PATH="$HOME/.cargo/bin:$PATH"
+export MACOSX_DEPLOYMENT_TARGET=14.0
 
 if [ "$SKIP_GATES" -eq 0 ]; then
     echo "==> [Gate 1/4] Running Rust Core tests (RUSTFLAGS=-D warnings)..."

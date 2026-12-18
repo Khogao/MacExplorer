@@ -141,12 +141,12 @@ public enum AppFonts {
     public static let titleSize: CGFloat = 18.5
 
     /// Live user-adjustable UI text size offset (-2.0pt to +4.0pt, persisted in UserDefaults).
-    public static var fontSizeOffset: CGFloat = {
+    @MainActor public static var fontSizeOffset: CGFloat = {
         let saved = UserDefaults.standard.double(forKey: "ui.fontSizeOffset")
         return min(max(CGFloat(saved), -2.0), 4.0)
     }()
 
-    public static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+    @MainActor public static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         let snapped: CGFloat
         switch size {
         case ..<10.75: snapped = captionSize
@@ -158,7 +158,7 @@ public enum AppFonts {
         return .system(size: max(9.0, snapped + fontSizeOffset), weight: weight, design: .default)
     }
 
-    public static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+    @MainActor public static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         let snapped: CGFloat
         switch size {
         case ..<10.5: snapped = captionSize

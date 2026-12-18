@@ -1110,10 +1110,12 @@ public final class ExplorerViewModel: ObservableObject {
 
     public func openFile(_ url: URL, withApplication appURL: URL) {
         let cfg = NSWorkspace.OpenConfiguration()
+        let appName = appURL.deletingPathExtension().lastPathComponent
         NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: cfg) { [weak self] _, err in
             if let err {
-                DispatchQueue.main.async {
-                    self?.showToast("Cannot open with \(appURL.deletingPathExtension().lastPathComponent): \(err.localizedDescription)", isError: true)
+                let errMsg = err.localizedDescription
+                Task { @MainActor [weak self] in
+                    self?.showToast("Cannot open with \(appName): \(errMsg)", isError: true)
                 }
             }
         }
@@ -1306,13 +1308,13 @@ public final class ExplorerViewModel: ObservableObject {
 
         photoPreviewTask?.cancel()
         let assetID = asset.id
-        photoPreviewTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let reportProgress: @Sendable (Double) -> Void = { progress in
-                DispatchQueue.main.async {
-                    guard let self, self.selectedPhotoAsset?.id == assetID else { return }
-                    self.selectedPhotoCloudProgress = progress
-                }
+        let reportProgress: @Sendable (Double) -> Void = { [weak self] progress in
+            Task { @MainActor in
+                guard let self, self.selectedPhotoAsset?.id == assetID else { return }
+                self.selectedPhotoCloudProgress = progress
             }
+        }
+        photoPreviewTask = Task.detached(priority: .userInitiated) { [weak self] in
             if asset.isVideo {
                 let item = await PhotoLibraryEngine.shared.loadVideoPlayerItem(for: assetID, onProgress: reportProgress)
                 let poster = await PhotoLibraryEngine.shared.loadFullImage(for: assetID, maxDimension: 1200)
@@ -1496,10 +1498,11 @@ public final class ExplorerViewModel: ObservableObject {
         guard let state = renameState else { return }
         renameState = nil
         let originalURL = state.target.standardizedFileURL
+        let draftName = state.draft
         let worker = fsWorker
         Task.detached {
             do {
-                let renamed = try await worker.rename(from: originalURL, to: state.draft)
+                let renamed = try await worker.rename(from: originalURL, to: draftName)
                 await MainActor.run { [weak self] in
                     guard let self else { return }
                     if renamed != originalURL {
@@ -1622,7 +1625,6 @@ public final class ExplorerViewModel: ObservableObject {
         let controller = TransferJobController()
         transferControllers[jobID] = controller
         let stdDest = destDir.standardizedFileURL
-        weak let weakSelf = self
 
         Task.detached(priority: .userInitiated) {
             let summary = await TransferQueueEngine.execute(
@@ -1632,8 +1634,8 @@ public final class ExplorerViewModel: ObservableObject {
                 destDir: stdDest,
                 controller: controller,
                 onProgress: { updatedState in
-                    DispatchQueue.main.async {
-                        guard let self = weakSelf, self.transferControllers[jobID] != nil else { return }
+                    Task { @MainActor in
+                        guard self.transferControllers[jobID] != nil else { return }
                         if let idx = self.transferJobs.firstIndex(where: { $0.id == jobID }) {
                             self.transferJobs[idx] = updatedState
                         } else if !updatedState.isFinished {
@@ -1642,8 +1644,8 @@ public final class ExplorerViewModel: ObservableObject {
                     }
                 },
                 onConflict: { prompt in
-                    DispatchQueue.main.async {
-                        guard let self = weakSelf, self.transferControllers[jobID] != nil else { return }
+                    Task { @MainActor in
+                        guard self.transferControllers[jobID] != nil else { return }
                         if self.activeTransferConflict == nil {
                             self.activeTransferConflict = prompt
                         } else {
@@ -1654,7 +1656,6 @@ public final class ExplorerViewModel: ObservableObject {
             )
 
             await MainActor.run {
-                guard let self = weakSelf else { return }
                 self.transferControllers.removeValue(forKey: jobID)
                 self.transferJobs.removeAll { $0.id == jobID }
                 self.pendingTransferConflicts.removeAll { $0.jobID == jobID }

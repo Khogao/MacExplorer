@@ -261,12 +261,24 @@ public actor SearchIndexer {
                 }
 
                 // Cap execution time so slow Spotlight queries never stall search
+                final class LockedDataBox: @unchecked Sendable {
+                    private let lock = NSLock()
+                    private var value = Data()
+                    func set(_ data: Data) {
+                        lock.lock(); defer { lock.unlock() }
+                        value = data
+                    }
+                    func get() -> Data {
+                        lock.lock(); defer { lock.unlock() }
+                        return value
+                    }
+                }
                 let deadline = DispatchTime.now() + .milliseconds(350)
                 let group = DispatchGroup()
                 group.enter()
-                var outputData = Data()
+                let outputBox = LockedDataBox()
                 DispatchQueue.global(qos: .userInitiated).async {
-                    outputData = pipe.fileHandleForReading.readDataToEndOfFile()
+                    outputBox.set(pipe.fileHandleForReading.readDataToEndOfFile())
                     group.leave()
                 }
 
@@ -281,7 +293,7 @@ public actor SearchIndexer {
                     proc.waitUntilExit()
                 }
 
-                guard let text = String(data: outputData, encoding: .utf8), !text.isEmpty else {
+                guard let text = String(data: outputBox.get(), encoding: .utf8), !text.isEmpty else {
                     continuation.resume(returning: [])
                     return
                 }

@@ -55,17 +55,42 @@ private struct RustStorageItemDTO: Codable, Sendable {
 /// - Clean Zip-Slip-safe Archive Extractor (auto-skips `__MACOSX` & `.DS_Store`)
 public enum RustCoreBridge {
 
+    /// Dedicated concurrent queue for blocking Rust FFI calls so long scans never starve Swift's cooperative pool.
+    private static let ffiQueue = DispatchQueue(
+        label: "com.khogao.MacExplorer.rustFFI",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+
     private static func takeOwnedString(_ ptr: UnsafeMutablePointer<CChar>?) -> String {
         guard let ptr else { return "[]" }
         defer { explorer_core_free_string(ptr) }
         return String(cString: ptr)
     }
 
+    private static func runCancellableFFI<T: Sendable>(
+        _ work: @escaping @Sendable (RustCancelToken) -> T
+    ) async -> T {
+        let token = RustCancelToken()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                ffiQueue.async {
+                    let result = work(token)
+                    continuation.resume(returning: result)
+                }
+            }
+        } onCancel: {
+            token.cancel()
+        }
+    }
+
     public static func scanStorage(at rootDir: URL) async -> [StorageEntryItem] {
         let rootPath = rootDir.path
-        return await Task.detached(priority: .userInitiated) {
+        return await runCancellableFFI { token in
             let json = rootPath.withCString { cRoot in
-                takeOwnedString(explorer_core_scan_storage(cRoot))
+                withExtendedLifetime(token) {
+                    takeOwnedString(explorer_core_scan_storage(cRoot, token.raw))
+                }
             }
             guard let data = json.data(using: .utf8),
                   let dtos = try? JSONDecoder().decode([RustStorageItemDTO].self, from: data) else {
@@ -80,29 +105,33 @@ public enum RustCoreBridge {
                     itemCount: dto.item_count
                 )
             }
-        }.value
+        }
     }
 
     public static func findDuplicates(at rootDir: URL, minBytes: UInt64 = 1024, maxGroups: UInt32 = 200) async -> [RustDuplicateGroup] {
         let rootPath = rootDir.path
-        return await Task.detached(priority: .userInitiated) {
+        return await runCancellableFFI { token in
             let json = rootPath.withCString { cRoot in
-                takeOwnedString(explorer_core_find_duplicates(cRoot, minBytes, maxGroups))
+                withExtendedLifetime(token) {
+                    takeOwnedString(explorer_core_find_duplicates(cRoot, minBytes, maxGroups, token.raw))
+                }
             }
             guard let data = json.data(using: .utf8),
                   let groups = try? JSONDecoder().decode([RustDuplicateGroup].self, from: data) else {
                 return []
             }
             return groups
-        }.value
+        }
     }
 
     public static func fastContentSearch(at rootDir: URL, query: String, maxHits: UInt32 = 120) async -> [RustContentHit] {
         let rootPath = rootDir.path
-        return await Task.detached(priority: .userInitiated) {
+        return await runCancellableFFI { token in
             let json = rootPath.withCString { cRoot in
                 query.withCString { cQuery in
-                    takeOwnedString(explorer_core_content_search(cRoot, cQuery, maxHits))
+                    withExtendedLifetime(token) {
+                        takeOwnedString(explorer_core_content_search(cRoot, cQuery, maxHits, token.raw))
+                    }
                 }
             }
             guard let data = json.data(using: .utf8),
@@ -110,7 +139,7 @@ public enum RustCoreBridge {
                 return []
             }
             return hits
-        }.value
+        }
     }
 
     public static func fastDirSearchSync(
@@ -140,23 +169,26 @@ public enum RustCoreBridge {
     public static func extractArchiveClean(archiveURL: URL, destDir: URL) async -> RustArchiveExtractResult {
         let arcPath = archiveURL.path
         let dstPath = destDir.path
-        return await Task.detached(priority: .userInitiated) {
-            let json = arcPath.withCString { cArc in
-                dstPath.withCString { cDst in
-                    takeOwnedString(explorer_core_extract_clean(cArc, cDst))
+        return await withCheckedContinuation { continuation in
+            ffiQueue.async {
+                let json = arcPath.withCString { cArc in
+                    dstPath.withCString { cDst in
+                        takeOwnedString(explorer_core_extract_clean(cArc, cDst))
+                    }
                 }
+                guard let data = json.data(using: .utf8),
+                      let res = try? JSONDecoder().decode(RustArchiveExtractResult.self, from: data) else {
+                    continuation.resume(returning: RustArchiveExtractResult(
+                        ok: false,
+                        extracted_count: 0,
+                        skipped_junk: 0,
+                        dest_dir: dstPath,
+                        error: "Failed to decode Rust extractor response."
+                    ))
+                    return
+                }
+                continuation.resume(returning: res)
             }
-            guard let data = json.data(using: .utf8),
-                  let res = try? JSONDecoder().decode(RustArchiveExtractResult.self, from: data) else {
-                return RustArchiveExtractResult(
-                    ok: false,
-                    extracted_count: 0,
-                    skipped_junk: 0,
-                    dest_dir: dstPath,
-                    error: "Failed to decode Rust extractor response."
-                )
-            }
-            return res
-        }.value
+        }
     }
 }

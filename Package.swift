@@ -20,7 +20,7 @@ let package = Package(
             dependencies: ["CExplorerCore"],
             path: "Sources/MacExplorer",
             swiftSettings: [
-                .swiftLanguageMode(.v5)
+                .swiftLanguageMode(.v6)
             ],
             linkerSettings: [
                 .unsafeFlags(["-Lrust-core/target/release", "-lexplorer_core"]),
@@ -43,7 +43,7 @@ let package = Package(
             dependencies: ["MacExplorer"],
             path: "Tests/MacExplorerTests",
             swiftSettings: [
-                .swiftLanguageMode(.v5)
+                .swiftLanguageMode(.v6)
             ]
         ),
     ]

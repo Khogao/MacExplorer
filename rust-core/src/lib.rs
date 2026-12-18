@@ -36,12 +36,16 @@ pub unsafe extern "C" fn explorer_core_free_string(ptr: *mut c_char) {
 
 /// Multi-threaded storage breakdown scanner (returns JSON array of `StorageItem`).
 #[no_mangle]
-pub unsafe extern "C" fn explorer_core_scan_storage(root_path: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn explorer_core_scan_storage(
+    root_path: *const c_char,
+    cancel_token: *const c_void,
+) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
         let Some(root) = from_c_str(root_path) else {
             return to_c_json(&Vec::<storage::StorageItem>::new());
         };
-        let items = storage::scan_storage(Path::new(&root));
+        let cancel = borrow_cancel_token(cancel_token);
+        let items = storage::scan_storage(Path::new(&root), cancel);
         to_c_json(&items)
     }))
     .unwrap_or_else(|_| std::ptr::null_mut())
@@ -53,12 +57,14 @@ pub unsafe extern "C" fn explorer_core_find_duplicates(
     root_path: *const c_char,
     min_bytes: u64,
     max_groups: u32,
+    cancel_token: *const c_void,
 ) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
         let Some(root) = from_c_str(root_path) else {
             return to_c_json(&Vec::<storage::DuplicateGroup>::new());
         };
-        let groups = storage::find_duplicates(Path::new(&root), min_bytes, max_groups as usize);
+        let cancel = borrow_cancel_token(cancel_token);
+        let groups = storage::find_duplicates(Path::new(&root), min_bytes, max_groups as usize, cancel);
         to_c_json(&groups)
     }))
     .unwrap_or_else(|_| std::ptr::null_mut())
@@ -70,12 +76,14 @@ pub unsafe extern "C" fn explorer_core_content_search(
     root_path: *const c_char,
     query: *const c_char,
     max_hits: u32,
+    cancel_token: *const c_void,
 ) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
         let (Some(root), Some(q)) = (from_c_str(root_path), from_c_str(query)) else {
             return to_c_json(&Vec::<search::ContentSearchHit>::new());
         };
-        let hits = search::fast_content_search(Path::new(&root), &q, max_hits as usize);
+        let cancel = borrow_cancel_token(cancel_token);
+        let hits = search::fast_content_search(Path::new(&root), &q, max_hits as usize, cancel);
         to_c_json(&hits)
     }))
     .unwrap_or_else(|_| std::ptr::null_mut())
@@ -185,15 +193,19 @@ mod tests {
         fs::write(sub.join("b.bin"), &payload).unwrap();
         fs::write(sub.join("unique.bin"), vec![7u8; 2048]).unwrap();
 
-        let storage_items = storage::scan_storage(&dir);
+        let storage_items = storage::scan_storage(&dir, None);
         assert_eq!(storage_items.len(), 2);
         assert_eq!(storage_items[0].name, "sub");
         assert_eq!(storage_items[0].bytes, 6144);
 
-        let dupes = storage::find_duplicates(&dir, 1024, 50);
+        let dupes = storage::find_duplicates(&dir, 1024, 50, None);
         assert_eq!(dupes.len(), 1);
         assert_eq!(dupes[0].paths.len(), 2);
         assert_eq!(dupes[0].wasted_bytes, 4096);
+
+        let cancelled = Some(Arc::new(AtomicBool::new(true)));
+        assert!(storage::scan_storage(&dir, cancelled.clone()).is_empty());
+        assert!(storage::find_duplicates(&dir, 1024, 50, cancelled).is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -204,10 +216,13 @@ mod tests {
         fs::write(dir.join("notes.txt"), "hello world\nmacexplorer rust core\n").unwrap();
         fs::write(dir.join(".env"), "SECRET=macexplorer\n").unwrap();
 
-        let hits = search::fast_content_search(&dir, "macexplorer", 20);
+        let hits = search::fast_content_search(&dir, "macexplorer", 20, None);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].file_name, "notes.txt");
         assert_eq!(hits[0].line_number, 2);
+
+        let cancelled = Some(Arc::new(AtomicBool::new(true)));
+        assert!(search::fast_content_search(&dir, "macexplorer", 20, cancelled).is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -284,7 +299,7 @@ mod tests {
     #[test]
     fn test_ffi_null_safety() {
         unsafe {
-            let p1 = explorer_core_scan_storage(std::ptr::null());
+            let p1 = explorer_core_scan_storage(std::ptr::null(), std::ptr::null());
             assert!(!p1.is_null());
             explorer_core_free_string(p1);
 
@@ -293,6 +308,31 @@ mod tests {
             explorer_core_free_string(p2);
 
             explorer_core_free_string(std::ptr::null_mut());
+        }
+    }
+
+    #[test]
+    fn test_ffi_header_declares_all_exported_symbols() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let header_path = manifest_dir.join("../Sources/CExplorerCore/include/explorer_core.h");
+        if !header_path.exists() {
+            return; // Standalone crate copy without Swift C header
+        }
+        let lib_src = fs::read_to_string(manifest_dir.join("src/lib.rs")).unwrap();
+        let header_src = fs::read_to_string(&header_path).unwrap();
+        for line in lib_src.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed
+                .strip_prefix("pub unsafe extern \"C\" fn ")
+                .or_else(|| trimmed.strip_prefix("pub extern \"C\" fn "))
+            {
+                let fn_name = rest.split('(').next().unwrap_or("").trim();
+                assert!(
+                    header_src.contains(fn_name),
+                    "FFI symbol `{}` exported in lib.rs is missing from explorer_core.h",
+                    fn_name
+                );
+            }
         }
     }
 }

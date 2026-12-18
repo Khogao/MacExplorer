@@ -1,10 +1,14 @@
 import SwiftUI
 import AppKit
 import WebKit
-import PDFKit
+@preconcurrency import PDFKit
 import AVKit
 import AVFoundation
 import QuickLookUI
+
+private struct UncheckedSendableBox<T>: @unchecked Sendable {
+    let value: T
+}
 
 /// Renders local HTML / HTM / SVG as a live site inside the Preview Pane
 /// (allowing relative CSS, JS, and images in the same folder while blocking popup windows).
@@ -64,6 +68,7 @@ public struct NativePDFPreviewView: NSViewRepresentable {
         self.fitToken = fitToken
     }
 
+    @MainActor
     public final class Coordinator {
         var loadedURL: URL?
         var lastZoom: CGFloat = 1.0
@@ -114,15 +119,15 @@ public struct NativePDFPreviewView: NSViewRepresentable {
         coordinator.loadedURL = std
         let shouldAutoFit = autoFit
         // Load PDFDocument off the main thread to avoid UI hitch on huge PDFs
-        Task.detached(priority: .userInitiated) {
-            let doc = PDFDocument(url: std)
-            await MainActor.run {
-                if coordinator.loadedURL == std {
-                    view.document = doc
-                    if shouldAutoFit {
-                        view.autoScales = true
-                        view.scaleFactor = view.scaleFactorForSizeToFit
-                    }
+        Task { @MainActor in
+            let boxed = await Task.detached(priority: .userInitiated) {
+                UncheckedSendableBox(value: PDFDocument(url: std))
+            }.value
+            if coordinator.loadedURL == std {
+                view.document = boxed.value
+                if shouldAutoFit {
+                    view.autoScales = true
+                    view.scaleFactor = view.scaleFactorForSizeToFit
                 }
             }
         }
@@ -133,6 +138,7 @@ public struct NativePDFPreviewView: NSViewRepresentable {
 public struct NativeMediaPreviewView: NSViewRepresentable {
     public let url: URL
 
+    @MainActor
     public final class Coordinator {
         var loadedURL: URL?
     }
@@ -177,6 +183,7 @@ public struct EmbeddedQuickLookView: NSViewRepresentable {
         self.zoomFactor = zoomFactor
     }
 
+    @MainActor
     public final class Coordinator {
         var loadedURL: URL?
     }
@@ -215,7 +222,7 @@ public final class ZoomableQLContainerView: NSView {
     private let scrollView = NSScrollView()
     private let documentHost = NSView()
     private var zoomFactor: CGFloat = 1.0
-    private var scrollMonitor: Any?
+    nonisolated(unsafe) private var scrollMonitor: Any?
 
     public override init(frame frameRect: NSRect) {
         self.previewView = QLPreviewView(frame: .zero, style: .normal) ?? QLPreviewView()
@@ -330,6 +337,7 @@ public final class ZoomableQLContainerView: NSView {
 public struct AnimatedImagePreviewView: NSViewRepresentable {
     public let url: URL
 
+    @MainActor
     public final class Coordinator {
         var loadedURL: URL?
     }
@@ -353,12 +361,12 @@ public struct AnimatedImagePreviewView: NSViewRepresentable {
         let std = url.standardizedFileURL
         guard coordinator.loadedURL != std else { return }
         coordinator.loadedURL = std
-        Task.detached(priority: .userInitiated) {
-            let img = NSImage(contentsOf: std)
-            await MainActor.run {
-                if coordinator.loadedURL == std {
-                    view.image = img
-                }
+        Task { @MainActor in
+            let boxed = await Task.detached(priority: .userInitiated) {
+                UncheckedSendableBox(value: NSImage(contentsOf: std))
+            }.value
+            if coordinator.loadedURL == std {
+                view.image = boxed.value
             }
         }
     }
@@ -369,6 +377,7 @@ public struct WebMediaPreviewView: NSViewRepresentable {
     public let url: URL
     public let isVideo: Bool
 
+    @MainActor
     public final class Coordinator {
         var loadedURL: URL?
     }

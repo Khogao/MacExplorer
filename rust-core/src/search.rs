@@ -49,7 +49,15 @@ fn is_secret_or_binary_name(name_lower: &str) -> bool {
 }
 
 /// Parallel ripgrep-style in-file content search (uses `ignore::WalkBuilder` multi-threading).
-pub fn fast_content_search(root: &Path, query: &str, max_hits: usize) -> Vec<ContentSearchHit> {
+pub fn fast_content_search(
+    root: &Path,
+    query: &str,
+    max_hits: usize,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Vec<ContentSearchHit> {
+    if cancel.as_deref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Vec::new();
+    }
     let q_lower = query.trim().to_lowercase();
     if q_lower.is_empty() {
         return Vec::new();
@@ -69,7 +77,11 @@ pub fn fast_content_search(root: &Path, query: &str, max_hits: usize) -> Vec<Con
     walker.run(|| {
         let q = q_lower.clone();
         let hits = Arc::clone(&hits);
+        let cancel = cancel.clone();
         Box::new(move |entry_res| {
+            if cancel.as_deref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return ignore::WalkState::Quit;
+            }
             if let Ok(guard) = hits.lock() {
                 if guard.len() >= cap {
                     return ignore::WalkState::Quit;
