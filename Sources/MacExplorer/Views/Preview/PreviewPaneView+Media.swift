@@ -181,9 +181,6 @@ extension PreviewPaneView {
             .padding(.vertical, 6)
             .background(p.bgCard.opacity(0.6))
 
-            EmbeddedQuickLookView(url: url)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
             if !hasFFmpeg {
                 HStack(spacing: 8) {
                     Image(systemName: isVideo ? "film" : "music.note")
@@ -206,16 +203,34 @@ extension PreviewPaneView {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(p.bgToolbar)
-                .overlay(alignment: .top) {
+                .overlay(alignment: .bottom) {
                     Rectangle().fill(p.border).frame(height: 1)
                 }
             }
+
+            EmbeddedQuickLookView(url: url)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     @ViewBuilder
     func animatedImagePreview(url: URL, w: Int, h: Int, fileSize: UInt64, palette p: Palette) -> some View {
-        VStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Animated GIF")
+                    .font(AppFonts.mono(10.5, weight: .semibold))
+                    .foregroundStyle(p.image)
+                Text("· \(w) × \(h) px · \(formatSize(fileSize))")
+                    .font(AppFonts.mono(10.5))
+                    .foregroundStyle(p.textMuted)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                zoomPill(palette: p)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(p.bgCard.opacity(0.6))
+
             GeometryReader { geo in
                 let availW = max(40, geo.size.width - 24)
                 let availH = max(40, geo.size.height - 24)
@@ -239,15 +254,6 @@ extension PreviewPaneView {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack(spacing: 8) {
-                Text("Animated GIF · \(w) × \(h) px · \(formatSize(fileSize))")
-                    .font(AppFonts.mono(11))
-                    .foregroundStyle(p.textMuted)
-                Spacer()
-                zoomPill(palette: p)
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
         }
     }
 

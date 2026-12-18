@@ -744,6 +744,7 @@ public struct DualPaneSecondaryView: View {
                                     .lineLimit(1)
                                     .fixedSize(horizontal: true, vertical: false)
                             }
+                            .opacity(rowDiff == .identical && !entry.isDir ? 0.5 : 1.0)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background(
@@ -806,8 +807,8 @@ public struct DualPaneSecondaryView: View {
 
     @ViewBuilder
     private func dualPaneDiffBar(diff: PowerToolsEngine.FolderDiffSummary, palette p: Palette) -> some View {
-        let canPushRight = diff.leftStatuses.values.contains { $0 == .leftOnly || $0 == .newerLeft }
-        let canPullLeft = diff.rightStatuses.values.contains { $0 == .rightOnly || $0 == .newerRight }
+        let canPushRight = diff.leftOnlyCount > 0
+        let canPullLeft = diff.rightOnlyCount > 0
 
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
@@ -849,7 +850,7 @@ public struct DualPaneSecondaryView: View {
                 Button {
                     vm.syncMissingToRightPane()
                 } label: {
-                    Text("Sync →")
+                    Text("Copy Missing →")
                         .font(AppFonts.ui(10.5, weight: .semibold))
                         .foregroundStyle(p.accent)
                         .padding(.horizontal, 7)
@@ -860,13 +861,13 @@ public struct DualPaneSecondaryView: View {
                 .buttonStyle(.plain)
                 .disabled(!canPushRight)
                 .opacity(canPushRight ? 1.0 : 0.45)
-                .help("Copy items that are missing or newer in the left pane into this folder")
-                .accessibilityLabel("Copy missing or newer items to right pane")
+                .help("Copy items that exist only in the left folder into this folder")
+                .accessibilityLabel("Copy missing items to right pane")
 
                 Button {
                     vm.syncMissingToLeftPane()
                 } label: {
-                    Text("← Sync")
+                    Text("← Copy Missing")
                         .font(AppFonts.ui(10.5, weight: .semibold))
                         .foregroundStyle(p.accent)
                         .padding(.horizontal, 7)
@@ -877,8 +878,8 @@ public struct DualPaneSecondaryView: View {
                 .buttonStyle(.plain)
                 .disabled(!canPullLeft)
                 .opacity(canPullLeft ? 1.0 : 0.45)
-                .help("Copy items that are missing or newer in the right pane into the left folder")
-                .accessibilityLabel("Copy missing or newer items to left pane")
+                .help("Copy items that exist only in this folder into the left folder")
+                .accessibilityLabel("Copy missing items to left pane")
             }
         }
         .padding(.horizontal, 10)
@@ -905,33 +906,39 @@ public struct DualPaneDiffBadge: View {
     let isLeftPane: Bool
     let palette: Palette
 
-    public var body: some View {
-        let (label, tint): (String, Color) = {
-            switch status {
-            case .leftOnly:
-                return ("Only Left", palette.success)
-            case .rightOnly:
-                return ("Only Right", palette.accent)
-            case .newerLeft:
-                return isLeftPane ? ("Newer", palette.success) : ("Older", palette.warning)
-            case .newerRight:
-                return isLeftPane ? ("Older", palette.warning) : ("Newer", palette.success)
-            case .sizeDiff:
-                return ("Size Diff", palette.warning)
-            case .identical:
-                return ("Same", palette.textMuted)
-            }
-        }()
+    /// Badge text and colour for this pane, or nil when the item gets no badge here
+    /// (identical items, and the older copy of a "Newer" pair).
+    nonisolated public static func label(for status: PowerToolsEngine.FolderDiffStatus, isLeftPane: Bool) -> String? {
+        switch status {
+        case .leftOnly: return isLeftPane ? "Only Here" : nil
+        case .rightOnly: return isLeftPane ? nil : "Only Here"
+        case .newerLeft: return isLeftPane ? "Newer" : nil
+        case .newerRight: return isLeftPane ? nil : "Newer"
+        case .sizeDiff: return "Different Size"
+        case .identical: return nil
+        }
+    }
 
-        Text(label)
-            .font(AppFonts.mono(9.5, weight: .semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(tint.opacity(0.14))
-            )
-            .fixedSize()
+    public var body: some View {
+        if let label = Self.label(for: status, isLeftPane: isLeftPane) {
+            let tint: Color = {
+                switch status {
+                case .leftOnly, .rightOnly: return palette.accent
+                case .newerLeft, .newerRight: return palette.success
+                default: return palette.warning
+                }
+            }()
+            Text(label)
+                .font(AppFonts.mono(9.5, weight: .semibold))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(tint.opacity(0.14))
+                )
+                .fixedSize()
+                .accessibilityLabel("Folder Diff: \(label)")
+        }
     }
 }

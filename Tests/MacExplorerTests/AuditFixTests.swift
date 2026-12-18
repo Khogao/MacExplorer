@@ -34,3 +34,15 @@ import Foundation
     #expect(ExplorerViewModel.steppedPreviewTextScale(3.0, by: 1) == 3.0)
     #expect(ExplorerViewModel.steppedPreviewTextScale(0.7, by: -1) == 0.7)
 }
+
+/// Folder Diff badges use the spec wording; the older copy and identical items get no badge.
+@Test func folderDiffBadgeLabelsFollowSpec() {
+    #expect(DualPaneDiffBadge.label(for: .leftOnly, isLeftPane: true) == "Only Here")
+    #expect(DualPaneDiffBadge.label(for: .leftOnly, isLeftPane: false) == nil)
+    #expect(DualPaneDiffBadge.label(for: .rightOnly, isLeftPane: false) == "Only Here")
+    #expect(DualPaneDiffBadge.label(for: .newerLeft, isLeftPane: true) == "Newer")
+    #expect(DualPaneDiffBadge.label(for: .newerLeft, isLeftPane: false) == nil)
+    #expect(DualPaneDiffBadge.label(for: .newerRight, isLeftPane: false) == "Newer")
+    #expect(DualPaneDiffBadge.label(for: .sizeDiff, isLeftPane: true) == "Different Size")
+    #expect(DualPaneDiffBadge.label(for: .identical, isLeftPane: true) == nil)
+}

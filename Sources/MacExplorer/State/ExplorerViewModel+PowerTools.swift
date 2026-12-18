@@ -264,12 +264,11 @@ extension ExplorerViewModel {
         guard let summary = dualPaneDiffSummary, let leftEntries = currentTab?.entries else { return }
         let sources = leftEntries
             .filter {
-                let st = summary.leftStatuses[$0.path]
-                return st == .leftOnly || st == .newerLeft
+                summary.leftStatuses[$0.path] == .leftOnly
             }
             .map(\.path)
         guard !sources.isEmpty else {
-            showToast("Right pane already has all newer/missing files")
+            showToast("Right pane has every item from the left")
             return
         }
         enqueueTransfer(
@@ -285,12 +284,11 @@ extension ExplorerViewModel {
         guard let summary = dualPaneDiffSummary, let leftDir = currentTab?.currentDir else { return }
         let sources = secondaryEntries
             .filter {
-                let st = summary.rightStatuses[$0.path]
-                return st == .rightOnly || st == .newerRight
+                summary.rightStatuses[$0.path] == .rightOnly
             }
             .map(\.path)
         guard !sources.isEmpty else {
-            showToast("Left pane already has all newer/missing files")
+            showToast("Left pane has every item from the right")
             return
         }
         enqueueTransfer(

@@ -260,6 +260,13 @@ public struct PreviewPaneView: View {
             previewBody(palette: p)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(p.bgCanvas)
+                .background(
+                    // The side pane stays under the Quick Look overlay; only the visible one zooms.
+                    PreviewPinchCatcher(
+                        isActive: { [isModal, vm] in isModal || !vm.quickLookOpen },
+                        onPinch: { [vm] magnification in vm.pinchPreview(by: magnification) }
+                    )
+                )
         }
     }
 

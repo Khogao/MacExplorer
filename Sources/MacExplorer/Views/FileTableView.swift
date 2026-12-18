@@ -432,6 +432,8 @@ private struct FileRowView: View {
     var body: some View {
         let isHovered = hover.isHovered
         let isRenaming = vm.renameState?.target == entry.path
+        let dimmedByFolderDiff = vm.showSplitPane && vm.showDualPaneDiff && !entry.isDir
+            && vm.dualPaneDiffSummary?.leftStatuses[entry.path] == .identical
         HStack(spacing: 0) {
             ForEach(columns) { col in
                 let colW = (col == .name) ? nameWidth : vm.detailsColumns.width(for: col)
@@ -443,6 +445,7 @@ private struct FileRowView: View {
             }
             Spacer(minLength: 24)
         }
+        .opacity(dimmedByFolderDiff ? 0.5 : 1.0)
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
         .background(

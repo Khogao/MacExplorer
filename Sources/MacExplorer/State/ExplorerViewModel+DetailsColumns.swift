@@ -87,6 +87,18 @@ extension ExplorerViewModel {
         previewImageZoom = min(4.0, ((previewImageZoom + 0.25) * 100).rounded() / 100)
     }
 
+    /// Trackpad pinch: `magnification` is the per-event change (+0.05 ≈ 5% larger).
+    public func pinchPreview(by magnification: CGFloat) {
+        let factor = max(0.5, 1 + magnification)
+        if previewIsTextKind {
+            let range = Self.previewTextScaleRange
+            previewTextScale = min(range.upperBound, max(range.lowerBound, previewTextScale * factor))
+        } else {
+            previewAutoFit = false
+            previewImageZoom = min(4.0, max(0.5, previewImageZoom * factor))
+        }
+    }
+
     public func zoomOutPreview() {
         if previewIsTextKind {
             previewTextScale = Self.steppedPreviewTextScale(previewTextScale, by: -1)

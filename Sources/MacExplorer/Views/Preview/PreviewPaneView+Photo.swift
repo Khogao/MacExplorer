@@ -30,6 +30,38 @@ extension PreviewPaneView {
             .padding(.vertical, 6)
             .background(p.bgCard.opacity(0.6))
 
+            HStack(spacing: 10) {
+                if let date = photo.creationDate {
+                    Text(formatDate(date))
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textMuted)
+                }
+                if photo.isFavorite {
+                    Label("Favorite", systemImage: "heart.fill")
+                        .font(AppFonts.ui(10.5))
+                        .foregroundStyle(p.danger)
+                }
+                Spacer()
+                if let progress = vm.selectedPhotoCloudProgress, progress < 1.0 {
+                    HStack(spacing: 4) {
+                        Image(systemName: "icloud.and.arrow.down")
+                            .font(.system(size: 10))
+                            .foregroundStyle(p.accent)
+                        Text("\(Int((progress * 100).rounded()))%")
+                            .font(AppFonts.mono(10))
+                            .foregroundStyle(p.accent)
+                    }
+                } else if vm.selectedPhotoLoading {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(p.bgCard.opacity(0.6))
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(p.border).frame(height: 1)
+            }
+
             if photo.isVideo, let playerItem = vm.selectedPhotoPlayerItem {
                 PhotoKitVideoPlayerView(playerItem: playerItem, assetID: photo.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -79,37 +111,6 @@ extension PreviewPaneView {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            HStack(spacing: 10) {
-                if let date = photo.creationDate {
-                    Text(formatDate(date))
-                        .font(AppFonts.mono(10.5))
-                        .foregroundStyle(p.textMuted)
-                }
-                if photo.isFavorite {
-                    Label("Favorite", systemImage: "heart.fill")
-                        .font(AppFonts.ui(10.5))
-                        .foregroundStyle(p.danger)
-                }
-                Spacer()
-                if let progress = vm.selectedPhotoCloudProgress, progress < 1.0 {
-                    HStack(spacing: 4) {
-                        Image(systemName: "icloud.and.arrow.down")
-                            .font(.system(size: 10))
-                            .foregroundStyle(p.accent)
-                        Text("\(Int((progress * 100).rounded()))%")
-                            .font(AppFonts.mono(10))
-                            .foregroundStyle(p.accent)
-                    }
-                } else if vm.selectedPhotoLoading {
-                    ProgressView().controlSize(.mini)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(p.bgToolbar)
-            .overlay(alignment: .top) {
-                Rectangle().fill(p.border).frame(height: 1)
-            }
         }
     }
 
