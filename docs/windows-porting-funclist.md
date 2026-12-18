@@ -1,6 +1,7 @@
 # MacExplorer → Rustplorer (Windows) Feature Porting Funclist
 
-> Danh sách các tính năng mới & cải tiến UX/ECC đã hoàn thiện trên **MacExplorer (macOS 27)** để đồng bộ ngược sang **[Khogao/Rustplorer](https://github.com/Khogao/Rustplorer) (Windows 11 / Rust)**.
+> Danh sách các tính năng mới & cải tiến UX/ECC đã hoàn thiện trên **MacExplorer (macOS 27 / Swift)** để đồng bộ ngược sang **[Khogao/Rustplorer](https://github.com/Khogao/Rustplorer) (Windows 11 / Rust)**.
+> *Quy ước:* Luôn được cập nhật đồng thời trên cả 2 repo mỗi khi MacExplorer thêm tính năng mới.
 
 ---
 
@@ -13,6 +14,7 @@
 | **1.3** | **MPEG-DASH (`.mpd`) Stream Viewer** | Parse XML `<Representation>` thành danh sách track Video/Audio (độ phân giải, codec, bitrate kbps) kèm nút **`View ↔ Code`** | Regex/XML parser thuần Rust trong `preview.rs` + nút chuyển `Rendered / Source` |
 | **1.4** | **Live Animated GIF + Camera EXIF + Unified Zoom (`−` · `Fit` · `+`)** | Chạy GIF động trực tiếp; trích EXIF máy ảnh (VD: `FUJIFILM X-T2 · f/2.0 · ISO 200`); cụm nút `−` / `Fit` / `+` + phím tắt `+` / `-` / `0` & `Ctrl+`/`Ctrl-`/`Ctrl+0` áp dụng chung cho **Ảnh, PDF, HTML và Code** | Dùng `kamadak-exif` trích EXIF; hỗ trợ `.psd` / `.raf` / `.dng` / `.heic`; nối zoom đồng nhất vào `preview_pane.rs` & WebView2 `ZoomFactor` |
 | **1.5** | **Preview 3D & Font** | Định tuyến `.usdz`, `.obj`, `.stl`, `.ttf`, `.otf`, `.woff2` sang trình preview chuẩn thay vì Hex dump | WebView2 canvas/specimen nhỏ cho Font & metadata/preview cho 3D |
+| **1.6** | **Kéo chỉnh kích thước Preview Panel + Live Auto Zoom-Fit** | Thanh chia 8pt có tay nắm capsule, con trỏ resize trái/phải, kéo rộng tới **72% cửa sổ** (tối thiểu 240pt), **nhấp đúp reset mặc định** và lưu độ rộng vào settings; **Auto Zoom-Fit trực tiếp** khi kéo panel cho **Ảnh** (co giãn mượt theo khung, bấm `+`/`−` chuyển sang zoom thủ công kèm cuộn 2 chiều, bấm `Fit`/`0` quay lại Auto Fit), **PDF** (`autoScales = true`) và **HTML/SVG** | Thêm thanh kéo splitter (`egui::SidePanel::right().resizable(true).min_width(240.0).max_width(avail * 0.72)`) + double-click reset + lưu `preview_pane_width` vào config JSON; thêm cờ `preview_auto_fit: bool` trong state để Ảnh tự scale theo `available_size()` khi `true`, chuyển sang `ScrollArea::both()` khi zoom thủ công (`+`/`−`), và PDF/WebView2 tự fit theo chiều rộng khung |
 
 ---
 
