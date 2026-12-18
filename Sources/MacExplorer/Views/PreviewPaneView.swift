@@ -503,18 +503,32 @@ public struct PreviewPaneView: View {
                 .background(p.bgCard.opacity(0.6))
 
                 GeometryReader { geo in
-                    if vm.previewAutoFit {
+                    let z = vm.previewImageZoom
+                    if vm.previewAutoFit || abs(z - 1.0) < 0.01 {
                         EmbeddedQuickLookView(url: url)
                             .frame(width: geo.size.width, height: geo.size.height)
+                    } else if z < 1.0 {
+                        // Zoom OUT (< 100%): give Quick Look a wider virtual viewport (width/z, height/z)
+                        // so Excel/Word lays out MORE columns/content, then scale down to fill 100% of the pane!
+                        EmbeddedQuickLookView(url: url)
+                            .frame(
+                                width: geo.size.width / z,
+                                height: geo.size.height / z
+                            )
+                            .scaleEffect(z, anchor: .topLeading)
+                            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                            .clipped()
                     } else {
-                        let z = vm.previewImageZoom
+                        // Zoom IN (> 100%): magnify document crisply and allow 2D scrolling
                         ScrollView([.horizontal, .vertical]) {
                             EmbeddedQuickLookView(url: url)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .scaleEffect(z, anchor: .topLeading)
                                 .frame(
-                                    width: max(220, geo.size.width * z),
-                                    height: max(geo.size.height, geo.size.height * z)
+                                    width: geo.size.width * z,
+                                    height: geo.size.height * z,
+                                    alignment: .topLeading
                                 )
-                                .frame(minWidth: geo.size.width, minHeight: geo.size.height)
                         }
                     }
                 }
