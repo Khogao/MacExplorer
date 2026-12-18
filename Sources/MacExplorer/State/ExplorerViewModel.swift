@@ -101,6 +101,10 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var previewPayload: PreviewPayload = .none
     @Published public var previewTargetURL: URL? = nil
     @Published public var previewShowSource: Bool = false
+    /// Files with no matching viewer show a plain info card; the 4 KB hex dump only when this is on.
+    @Published public var previewShowHex: Bool = UserDefaults.standard.bool(forKey: "preview.showHex") {
+        didSet { UserDefaults.standard.set(previewShowHex, forKey: "preview.showHex") }
+    }
     @Published public var previewAutoFit: Bool = true
     @Published public var previewImageZoom: CGFloat = 1.0
     @Published public var previewFitToken: Int = 0

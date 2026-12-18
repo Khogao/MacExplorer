@@ -198,8 +198,45 @@ extension PreviewPaneView {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    func showHexToggle(palette p: Palette) -> some View {
+        Toggle("Show Hex", isOn: $vm.previewShowHex)
+            .toggleStyle(.checkbox)
+            .font(AppFonts.ui(11))
+            .foregroundStyle(p.textSecondary)
+            .fixedSize()
+            .help("Show the first 4 KB of files that have no viewer as hex")
+            .accessibilityLabel("Show Hex for files with no viewer")
+    }
+
+    /// No viewer fits this file: a plain info card, or the hex dump when "Show Hex" is ticked.
     @ViewBuilder
     func hexPreview(hexLines: [String], fileSize: UInt64, kindLabel: String, palette p: Palette) -> some View {
+        if vm.previewShowHex {
+            hexDumpView(hexLines: hexLines, fileSize: fileSize, kindLabel: kindLabel, palette: p)
+        } else {
+            VStack(spacing: 10) {
+                Image(systemName: "doc.questionmark")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(p.textMuted)
+                    .accessibilityHidden(true)
+                Text("No preview available")
+                    .font(AppFonts.ui(13, weight: .semibold))
+                    .foregroundStyle(p.textPrimary)
+                Text("\(kindLabel) · \(formatSize(fileSize))")
+                    .font(AppFonts.mono(11))
+                    .foregroundStyle(p.textMuted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                showHexToggle(palette: p)
+                    .padding(.top, 4)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    func hexDumpView(hexLines: [String], fileSize: UInt64, kindLabel: String, palette p: Palette) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("\(kindLabel) · Binary Hex (first 4 KB)")
@@ -209,6 +246,7 @@ extension PreviewPaneView {
                     .font(AppFonts.mono(10.5))
                     .foregroundStyle(p.textMuted)
                 Spacer()
+                showHexToggle(palette: p)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
