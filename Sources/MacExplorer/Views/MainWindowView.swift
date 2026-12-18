@@ -143,6 +143,10 @@ public struct MainWindowView: View {
                 ntfsSetupModal(drive: ntfsDrive, palette: p)
             }
 
+            if let part = vm.linuxMountPrompt {
+                linuxMountModal(partition: part, palette: p)
+            }
+
             if vm.storageModalOpen {
                 StorageBreakdownModalView(vm: vm)
             }
@@ -793,6 +797,86 @@ public struct MainWindowView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(p.accent)
+                }
+            }
+            .frame(width: 480)
+        }
+    }
+
+    private func linuxMountModal(partition part: ExternalLinuxPartition, palette p: Palette) -> some View {
+        let anylinuxfs = vm.ntfsDriverStatus?.anylinuxfsPath
+        return modalBackdrop(palette: p, onDismiss: { vm.linuxMountPrompt = nil }) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "externaldrive.badge.plus")
+                        .font(.system(size: 18))
+                        .foregroundStyle(p.code)
+                        .accessibilityHidden(true)
+                    Text("Mount Linux Partition")
+                        .font(AppFonts.ui(15, weight: .bold))
+                        .foregroundStyle(p.textPrimary)
+                }
+                Text("\(part.deviceNode) · \(part.sizeLabel)")
+                    .font(AppFonts.mono(11.5, weight: .semibold))
+                    .foregroundStyle(p.textPrimary)
+                    .textSelection(.enabled)
+                if let anylinuxfs {
+                    Text("MacExplorer will run this command:")
+                        .font(AppFonts.ui(12))
+                        .foregroundStyle(p.textSecondary)
+                    Text(NTFSManager.linuxMountCommand(anylinuxfsPath: anylinuxfs, deviceNode: part.deviceNode, readOnly: true))
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textPrimary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).fill(p.bgCanvas))
+                    Text("macOS will then ask for your administrator password, because reading a whole disk partition needs it. Read-Only cannot change anything on the Linux disk; Read-Write (without -o ro) lets you copy files onto it.")
+                        .font(AppFonts.ui(11.5))
+                        .foregroundStyle(p.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Cancel") { vm.linuxMountPrompt = nil }
+                            .accessibilityLabel("Cancel mounting \(part.deviceNode)")
+                        Spacer()
+                        Button("Mount Read-Write") { vm.mountLinuxPartition(part, readOnly: false) }
+                            .disabled(vm.ntfsBusy)
+                            .accessibilityLabel("Mount \(part.deviceNode) read-write")
+                        Button("Mount Read-Only") { vm.mountLinuxPartition(part, readOnly: true) }
+                            .buttonStyle(.borderedProminent)
+                            .tint(p.accent)
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(vm.ntfsBusy)
+                            .accessibilityLabel("Mount \(part.deviceNode) read-only")
+                    }
+                } else {
+                    Text("Reading Linux disks (ext4, Btrfs, XFS) needs the free tool anylinuxfs. Install it in Terminal, then press Re-check:")
+                        .font(AppFonts.ui(12))
+                        .foregroundStyle(p.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(vm.ntfsDriverStatus?.installCommand ?? "brew tap nohajc/anylinuxfs && brew install anylinuxfs")
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textPrimary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).fill(p.bgCanvas))
+                    HStack {
+                        Button("Cancel") { vm.linuxMountPrompt = nil }
+                            .accessibilityLabel("Close Linux mount help")
+                        Spacer()
+                        Button("Open Terminal") { vm.openTerminalHere() }
+                            .accessibilityLabel("Open Terminal to install anylinuxfs")
+                        Button("Re-check") {
+                            vm.refreshVolumes()
+                            vm.linuxMountPrompt = nil
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(p.accent)
+                        .accessibilityLabel("Re-check for anylinuxfs")
+                    }
                 }
             }
             .frame(width: 480)

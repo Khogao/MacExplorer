@@ -188,6 +188,8 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var ntfsSetupModalDrive: DriveInfo? = nil
     @Published public var ntfsBusy: Bool = false
     @Published public var linuxPartitions: [ExternalLinuxPartition] = []
+    /// Linux partition waiting for the in-app mount confirmation (nothing runs until a Mount button is pressed).
+    @Published public var linuxMountPrompt: ExternalLinuxPartition? = nil
 
     // AI Assistant (Apple Intelligence / Gemini / Local LLM)
     @Published public var aiConfig: AIConfig = AIConfigStore.load()

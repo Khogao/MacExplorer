@@ -241,6 +241,10 @@ final class KeyboardRouter {
                 vm.ntfsSetupModalDrive = nil
                 return nil
             }
+            if vm.linuxMountPrompt != nil {
+                vm.linuxMountPrompt = nil
+                return nil
+            }
             if vm.storageModalOpen {
                 vm.closeStorageModal()
                 return nil
@@ -276,7 +280,7 @@ final class KeyboardRouter {
 
         // Block file-list shortcuts while any modal dialog is open
         if vm.aiModalOpen || vm.aiSettingsOpen || vm.newFolderModalOpen || vm.connectNASModalOpen
-            || vm.confirmPermDeletePaths != nil || vm.propertiesModal != nil || vm.ntfsSetupModalDrive != nil
+            || vm.confirmPermDeletePaths != nil || vm.propertiesModal != nil || vm.ntfsSetupModalDrive != nil || vm.linuxMountPrompt != nil
             || vm.storageModalOpen || vm.batchRenameModalOpen || vm.activeTransferConflict != nil {
             return event
         }

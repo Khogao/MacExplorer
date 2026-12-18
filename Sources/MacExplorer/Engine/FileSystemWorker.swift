@@ -103,7 +103,8 @@ public actor FileSystemWorker {
         return results
     }
 
-    public func listVolumes() -> [DriveInfo] {
+    /// `linuxFsTypes`: mount path → fs type from `anylinuxfs status`, used to badge Linux volumes served over local NFS.
+    public func listVolumes(linuxFsTypes: [String: String] = [:]) -> [DriveInfo] {
         let keys: [URLResourceKey] = [
             .volumeNameKey,
             .volumeTotalCapacityKey,
@@ -166,25 +167,30 @@ public actor FileSystemWorker {
             } else {
                 formatShort = String(rawFormat.prefix(8))
             }
-            let isLocal = values?.volumeIsLocal ?? true
+            let mountedFrom = stat.deviceNode ?? ""
+            let isLocalLinuxNFS = LinuxVolumeInfo.isLocalLinuxNFS(mountedFrom: mountedFrom, fsType: stat.fsType)
+            let linuxFsType = linuxFsTypes[url.standardizedFileURL.path]
+            let isLocal = (values?.volumeIsLocal ?? true) || isLocalLinuxNFS
             // Fixed USB/Thunderbolt disks report removable = ejectable = false; only isInternal tells them apart.
             let isRemovable = (values?.volumeIsRemovable ?? false) || (values?.volumeIsEjectable ?? false)
-                || values?.volumeIsInternal == false
+                || values?.volumeIsInternal == false || isLocalLinuxNFS
             let isNTFS = formatShort == "NTFS"
+                || (isLocalLinuxNFS && (linuxFsType?.lowercased().hasPrefix("ntfs") ?? false))
                 || (stat.fsType?.localizedCaseInsensitiveContains("ntfs") ?? false)
                 || (stat.fsType?.localizedCaseInsensitiveContains("fuse") ?? false && rawFormat.localizedCaseInsensitiveContains("ntfs"))
             let isReadOnly = stat.isReadOnly
             drives.append(DriveInfo(
                 name: name.isEmpty ? url.path : name,
                 root: url.standardizedFileURL,
-                formatName: isNTFS ? "NTFS" : formatShort,
+                formatName: isNTFS ? "NTFS" : (isLocalLinuxNFS ? (LinuxVolumeInfo.badge(fsType: linuxFsType) ?? "Linux") : formatShort),
                 totalBytes: total,
                 freeBytes: free,
                 isNetwork: !isLocal,
                 isRemovable: isRemovable,
                 isNTFS: isNTFS,
                 isReadOnly: isReadOnly,
-                deviceNode: stat.deviceNode
+                deviceNode: isLocalLinuxNFS ? nil : stat.deviceNode,
+                linuxSourceDevice: isLocalLinuxNFS ? (LinuxVolumeInfo.anylinuxfsSourceDevice(mountedFrom: mountedFrom) ?? mountedFrom) : nil
             ))
         }
         return drives

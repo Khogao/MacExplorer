@@ -222,9 +222,11 @@ extension ExplorerViewModel {
         let worker = fsWorker
         let ntfs = ntfsManager
         Task.detached(priority: .utility) {
-            let volumes = await worker.listVolumes()
+            let linuxTypes = await ntfs.anylinuxfsMountTypes()
+            let volumes = await worker.listVolumes(linuxFsTypes: linuxTypes)
             let driverStatus = await ntfs.detectDriverStatus()
-            let linuxParts = await ntfs.listUnmountedLinuxPartitions()
+            let mountedDevices = Set(volumes.compactMap(\.deviceNode) + volumes.compactMap(\.linuxSourceDevice))
+            let linuxParts = await ntfs.listUnmountedLinuxPartitions(mountedDevices: mountedDevices)
             let clouds = PowerToolsEngine.detectCloudFolders()
             await MainActor.run { [weak self] in
                 self?.drives = volumes
@@ -235,15 +237,25 @@ extension ExplorerViewModel {
         }
     }
 
-    public func mountLinuxPartition(_ partition: ExternalLinuxPartition) {
+    /// Sidebar click on a Linux partition: open it if it is already mounted, else ask in-app before any password prompt.
+    public func requestMountLinuxPartition(_ partition: ExternalLinuxPartition) {
+        if let drive = drives.first(where: { $0.linuxSourceDevice == partition.deviceNode || $0.deviceNode == partition.deviceNode }) {
+            navigate(to: drive.root)
+            return
+        }
+        linuxMountPrompt = partition
+    }
+
+    public func mountLinuxPartition(_ partition: ExternalLinuxPartition, readOnly: Bool) {
         let ntfs = ntfsManager
+        linuxMountPrompt = nil
         ntfsBusy = true
         Task.detached(priority: .userInitiated) {
             do {
-                let target = try await ntfs.mountLinuxPartition(partition)
+                let target = try await ntfs.mountLinuxPartition(partition, readOnly: readOnly)
                 await MainActor.run { [weak self] in
                     self?.ntfsBusy = false
-                    self?.showToast("Mounted \(partition.name) via anylinuxfs")
+                    self?.showToast("Mounted \(partition.name) \(readOnly ? "read-only" : "read-write") via anylinuxfs")
                     self?.refreshVolumes()
                     self?.navigate(to: target)
                 }
