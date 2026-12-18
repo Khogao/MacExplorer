@@ -211,67 +211,10 @@ public enum PowerToolsEngine {
         }.value
     }
 
-    // MARK: - 5. Storage Breakdown (Multi-threaded Folder Size Scanner)
+    // MARK: - 5. Storage Breakdown (Native Rust jwalk + rayon Parallel Scanner)
 
     public static func scanStorage(at rootDir: URL) async -> [StorageEntryItem] {
-        await Task.detached(priority: .userInitiated) {
-            let fm = FileManager.default
-            let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .fileSizeKey, .totalFileAllocatedSizeKey, .isSymbolicLinkKey]
-            guard let topItems = try? fm.contentsOfDirectory(
-                at: rootDir,
-                includingPropertiesForKeys: keys,
-                options: [.skipsHiddenFiles]
-            ) else {
-                return []
-            }
-
-            var results: [StorageEntryItem] = []
-            results.reserveCapacity(topItems.count)
-
-            for item in topItems {
-                if Task.isCancelled { break }
-                let vals = try? item.resourceValues(forKeys: Set(keys))
-                if vals?.isSymbolicLink == true { continue }
-                let isDir = (vals?.isDirectory ?? false) && !(vals?.isPackage ?? false)
-                if !isDir {
-                    let size = UInt64(max(0, vals?.totalFileAllocatedSize ?? vals?.fileSize ?? 0))
-                    results.append(StorageEntryItem(
-                        url: item.standardizedFileURL,
-                        name: item.lastPathComponent,
-                        isDir: false,
-                        bytes: size,
-                        itemCount: 1
-                    ))
-                } else {
-                    var totalBytes: UInt64 = 0
-                    var count = 0
-                    if let enumerator = fm.enumerator(
-                        at: item,
-                        includingPropertiesForKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey, .isSymbolicLinkKey],
-                        options: [.skipsPackageDescendants]
-                    ) {
-                        for case let child as URL in enumerator {
-                            if Task.isCancelled { break }
-                            let cVals = try? child.resourceValues(forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey, .isSymbolicLinkKey])
-                            if cVals?.isSymbolicLink == true { continue }
-                            if cVals?.isRegularFile == true {
-                                totalBytes &+= UInt64(max(0, cVals?.totalFileAllocatedSize ?? cVals?.fileSize ?? 0))
-                                count += 1
-                            }
-                        }
-                    }
-                    results.append(StorageEntryItem(
-                        url: item.standardizedFileURL,
-                        name: item.lastPathComponent,
-                        isDir: true,
-                        bytes: totalBytes,
-                        itemCount: count
-                    ))
-                }
-            }
-
-            return results.sorted { $0.bytes > $1.bytes }
-        }.value
+        await RustCoreBridge.scanStorage(at: rootDir)
     }
 
     // MARK: - 6. Batch Rename Preview & Execution

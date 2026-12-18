@@ -6,6 +6,11 @@ APP_NAME="MacExplorer"
 BUILD_DIR="$ROOT_DIR/.build/release"
 APP_BUNDLE="$ROOT_DIR/dist/${APP_NAME}.app"
 
+echo "==> Building shared Rust core (explorer_core — aarch64 release)..."
+export PATH="$HOME/.cargo/bin:$PATH"
+cd "$ROOT_DIR/rust-core"
+cargo build --release
+
 echo "==> Building release binary (arm64 native)..."
 cd "$ROOT_DIR"
 swift build -c release

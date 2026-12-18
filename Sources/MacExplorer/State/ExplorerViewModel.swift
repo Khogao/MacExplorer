@@ -60,10 +60,14 @@ public final class ExplorerViewModel: ObservableObject {
 
     // Storage Breakdown Modal (⇧⌘S)
     @Published public var storageModalOpen: Bool = false
+    @Published public var storageShowDuplicatesTab: Bool = false
     @Published public var storageScanDir: URL? = nil
     @Published public var storageItems: [StorageEntryItem] = []
     @Published public var storageScanning: Bool = false
+    @Published public var duplicateGroups: [RustDuplicateGroup] = []
+    @Published public var duplicatesScanning: Bool = false
     private var storageScanTask: Task<Void, Never>? = nil
+    private var duplicatesScanTask: Task<Void, Never>? = nil
 
     // Batch Rename Modal (⇧⌘R)
     @Published public var batchRenameModalOpen: Bool = false
@@ -1747,9 +1751,13 @@ public final class ExplorerViewModel: ObservableObject {
     public func openStorageBreakdown(for dir: URL? = nil) {
         let target = (dir ?? currentTab?.currentDir ?? FileManager.default.homeDirectoryForCurrentUser).standardizedFileURL
         storageScanTask?.cancel()
+        duplicatesScanTask?.cancel()
         storageScanDir = target
+        storageShowDuplicatesTab = false
         storageItems = []
+        duplicateGroups = []
         storageScanning = true
+        duplicatesScanning = false
         storageModalOpen = true
         storageScanTask = Task.detached(priority: .userInitiated) {
             let items = await PowerToolsEngine.scanStorage(at: target)
@@ -1762,10 +1770,40 @@ public final class ExplorerViewModel: ObservableObject {
         }
     }
 
+    public func scanDuplicatesInStorageDir() {
+        guard let target = storageScanDir ?? currentTab?.currentDir.standardizedFileURL else { return }
+        duplicatesScanTask?.cancel()
+        duplicatesScanning = true
+        duplicateGroups = []
+        duplicatesScanTask = Task.detached(priority: .userInitiated) {
+            let groups = await RustCoreBridge.findDuplicates(at: target, minBytes: 1024, maxGroups: 200)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.storageScanDir == target else { return }
+                self.duplicateGroups = groups
+                self.duplicatesScanning = false
+            }
+        }
+    }
+
+    public func trashDuplicateFile(_ url: URL) {
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            showToast("Moved duplicate \(url.lastPathComponent) to Trash")
+            scanDuplicatesInStorageDir()
+            reload()
+        } catch {
+            showToast("Cannot trash \(url.lastPathComponent): \(error.localizedDescription)", isError: true)
+        }
+    }
+
     public func closeStorageModal() {
         storageScanTask?.cancel()
         storageScanTask = nil
+        duplicatesScanTask?.cancel()
+        duplicatesScanTask = nil
         storageScanning = false
+        duplicatesScanning = false
         storageModalOpen = false
     }
 

@@ -1,0 +1,153 @@
+pub mod archive;
+pub mod search;
+pub mod storage;
+
+use std::ffi::{CStr, CString};
+use std::os::raw::c_char;
+use std::path::Path;
+
+fn to_c_json<T: serde::Serialize>(val: &T) -> *mut c_char {
+    let json = serde_json::to_string(val).unwrap_or_else(|_| "[]".to_string());
+    CString::new(json)
+        .unwrap_or_else(|_| CString::new("[]").unwrap())
+        .into_raw()
+}
+
+unsafe fn from_c_str(ptr: *const c_char) -> Option<String> {
+    if ptr.is_null() {
+        return None;
+    }
+    CStr::from_ptr(ptr).to_str().ok().map(|s| s.to_string())
+}
+
+/// Frees a C string previously returned by any `explorer_core_*` FFI function.
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_free_string(ptr: *mut c_char) {
+    if !ptr.is_null() {
+        let _ = CString::from_raw(ptr);
+    }
+}
+
+/// Multi-threaded storage breakdown scanner (returns JSON array of `StorageItem`).
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_scan_storage(root_path: *const c_char) -> *mut c_char {
+    let Some(root) = from_c_str(root_path) else {
+        return to_c_json(&Vec::<storage::StorageItem>::new());
+    };
+    let items = storage::scan_storage(Path::new(&root));
+    to_c_json(&items)
+}
+
+/// 3-stage BLAKE3 duplicate finder (returns JSON array of `DuplicateGroup`).
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_find_duplicates(
+    root_path: *const c_char,
+    min_bytes: u64,
+    max_groups: u32,
+) -> *mut c_char {
+    let Some(root) = from_c_str(root_path) else {
+        return to_c_json(&Vec::<storage::DuplicateGroup>::new());
+    };
+    let groups = storage::find_duplicates(Path::new(&root), min_bytes, max_groups as usize);
+    to_c_json(&groups)
+}
+
+/// Parallel ripgrep-style content search (returns JSON array of `ContentSearchHit`).
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_content_search(
+    root_path: *const c_char,
+    query: *const c_char,
+    max_hits: u32,
+) -> *mut c_char {
+    let (Some(root), Some(q)) = (from_c_str(root_path), from_c_str(query)) else {
+        return to_c_json(&Vec::<search::ContentSearchHit>::new());
+    };
+    let hits = search::fast_content_search(Path::new(&root), &q, max_hits as usize);
+    to_c_json(&hits)
+}
+
+/// Clean, Zip-Slip-safe archive extraction (returns JSON `ArchiveExtractResult`).
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_extract_clean(
+    archive_path: *const c_char,
+    dest_dir: *const c_char,
+) -> *mut c_char {
+    let (Some(arc), Some(dst)) = (from_c_str(archive_path), from_c_str(dest_dir)) else {
+        let err = archive::ArchiveExtractResult {
+            ok: false,
+            extracted_count: 0,
+            skipped_junk: 0,
+            dest_dir: String::new(),
+            error: Some("Null FFI path argument".to_string()),
+        };
+        return to_c_json(&err);
+    };
+    let res = archive::extract_clean(Path::new(&arc), Path::new(&dst));
+    to_c_json(&res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_dir(tag: &str) -> std::path::PathBuf {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("explorer_core_{}_{}", tag, ts));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_storage_and_duplicates() {
+        let dir = make_temp_dir("dupes");
+        let sub = dir.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let payload = vec![42u8; 4096];
+        fs::write(dir.join("a.bin"), &payload).unwrap();
+        fs::write(sub.join("b.bin"), &payload).unwrap();
+        fs::write(sub.join("unique.bin"), vec![7u8; 2048]).unwrap();
+
+        let storage_items = storage::scan_storage(&dir);
+        assert_eq!(storage_items.len(), 2);
+        assert_eq!(storage_items[0].name, "sub");
+        assert_eq!(storage_items[0].bytes, 6144);
+
+        let dupes = storage::find_duplicates(&dir, 1024, 50);
+        assert_eq!(dupes.len(), 1);
+        assert_eq!(dupes[0].paths.len(), 2);
+        assert_eq!(dupes[0].wasted_bytes, 4096);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_content_search_skips_secrets() {
+        let dir = make_temp_dir("search");
+        fs::write(dir.join("notes.txt"), "hello world\nmacexplorer rust core\n").unwrap();
+        fs::write(dir.join(".env"), "SECRET=macexplorer\n").unwrap();
+
+        let hits = search::fast_content_search(&dir, "macexplorer", 20);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].file_name, "notes.txt");
+        assert_eq!(hits[0].line_number, 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_zip_slip_and_junk_filters() {
+        assert!(!archive::is_safe_archive_entry("../evil.txt"));
+        assert!(!archive::is_safe_archive_entry("/etc/passwd"));
+        assert!(!archive::is_safe_archive_entry("a/../../b.txt"));
+        assert!(archive::is_safe_archive_entry("docs/report.pdf"));
+
+        assert!(archive::is_junk_entry("__MACOSX/._file.txt"));
+        assert!(archive::is_junk_entry("folder/.DS_Store"));
+        assert!(!archive::is_junk_entry("folder/readme.md"));
+    }
+}

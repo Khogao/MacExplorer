@@ -56,6 +56,33 @@ public actor ContentSearchEngine {
 
         let stdRoot = rootDir.standardizedFileURL
         let basePrefix = stdRoot.path.hasSuffix("/") ? stdRoot.path : (stdRoot.path + "/")
+
+        // Fast parallel Rust ripgrep-style text search for single-phrase queries
+        var hits: [ContentSearchHit] = []
+        hits.reserveCapacity(min(limit, 64))
+        var seenPaths = Set<String>()
+
+        if tokens.count == 1 {
+            let rustHits = await RustCoreBridge.fastContentSearch(at: stdRoot, query: trimmed, maxHits: UInt32(min(limit, 250)))
+            for rh in rustHits {
+                let u = URL(fileURLWithPath: rh.path).standardizedFileURL
+                if Self.isSensitiveFileName(rh.file_name) { continue }
+                let rel = u.path.hasPrefix(basePrefix) ? String(u.path.dropFirst(basePrefix.count)) : rh.file_name
+                hits.append(ContentSearchHit(
+                    url: u,
+                    fileName: rh.file_name,
+                    relativePath: rel,
+                    lineNumber: rh.line_number,
+                    snippet: rh.snippet
+                ))
+                seenPaths.insert(u.path)
+            }
+            if hits.count >= limit {
+                let elapsed = max(1, Int((CFAbsoluteTimeGetCurrent() - start) * 1000))
+                return (hits, elapsed)
+            }
+        }
+
         let fm = FileManager.default
         let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .fileSizeKey, .nameKey]
 
@@ -64,11 +91,10 @@ public actor ContentSearchEngine {
             includingPropertiesForKeys: keys,
             options: [.skipsPackageDescendants]
         ) else {
-            return ([], 0)
+            let elapsed = max(1, Int((CFAbsoluteTimeGetCurrent() - start) * 1000))
+            return (hits, elapsed)
         }
 
-        var hits: [ContentSearchHit] = []
-        hits.reserveCapacity(min(limit, 64))
         var filesScanned = 0
 
         while let rawURL = enumerator.nextObject() as? URL {
@@ -89,6 +115,7 @@ public actor ContentSearchEngine {
             }
 
             if Self.isSensitiveFileName(name) { continue }
+            if seenPaths.contains(rawURL.standardizedFileURL.path) { continue }
             let ext = rawURL.pathExtension.lowercased()
             let isRichDoc = Self.richDocExts.contains(ext)
             guard isRichDoc || Self.searchableExts.contains(ext) else { continue }

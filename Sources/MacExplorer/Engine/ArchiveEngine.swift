@@ -76,7 +76,22 @@ public actor ArchiveEngine {
     }
 
     /// Safely extracts the entire archive into a new sibling subfolder `<stem>/` (never overwrites parent dir; checks ALL entries for Zip-Slip first).
-    public func extractAll(archiveURL: URL, into parentDir: URL) throws -> URL {
+    public func extractAll(archiveURL: URL, into parentDir: URL) async throws -> URL {
+        let lower = archiveURL.lastPathComponent.lowercased()
+        let destFolder = uniqueExtractFolder(for: archiveURL, in: parentDir)
+
+        // Fast native Rust extractor for .zip / .tar / .tar.gz / .tgz (cleanly skips __MACOSX & .DS_Store)
+        if lower.hasSuffix(".zip") || lower.hasSuffix(".tar") || lower.hasSuffix(".tar.gz") || lower.hasSuffix(".tgz") {
+            let rustRes = await RustCoreBridge.extractArchiveClean(archiveURL: archiveURL, destDir: destFolder)
+            if rustRes.ok {
+                return destFolder.standardizedFileURL
+            }
+            if let err = rustRes.error, err.localizedCaseInsensitiveContains("Zip-Slip") {
+                throw err
+            }
+            // Fallback to bsdtar if needed for exotic zip variants
+        }
+
         guard let allEntries = listAllRawEntries(of: archiveURL) else {
             throw "Cannot inspect archive '\(archiveURL.lastPathComponent)'."
         }
@@ -86,7 +101,6 @@ public actor ArchiveEngine {
             }
         }
 
-        let destFolder = uniqueExtractFolder(for: archiveURL, in: parentDir)
         try FileManager.default.createDirectory(at: destFolder, withIntermediateDirectories: true)
 
         let (code, stderr) = try runStatus(

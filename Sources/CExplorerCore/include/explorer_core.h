@@ -1,0 +1,20 @@
+#ifndef EXPLORER_CORE_H
+#define EXPLORER_CORE_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void explorer_core_free_string(char *ptr);
+char *explorer_core_scan_storage(const char *root_path);
+char *explorer_core_find_duplicates(const char *root_path, uint64_t min_bytes, uint32_t max_groups);
+char *explorer_core_content_search(const char *root_path, const char *query, uint32_t max_hits);
+char *explorer_core_extract_clean(const char *archive_path, const char *dest_dir);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // EXPLORER_CORE_H

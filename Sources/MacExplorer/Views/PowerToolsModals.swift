@@ -27,9 +27,17 @@ public struct StorageBreakdownModalView: View {
                         .font(.system(size: 16))
                         .foregroundStyle(p.accent)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Storage Breakdown")
-                            .font(AppFonts.ui(15, weight: .bold))
-                            .foregroundStyle(p.textPrimary)
+                        HStack(spacing: 6) {
+                            Text("Storage & Duplicates")
+                                .font(AppFonts.ui(15, weight: .bold))
+                                .foregroundStyle(p.textPrimary)
+                            Text("Rust Core")
+                                .font(AppFonts.mono(9.5, weight: .bold))
+                                .foregroundStyle(p.accent)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(p.bgSelected))
+                        }
                         if let dir = vm.storageScanDir {
                             Text(dir.path)
                                 .font(AppFonts.mono(10.5))
@@ -40,19 +48,62 @@ public struct StorageBreakdownModalView: View {
                     }
                     Spacer()
 
-                    if vm.storageScanning {
-                        ProgressView().controlSize(.small)
-                        Text("Scanning…")
-                            .font(AppFonts.ui(11.5))
-                            .foregroundStyle(p.textSecondary)
+                    HStack(spacing: 2) {
+                        Button {
+                            vm.storageShowDuplicatesTab = false
+                        } label: {
+                            Text("Storage")
+                                .font(AppFonts.ui(11, weight: !vm.storageShowDuplicatesTab ? .semibold : .medium))
+                                .foregroundStyle(!vm.storageShowDuplicatesTab ? p.accent : p.textSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(!vm.storageShowDuplicatesTab ? p.bgSelected : Color.clear))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            vm.storageShowDuplicatesTab = true
+                            if vm.duplicateGroups.isEmpty && !vm.duplicatesScanning {
+                                vm.scanDuplicatesInStorageDir()
+                            }
+                        } label: {
+                            Text("Duplicates (BLAKE3)")
+                                .font(AppFonts.ui(11, weight: vm.storageShowDuplicatesTab ? .semibold : .medium))
+                                .foregroundStyle(vm.storageShowDuplicatesTab ? p.accent : p.textSecondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(vm.storageShowDuplicatesTab ? p.bgSelected : Color.clear))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(2)
+                    .background(Capsule().fill(p.bgCard))
+
+                    if !vm.storageShowDuplicatesTab {
+                        if vm.storageScanning {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(formatSize(totalBytes))
+                                .font(AppFonts.mono(11.5, weight: .semibold))
+                                .foregroundStyle(p.accent)
+                        }
                     } else {
-                        Text("Total: \(formatSize(totalBytes))")
-                            .font(AppFonts.mono(12, weight: .semibold))
-                            .foregroundStyle(p.accent)
+                        if vm.duplicatesScanning {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            let wasted = vm.duplicateGroups.reduce(UInt64(0)) { $0 &+ $1.wasted_bytes }
+                            Text(wasted > 0 ? "Waste: \(formatSize(wasted))" : "0 dupes")
+                                .font(AppFonts.mono(11.5, weight: .semibold))
+                                .foregroundStyle(wasted > 0 ? p.warning : p.success)
+                        }
                     }
 
                     Button {
-                        if let dir = vm.storageScanDir {
+                        if vm.storageShowDuplicatesTab {
+                            vm.scanDuplicatesInStorageDir()
+                        } else if let dir = vm.storageScanDir {
                             vm.openStorageBreakdown(for: dir)
                         }
                     } label: {
@@ -63,8 +114,8 @@ public struct StorageBreakdownModalView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Rescan folder storage")
-                    .accessibilityLabel("Rescan folder storage")
+                    .help("Rescan folder")
+                    .accessibilityLabel("Rescan folder")
 
                     Button {
                         vm.closeStorageModal()
@@ -82,7 +133,96 @@ public struct StorageBreakdownModalView: View {
 
                 Divider().overlay(p.border)
 
-                if vm.storageItems.isEmpty && !vm.storageScanning {
+                if vm.storageShowDuplicatesTab {
+                    if vm.duplicatesScanning {
+                        VStack(spacing: 10) {
+                            ProgressView().controlSize(.regular)
+                            Text("Hashing candidates with 3-stage Rust BLAKE3…")
+                                .font(AppFonts.ui(12.5))
+                                .foregroundStyle(p.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 280)
+                    } else if vm.duplicateGroups.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 28))
+                                .foregroundStyle(p.success)
+                            Text("No duplicate files (≥ 1 KB) found.")
+                                .font(AppFonts.ui(13, weight: .medium))
+                                .foregroundStyle(p.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 280)
+                    } else {
+                        ScrollView(.vertical) {
+                            LazyVStack(alignment: .leading, spacing: 8) {
+                                ForEach(vm.duplicateGroups) { group in
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        HStack {
+                                            Text("\(group.paths.count) identical copies · \(formatSize(group.file_size)) each")
+                                                .font(AppFonts.ui(12, weight: .semibold))
+                                                .foregroundStyle(p.textPrimary)
+                                            Spacer()
+                                            Text("Reclaimable: \(formatSize(group.wasted_bytes))")
+                                                .font(AppFonts.mono(10.5, weight: .semibold))
+                                                .foregroundStyle(p.warning)
+                                        }
+                                        ForEach(Array(group.paths.enumerated()), id: \.offset) { idx, pathStr in
+                                            let url = URL(fileURLWithPath: pathStr)
+                                            HStack(spacing: 8) {
+                                                Text(idx == 0 ? "KEEP" : "DUP ")
+                                                    .font(AppFonts.mono(9.5, weight: .bold))
+                                                    .foregroundStyle(idx == 0 ? p.success : p.warning)
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .background(RoundedRectangle(cornerRadius: 4).fill((idx == 0 ? p.success : p.warning).opacity(0.15)))
+                                                Text(url.lastPathComponent)
+                                                    .font(AppFonts.ui(12, weight: .medium))
+                                                    .foregroundStyle(p.textPrimary)
+                                                    .lineLimit(1)
+                                                Text(url.deletingLastPathComponent().path)
+                                                    .font(AppFonts.mono(10))
+                                                    .foregroundStyle(p.textMuted)
+                                                    .lineLimit(1)
+                                                    .truncationMode(.head)
+                                                Spacer()
+                                                Button {
+                                                    MacSystemActions.revealInFinder([url])
+                                                } label: {
+                                                    Image(systemName: "magnifyingglass")
+                                                        .font(.system(size: 11))
+                                                        .foregroundStyle(p.textSecondary)
+                                                        .contentShape(Rectangle())
+                                                }
+                                                .buttonStyle(.plain)
+                                                .help("Reveal \(url.lastPathComponent) in Finder")
+                                                .accessibilityLabel("Reveal \(url.lastPathComponent) in Finder")
+
+                                                if idx > 0 {
+                                                    Button {
+                                                        vm.trashDuplicateFile(url)
+                                                    } label: {
+                                                        Image(systemName: "trash")
+                                                            .font(.system(size: 11))
+                                                            .foregroundStyle(p.danger)
+                                                            .contentShape(Rectangle())
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                    .help("Move duplicate \(url.lastPathComponent) to Trash")
+                                                    .accessibilityLabel("Move duplicate \(url.lastPathComponent) to Trash")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .padding(10)
+                                    .background(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).fill(p.bgCard.opacity(0.6)))
+                                    .overlay(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).stroke(p.border.opacity(0.7), lineWidth: 1))
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .frame(maxHeight: 380)
+                    }
+                } else if vm.storageItems.isEmpty && !vm.storageScanning {
                     VStack(spacing: 8) {
                         Image(systemName: "folder")
                             .font(.system(size: 28, weight: .light))

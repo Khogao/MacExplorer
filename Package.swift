@@ -10,13 +10,20 @@ let package = Package(
         .executable(name: "MacExplorer", targets: ["MacExplorer"]),
     ],
     targets: [
+        .target(
+            name: "CExplorerCore",
+            path: "Sources/CExplorerCore",
+            publicHeadersPath: "include"
+        ),
         .executableTarget(
             name: "MacExplorer",
+            dependencies: ["CExplorerCore"],
             path: "Sources/MacExplorer",
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ],
             linkerSettings: [
+                .unsafeFlags(["-Lrust-core/target/release", "-lexplorer_core"]),
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("Quartz"),

@@ -1,0 +1,122 @@
+import Foundation
+import CExplorerCore
+
+public struct RustDuplicateGroup: Identifiable, Hashable, Codable, Sendable {
+    public var id: String { hash_hex }
+    public let hash_hex: String
+    public let file_size: UInt64
+    public let wasted_bytes: UInt64
+    public let paths: [String]
+}
+
+public struct RustContentHit: Codable, Sendable {
+    public let path: String
+    public let file_name: String
+    public let line_number: Int
+    public let snippet: String
+}
+
+public struct RustArchiveExtractResult: Codable, Sendable {
+    public let ok: Bool
+    public let extracted_count: Int
+    public let skipped_junk: Int
+    public let dest_dir: String
+    public let error: String?
+}
+
+private struct RustStorageItemDTO: Codable, Sendable {
+    let path: String
+    let name: String
+    let is_dir: Bool
+    let bytes: UInt64
+    let item_count: Int
+}
+
+/// Zero-overhead Swift bridge to the shared native Rust core (`libexplorer_core.a`):
+/// - Parallel `jwalk` + `rayon` Storage Breakdown
+/// - 3-stage `BLAKE3` Duplicate File Finder
+/// - Parallel `ignore` (ripgrep-style) Content Search
+/// - Clean Zip-Slip-safe Archive Extractor (auto-skips `__MACOSX` & `.DS_Store`)
+public enum RustCoreBridge {
+
+    private static func takeOwnedString(_ ptr: UnsafeMutablePointer<CChar>?) -> String {
+        guard let ptr else { return "[]" }
+        defer { explorer_core_free_string(ptr) }
+        return String(cString: ptr)
+    }
+
+    public static func scanStorage(at rootDir: URL) async -> [StorageEntryItem] {
+        let rootPath = rootDir.path
+        return await Task.detached(priority: .userInitiated) {
+            let json = rootPath.withCString { cRoot in
+                takeOwnedString(explorer_core_scan_storage(cRoot))
+            }
+            guard let data = json.data(using: .utf8),
+                  let dtos = try? JSONDecoder().decode([RustStorageItemDTO].self, from: data) else {
+                return []
+            }
+            return dtos.map { dto in
+                StorageEntryItem(
+                    url: URL(fileURLWithPath: dto.path).standardizedFileURL,
+                    name: dto.name,
+                    isDir: dto.is_dir,
+                    bytes: dto.bytes,
+                    itemCount: dto.item_count
+                )
+            }
+        }.value
+    }
+
+    public static func findDuplicates(at rootDir: URL, minBytes: UInt64 = 1024, maxGroups: UInt32 = 200) async -> [RustDuplicateGroup] {
+        let rootPath = rootDir.path
+        return await Task.detached(priority: .userInitiated) {
+            let json = rootPath.withCString { cRoot in
+                takeOwnedString(explorer_core_find_duplicates(cRoot, minBytes, maxGroups))
+            }
+            guard let data = json.data(using: .utf8),
+                  let groups = try? JSONDecoder().decode([RustDuplicateGroup].self, from: data) else {
+                return []
+            }
+            return groups
+        }.value
+    }
+
+    public static func fastContentSearch(at rootDir: URL, query: String, maxHits: UInt32 = 120) async -> [RustContentHit] {
+        let rootPath = rootDir.path
+        return await Task.detached(priority: .userInitiated) {
+            let json = rootPath.withCString { cRoot in
+                query.withCString { cQuery in
+                    takeOwnedString(explorer_core_content_search(cRoot, cQuery, maxHits))
+                }
+            }
+            guard let data = json.data(using: .utf8),
+                  let hits = try? JSONDecoder().decode([RustContentHit].self, from: data) else {
+                return []
+            }
+            return hits
+        }.value
+    }
+
+    public static func extractArchiveClean(archiveURL: URL, destDir: URL) async -> RustArchiveExtractResult {
+        let arcPath = archiveURL.path
+        let dstPath = destDir.path
+        return await Task.detached(priority: .userInitiated) {
+            let json = arcPath.withCString { cArc in
+                dstPath.withCString { cDst in
+                    takeOwnedString(explorer_core_extract_clean(cArc, cDst))
+                }
+            }
+            guard let data = json.data(using: .utf8),
+                  let res = try? JSONDecoder().decode(RustArchiveExtractResult.self, from: data) else {
+                return RustArchiveExtractResult(
+                    ok: false,
+                    extracted_count: 0,
+                    skipped_junk: 0,
+                    dest_dir: dstPath,
+                    error: "Failed to decode Rust extractor response."
+                )
+            }
+            return res
+        }.value
+    }
+}

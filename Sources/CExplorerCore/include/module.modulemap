@@ -1,0 +1,4 @@
+module CExplorerCore {
+    header "explorer_core.h"
+    export *
+}
