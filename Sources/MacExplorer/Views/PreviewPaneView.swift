@@ -320,7 +320,7 @@ public struct PreviewPaneView: View {
                 }
             }
 
-        case .webVideo(let url, let fileSize, let formatLabel):
+        case .webMedia(let url, let isVideo, let fileSize, let formatLabel):
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Text(formatLabel)
@@ -335,8 +335,112 @@ public struct PreviewPaneView: View {
                 .padding(.vertical, 6)
                 .background(p.bgCard.opacity(0.6))
 
-                WebVideoPreviewView(url: url)
+                WebMediaPreviewView(url: url, isVideo: isVideo)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+        case .dashManifest(_, let tracks, let rawLines, let truncated, let fileSize):
+            if vm.previewShowSource {
+                codeScrollView(language: "MPEG-DASH (MPD)", lines: rawLines, truncated: truncated, fileSize: fileSize, palette: p)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Text("MPEG-DASH Stream")
+                            .font(AppFonts.mono(10.5, weight: .semibold))
+                            .foregroundStyle(p.media)
+                        Text("· \(tracks.count) tracks · \(formatSize(fileSize))")
+                            .font(AppFonts.mono(10.5))
+                            .foregroundStyle(p.textMuted)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(p.bgCard.opacity(0.6))
+
+                    ScrollView(.vertical) {
+                        if tracks.isEmpty {
+                            Text("Valid MPD manifest (switch to Code to inspect XML).")
+                                .font(AppFonts.ui(12))
+                                .foregroundStyle(p.textMuted)
+                                .padding(14)
+                        } else {
+                            LazyVStack(alignment: .leading, spacing: 6) {
+                                ForEach(tracks) { track in
+                                    HStack(spacing: 8) {
+                                        Image(systemName: track.mimeType.contains("audio") ? "waveform" : "film")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(p.media)
+                                            .frame(width: 16)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(track.resolution ?? track.mimeType)
+                                                .font(AppFonts.ui(12, weight: .semibold))
+                                                .foregroundStyle(p.textPrimary)
+                                            Text("Codec: \(track.codecs)" + (track.bandwidthKbps.map { " · \($0) kbps" } ?? ""))
+                                                .font(AppFonts.mono(10.5))
+                                                .foregroundStyle(p.textMuted)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(8)
+                                    .background(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).fill(p.bgCard))
+                                }
+                            }
+                            .padding(10)
+                        }
+                    }
+                }
+            }
+
+        case .universalMediaFallback(let url, let isVideo, let formatLabel, let hasFFmpeg, let fileSize):
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(formatLabel)
+                        .font(AppFonts.mono(10.5, weight: .semibold))
+                        .foregroundStyle(p.media)
+                    Text("· \(formatSize(fileSize))")
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textMuted)
+                    Spacer()
+                    Button("Open App") {
+                        MacSystemActions.openDefault(url)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .accessibilityLabel("Open media in default application")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(p.bgCard.opacity(0.6))
+
+                EmbeddedQuickLookView(url: url)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if !hasFFmpeg {
+                    HStack(spacing: 8) {
+                        Image(systemName: isVideo ? "film" : "music.note")
+                            .font(.system(size: 11))
+                            .foregroundStyle(p.accent)
+                        Text("Install ffmpeg for inline \(formatLabel) playback")
+                            .font(AppFonts.ui(11))
+                            .foregroundStyle(p.textSecondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Button("Copy cmd") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString("brew install ffmpeg", forType: .string)
+                            vm.showToast("Copied 'brew install ffmpeg'")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .accessibilityLabel("Copy ffmpeg install command")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(p.bgToolbar)
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(p.border).frame(height: 1)
+                    }
+                }
             }
 
         case .animatedImage(let url, let w, let h, let fileSize):

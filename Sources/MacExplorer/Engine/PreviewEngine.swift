@@ -40,7 +40,9 @@ public enum PreviewPayload: Sendable {
     case web(url: URL, rawLines: [String], truncated: Bool, fileSize: UInt64, label: String)
     case pdf(url: URL, fileSize: UInt64)
     case media(url: URL, isVideo: Bool, fileSize: UInt64, metadata: MediaMetadata)
-    case webVideo(url: URL, fileSize: UInt64, formatLabel: String)
+    case webMedia(url: URL, isVideo: Bool, fileSize: UInt64, formatLabel: String)
+    case dashManifest(url: URL, tracks: [DASHStreamTrack], rawLines: [String], truncated: Bool, fileSize: UInt64)
+    case universalMediaFallback(url: URL, isVideo: Bool, formatLabel: String, hasFFmpeg: Bool, fileSize: UInt64)
     case animatedImage(url: URL, pixelWidth: Int, pixelHeight: Int, fileSize: UInt64)
     case quickLookDoc(url: URL, kindLabel: String, fileSize: UInt64)
     case csv(url: URL, headers: [String], rows: [[String]], rawLines: [String], truncated: Bool, fileSize: UInt64)
@@ -55,7 +57,7 @@ public enum PreviewPayload: Sendable {
 
     public var supportsSourceToggle: Bool {
         switch self {
-        case .web, .markdown, .csv, .jsonTree:
+        case .web, .markdown, .csv, .jsonTree, .dashManifest:
             return true
         default:
             return false
@@ -97,25 +99,60 @@ public actor PreviewEngine {
             return .pdf(url: url, fileSize: fileSize)
         }
 
-        // 3. Inline Video & Audio Player (AVKit + AVURLAsset metadata & Album Artwork)
-        let avVideoExts: Set<String> = ["mp4", "mov", "m4v"]
-        let avAudioExts: Set<String> = ["mp3", "m4a", "wav", "aac", "aiff", "alac", "flac"]
-        if avVideoExts.contains(ext) {
+        // 3. Universal Video & Audio Preview:
+        //    Tier 1: Native AVFoundation (MP4/MOV/M4V/3GP/M3U8 & MP3/M4A/WAV/FLAC/AAC/AIFF/ALAC/CAF)
+        //    Tier 2: Native WebKit HTML5 Media (WebM/OGV & OGG/OPUS)
+        //    Tier 3: MPEG-DASH Manifest (.mpd) structured track viewer + Source toggle
+        //    Tier 4: Universal Media (MKV/MPG/MPEG/VOB/MTS/M2TS/AVI/WMV/FLV/VID/WMA/APE/WV/DSF/etc.)
+        //            -> AVFoundation check or ffmpeg hardware-transcoded cached preview -> fallback QLPreviewView
+        if UniversalMediaEngine.nativeAVVideoExts.contains(ext) {
             let meta = await loadMediaMetadata(url: url, isVideo: true)
             return .media(url: url, isVideo: true, fileSize: fileSize, metadata: meta)
         }
-        if avAudioExts.contains(ext) {
+        if UniversalMediaEngine.nativeAVAudioExts.contains(ext) {
             let meta = await loadMediaMetadata(url: url, isVideo: false)
             return .media(url: url, isVideo: false, fileSize: fileSize, metadata: meta)
         }
-        if ext == "webm" {
-            return .webVideo(url: url, fileSize: fileSize, formatLabel: "WebM Video")
+        if UniversalMediaEngine.webKitVideoExts.contains(ext) {
+            return .webMedia(url: url, isVideo: true, fileSize: fileSize, formatLabel: "\(ext.uppercased()) Video")
+        }
+        if UniversalMediaEngine.webKitAudioExts.contains(ext) {
+            return .webMedia(url: url, isVideo: false, fileSize: fileSize, formatLabel: "\(ext.uppercased()) Audio")
+        }
+        if ext == "mpd" {
+            if let (text, truncated) = readBoundedUTF8(url: url, maxBytes: Self.maxTextBytes) {
+                let tracks = UniversalMediaEngine.parseDASHManifest(xml: text)
+                let lines = text.components(separatedBy: .newlines)
+                return .dashManifest(url: url, tracks: tracks, rawLines: lines, truncated: truncated, fileSize: fileSize)
+            }
+        }
+        if UniversalMediaEngine.universalVideoExts.contains(ext) || UniversalMediaEngine.universalAudioExts.contains(ext) {
+            let isVid = UniversalMediaEngine.universalVideoExts.contains(ext)
+            let universal = UniversalMediaEngine()
+            let info = await universal.prepareUniversalMedia(url: url, isVideo: isVid)
+            if let playable = info.playableURL {
+                let meta = MediaMetadata(
+                    title: url.deletingPathExtension().lastPathComponent,
+                    artist: info.codecLabel,
+                    album: info.formatLabel,
+                    durationSeconds: info.durationSeconds,
+                    resolution: info.resolution,
+                    artwork: nil
+                )
+                return .media(url: playable, isVideo: isVid, fileSize: fileSize, metadata: meta)
+            }
+            return .universalMediaFallback(
+                url: url,
+                isVideo: isVid,
+                formatLabel: info.formatLabel,
+                hasFFmpeg: info.hasFFmpeg,
+                fileSize: fileSize
+            )
         }
 
-        // 4. Office / iWork / RTF / Other Media (MKV/AVI/OGG/3D/Fonts/PSD) via embedded native QLPreviewView
+        // 4. Office / iWork / RTF / 3D / Fonts / PSD via embedded native QLPreviewView
         let qlDocExts: Set<String> = [
             "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "key", "rtf", "odt",
-            "mkv", "avi", "wmv", "flv", "ogg", "opus", "wma",
             "usdz", "obj", "dae", "stl",
             "ttf", "otf", "woff", "woff2", "psd"
         ]

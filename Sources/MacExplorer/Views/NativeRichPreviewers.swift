@@ -187,9 +187,10 @@ public struct AnimatedImagePreviewView: NSViewRepresentable {
     }
 }
 
-/// HTML5 WebKit video player for `.webm` (VP8/VP9/AV1) with clean teardown on dismantle.
-public struct WebVideoPreviewView: NSViewRepresentable {
+/// HTML5 WebKit media player for `.webm` / `.ogv` (video) and `.ogg` / `.opus` (audio) with clean teardown on dismantle.
+public struct WebMediaPreviewView: NSViewRepresentable {
     public let url: URL
+    public let isVideo: Bool
 
     public final class Coordinator {
         var loadedURL: URL?
@@ -218,9 +219,13 @@ public struct WebVideoPreviewView: NSViewRepresentable {
         guard coordinator.loadedURL != std else { return }
         coordinator.loadedURL = std
         let filename = std.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? std.lastPathComponent
+        let tag = isVideo
+            ? "<video controls playsinline style=\"max-width:100%;max-height:100%;\" src=\"\(filename)\"></video>"
+            : "<audio controls style=\"width:90%;max-width:420px;\" src=\"\(filename)\"></audio>"
+        let bg = isVideo ? "#111" : "transparent"
         let html = """
-        <!doctype html><html><body style="margin:0;background:#111;display:flex;align-items:center;justify-content:center;height:100vh;overflow:hidden;">
-        <video controls playsinline style="max-width:100%;max-height:100%;" src="\(filename)"></video>
+        <!doctype html><html><body style="margin:0;background:\(bg);display:flex;align-items:center;justify-content:center;height:100vh;overflow:hidden;">
+        \(tag)
         </body></html>
         """
         webView.loadHTMLString(html, baseURL: std.deletingLastPathComponent())

@@ -410,9 +410,9 @@ public func classifyFile(isDir: Bool, extLower: String) -> FileKind {
         return .code
     case "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "key", "odt", "rtf":
         return .document
-    case "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus", "aiff", "alac":
+    case "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus", "aiff", "aif", "alac", "caf", "wma", "ape", "wv", "dsf", "mpc", "ac3", "dts", "mid", "midi":
         return .audio
-    case "mp4", "mkv", "avi", "mov", "webm", "wmv", "flv", "m4v":
+    case "mp4", "mkv", "avi", "mov", "webm", "wmv", "flv", "m4v", "mpg", "mpeg", "vob", "mts", "m2ts", "vid", "3gp", "ogv", "rmvb", "asf", "divx", "m3u8", "mpd":
         return .video
     case "app", "command", "tool", "dylib", "framework", "bundle":
         return .executable

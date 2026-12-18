@@ -206,10 +206,36 @@ import Testing
 
     let webm = tmp.appendingPathComponent("clip.webm")
     try Data("webm".utf8).write(to: webm)
-    if case .webVideo = await engine.loadPreview(for: webm) {
-        // OK
+    if case .webMedia(_, let isVid, _, _) = await engine.loadPreview(for: webm) {
+        #expect(isVid)
     } else {
-        Issue.record("Expected .webVideo payload for .webm")
+        Issue.record("Expected video .webMedia payload for .webm")
+    }
+
+    let ogg = tmp.appendingPathComponent("track.ogg")
+    try Data("ogg".utf8).write(to: ogg)
+    if case .webMedia(_, let isVid, _, _) = await engine.loadPreview(for: ogg) {
+        #expect(!isVid)
+    } else {
+        Issue.record("Expected audio .webMedia payload for .ogg")
+    }
+
+    let mpd = tmp.appendingPathComponent("stream.mpd")
+    try #"<MPD><Representation id="1" mimeType="video/mp4" codecs="avc1" width="1920" height="1080" bandwidth="4500000"></Representation></MPD>"#.write(to: mpd, atomically: true, encoding: .utf8)
+    if case .dashManifest(_, let tracks, _, _, _) = await engine.loadPreview(for: mpd) {
+        #expect(tracks.count == 1)
+        #expect(tracks.first?.resolution == "1920 × 1080")
+    } else {
+        Issue.record("Expected .dashManifest payload for .mpd")
+    }
+
+    for ext in ["mkv", "mpg", "vid"] {
+        let f = tmp.appendingPathComponent("sample.\(ext)")
+        try Data([0x00, 0x01, 0x02]).write(to: f)
+        let payload = await engine.loadPreview(for: f)
+        if case .hex = payload {
+            Issue.record(".\(ext) should not fall back to hex dump")
+        }
     }
 
     let mp3 = tmp.appendingPathComponent("song.mp3")
