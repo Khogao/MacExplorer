@@ -1,17 +1,29 @@
 import SwiftUI
 
+private final class SearchOverlayResizeState: ObservableObject {
+    var startWidth: CGFloat? = nil
+    var startHeight: CGFloat? = nil
+}
+
 public struct SearchOverlayView: View {
     @ObservedObject var vm: ExplorerViewModel
+    @StateObject private var resizeState = SearchOverlayResizeState()
     @FocusState private var inputFocused: Bool
 
     public var body: some View {
         let p = vm.palette
-        ZStack(alignment: .top) {
-            Color.black.opacity(0.32)
-                .ignoresSafeArea()
-                .onTapGesture { vm.closeSearchOverlay() }
+        GeometryReader { geo in
+            let maxW = max(560, geo.size.width - 48)
+            let maxH = max(300, geo.size.height - 96)
+            let effectiveW = min(vm.searchOverlayWidth, maxW)
+            let effectiveH = min(vm.searchOverlayHeight, maxH)
 
-            VStack(alignment: .leading, spacing: 10) {
+            ZStack(alignment: .top) {
+                Color.black.opacity(0.32)
+                    .ignoresSafeArea()
+                    .onTapGesture { vm.closeSearchOverlay() }
+
+                VStack(alignment: .leading, spacing: 10) {
                 // Header status line
                 HStack(spacing: 8) {
                     Text("INSTANT SEARCH")
@@ -79,7 +91,10 @@ public struct SearchOverlayView: View {
                             : "Search inside text files in current folder (code, markdown, json, csv, html)…",
                         text: Binding(
                             get: { vm.searchQuery },
-                            set: { vm.runGlobalSearch($0) }
+                            set: { newVal in
+                                guard newVal != vm.searchQuery else { return }
+                                vm.runGlobalSearch(newVal)
+                            }
                         )
                     )
                     .textFieldStyle(.plain)
@@ -189,7 +204,24 @@ public struct SearchOverlayView: View {
                                         }
                                         return parentPath
                                     }()
+                                    let isChecked = !item.isDir && vm.searchCheckedPaths.contains(item.url.path)
                                     HStack(spacing: 10) {
+                                        if !item.isDir {
+                                            Button {
+                                                vm.toggleSearchCheck(item)
+                                            } label: {
+                                                Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                                                    .font(.system(size: 13.5))
+                                                    .foregroundStyle(isChecked ? p.accent : p.textMuted)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .frame(width: 18, alignment: .center)
+                                            .help(isChecked ? "Uncheck \(item.name)" : "Check \(item.name) for export")
+                                            .accessibilityLabel(isChecked ? "Uncheck \(item.name)" : "Check \(item.name)")
+                                        } else {
+                                            Color.clear.frame(width: 18, height: 14)
+                                        }
+
                                         Image(systemName: itemKind.sfSymbol)
                                             .font(.system(size: 13))
                                             .foregroundStyle(p.color(for: itemKind))
@@ -241,21 +273,123 @@ public struct SearchOverlayView: View {
                             }
                         }
                     }
-                    .frame(height: 330)
+                    .frame(maxHeight: .infinity)
                     .onChange(of: vm.searchSelectedIndex) { _, newIdx in
                         proxy.scrollTo(newIdx, anchor: nil)
                     }
                 }
+
+                // Bottom action bar: Check All + Export Playlist (.m3u8) + Export HTML List + Corner Resize Grip
+                Divider().overlay(p.border)
+                HStack(spacing: 8) {
+                    if vm.searchMode != .content && !vm.searchFileResults.isEmpty {
+                        Button {
+                            vm.toggleSelectAllSearchFiles()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: vm.allSearchFilesChecked ? "checkmark.square.fill" : "square")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(vm.allSearchFilesChecked ? p.accent : p.textMuted)
+                                Text(vm.allSearchFilesChecked ? "Clear" : "Select All")
+                                    .font(AppFonts.ui(11.5, weight: .medium))
+                                    .foregroundStyle(p.textPrimary)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(p.bgCanvas))
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(p.borderControl, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Toggle checkboxes for all files in results")
+                        .accessibilityLabel(vm.allSearchFilesChecked ? "Clear all checked files" : "Select all files")
+
+                        let checkedCount = vm.searchCheckedPaths.count
+                        let exportCount = checkedCount > 0 ? checkedCount : vm.searchFileResults.count
+                        Text(checkedCount > 0 ? "\(checkedCount) checked" : "\(exportCount) files")
+                            .font(AppFonts.mono(11))
+                            .foregroundStyle(checkedCount > 0 ? p.accent : p.textMuted)
+                            .lineLimit(1)
+                            .fixedSize()
+
+                        Spacer(minLength: 4)
+
+                        Button {
+                            vm.exportSearchResultsAsM3U8()
+                        } label: {
+                            Label("Playlist (.m3u8)", systemImage: "music.note.list")
+                                .font(AppFonts.ui(11.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Export \(exportCount) file(s) as M3U8 playlist (VLC / IINA)")
+                        .accessibilityLabel("Export Playlist M3U8")
+
+                        Button {
+                            vm.exportSearchResultsAsHTML()
+                        } label: {
+                            Label("HTML List", systemImage: "doc.richtext")
+                                .font(AppFonts.ui(11.5, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(p.accent)
+                        .controlSize(.small)
+                        .help("Export \(exportCount) file(s) as interactive HTML catalog")
+                        .accessibilityLabel("Export HTML List")
+                    } else {
+                        Text("Drag corner grip to resize · Double-click to reset")
+                            .font(AppFonts.ui(11))
+                            .foregroundStyle(p.textMuted)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                    }
+
+                    // Bottom-right corner resize grip
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(p.textMuted)
+                        .frame(width: 24, height: 22)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(p.bgCanvas))
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(p.borderControl, lineWidth: 1))
+                        .contentShape(Rectangle())
+                        .help("Drag to resize search window (double-click to reset)")
+                        .accessibilityLabel("Resize search window")
+                        .onTapGesture(count: 2) {
+                            vm.resetSearchOverlaySize()
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                                .onChanged { value in
+                                    if resizeState.startWidth == nil {
+                                        resizeState.startWidth = effectiveW
+                                        resizeState.startHeight = effectiveH
+                                    }
+                                    let baseW = resizeState.startWidth ?? effectiveW
+                                    let baseH = resizeState.startHeight ?? effectiveH
+                                    // Modal is horizontally centered, so dragging right edge expands width symmetrically (2x)
+                                    let newW = min(maxW, max(560, baseW + value.translation.width * 2))
+                                    let newH = min(maxH, max(300, baseH + value.translation.height))
+                                    vm.setSearchOverlaySize(width: newW, height: newH)
+                                }
+                                .onEnded { _ in
+                                    resizeState.startWidth = nil
+                                    resizeState.startHeight = nil
+                                }
+                        )
+                }
             }
             .padding(16)
-            .frame(maxWidth: 740)
+            .frame(width: effectiveW, height: effectiveH)
             .liquidGlassRounded(16, interactive: false)
             .shadow(color: .black.opacity(0.28), radius: 28, y: 14)
-            .padding(.horizontal, 24)
-            .padding(.top, 56)
+            .padding(.top, 48)
             .onAppear {
                 inputFocused = true
             }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 }

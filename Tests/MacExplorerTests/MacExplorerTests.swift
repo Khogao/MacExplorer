@@ -417,6 +417,30 @@ import Testing
     let (filteredVideos, _) = SearchIndexer.searchInDirectory(tmp, query: "video 2024", limit: 50)
     #expect(filteredVideos.count == 1)
     #expect(filteredVideos.first?.name == "movie_2024.mkv")
+
+    // Playlist (.m3u8) & HTML list export
+    let m3u = PowerToolsEngine.generateM3U8Playlist(items: allVideos)
+    #expect(m3u.hasPrefix("#EXTM3U\n"))
+    #expect(m3u.contains("#EXTINF:-1,clip1.mp4"))
+    #expect(m3u.contains("movie_2024.mkv"))
+
+    let xssItem = SearchResultItem(
+        name: "A&B <script>.mp4",
+        url: tmp.appendingPathComponent("A&B <script>.mp4"),
+        isDir: false,
+        fromSpotlight: false,
+        fileSize: 1024
+    )
+    let html = PowerToolsEngine.generateHTMLFileList(
+        title: "Videos",
+        query: "video files",
+        baseDir: tmp,
+        items: allVideos + [xssItem]
+    )
+    #expect(html.contains("<!DOCTYPE html>"))
+    #expect(html.contains("A&amp;B &lt;script&gt;.mp4"))
+    #expect(!html.contains("A&B <script>.mp4"))
+    #expect(html.contains("Files: <strong>3</strong>"))
 }
 
 @Test func archiveEngineZipSlipAndTarExtraction() async throws {

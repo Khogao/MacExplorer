@@ -49,12 +49,14 @@ public struct ColumnsView: View {
                                     ScrollView(.vertical) {
                                         if entries.isEmpty && isLast {
                                             VStack(spacing: 6) {
-                                                Image(systemName: "folder")
+                                                Image(systemName: tab.filterText.isEmpty ? "folder" : "line.3.horizontal.decrease.circle")
                                                     .font(.system(size: 20))
                                                     .foregroundStyle(p.textMuted.opacity(0.6))
-                                                Text("Empty folder")
+                                                Text(tab.filterText.isEmpty ? "Empty folder" : "No items match \"\(tab.filterText)\"")
                                                     .font(AppFonts.ui(11.5))
                                                     .foregroundStyle(p.textMuted)
+                                                    .multilineTextAlignment(.center)
+                                                    .padding(.horizontal, 8)
                                             }
                                             .frame(maxWidth: .infinity)
                                             .padding(.top, 36)

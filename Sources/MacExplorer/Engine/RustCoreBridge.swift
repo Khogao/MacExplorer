@@ -16,6 +16,13 @@ public struct RustContentHit: Codable, Sendable {
     public let snippet: String
 }
 
+public struct RustDirSearchHit: Codable, Sendable {
+    public let path: String
+    public let name: String
+    public let is_dir: Bool
+    public let file_size: UInt64
+}
+
 public struct RustArchiveExtractResult: Codable, Sendable {
     public let ok: Bool
     public let extracted_count: Int
@@ -95,6 +102,27 @@ public enum RustCoreBridge {
             }
             return hits
         }.value
+    }
+
+    public static func fastDirSearchSync(
+        at rootDir: URL,
+        tokens: String,
+        extensionsCSV: String,
+        maxResults: UInt32 = 1000
+    ) -> [RustDirSearchHit]? {
+        let rootPath = rootDir.standardizedFileURL.path
+        let json = rootPath.withCString { cRoot in
+            tokens.withCString { cTokens in
+                extensionsCSV.withCString { cExts in
+                    takeOwnedString(explorer_core_search_dir(cRoot, cTokens, cExts, maxResults))
+                }
+            }
+        }
+        guard let data = json.data(using: .utf8),
+              let hits = try? JSONDecoder().decode([RustDirSearchHit].self, from: data) else {
+            return nil
+        }
+        return hits
     }
 
     public static func extractArchiveClean(archiveURL: URL, destDir: URL) async -> RustArchiveExtractResult {

@@ -79,6 +79,26 @@ pub unsafe extern "C" fn explorer_core_content_search(
     .unwrap_or_else(|_| std::ptr::null_mut())
 }
 
+/// Multi-threaded directory & file-type search using `jwalk` (returns JSON `[DirSearchHit]`).
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_search_dir(
+    root_path: *const c_char,
+    tokens: *const c_char,
+    exts_csv: *const c_char,
+    max_results: u32,
+) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(root) = from_c_str(root_path) else {
+            return to_c_json(&Vec::<search::DirSearchHit>::new());
+        };
+        let toks = from_c_str(tokens).unwrap_or_default();
+        let exts = from_c_str(exts_csv).unwrap_or_default();
+        let hits = search::fast_dir_search(Path::new(&root), &toks, &exts, max_results as usize);
+        to_c_json(&hits)
+    }))
+    .unwrap_or_else(|_| std::ptr::null_mut())
+}
+
 /// Clean, Zip-Slip-safe archive extraction (returns JSON `ArchiveExtractResult`).
 #[no_mangle]
 pub unsafe extern "C" fn explorer_core_extract_clean(
@@ -151,6 +171,29 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].file_name, "notes.txt");
         assert_eq!(hits[0].line_number, 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_fast_dir_search_by_extension_and_token() {
+        let dir = make_temp_dir("dirsearch");
+        let sub = dir.join("nested");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(dir.join("clip1.mp4"), vec![1u8; 512]).unwrap();
+        fs::write(sub.join("movie_2024.mkv"), vec![2u8; 1024]).unwrap();
+        fs::write(sub.join("readme.txt"), "hello").unwrap();
+
+        let videos = search::fast_dir_search(&dir, "", "mp4,mkv,avi", 50);
+        assert_eq!(videos.len(), 2);
+        assert_eq!(videos[0].name, "clip1.mp4");
+        assert_eq!(videos[0].file_size, 512);
+        assert_eq!(videos[1].name, "movie_2024.mkv");
+        assert_eq!(videos[1].file_size, 1024);
+
+        let filtered = search::fast_dir_search(&dir, "2024", "mp4,mkv,avi", 50);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].name, "movie_2024.mkv");
 
         let _ = fs::remove_dir_all(&dir);
     }

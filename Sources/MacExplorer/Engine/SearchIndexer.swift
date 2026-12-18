@@ -357,6 +357,29 @@ public actor SearchIndexer {
         return (detectedKind, remaining)
     }
 
+    private nonisolated static func extensionsCSV(for kind: FileKind) -> String {
+        switch kind {
+        case .video:
+            return "mp4,mkv,avi,mov,webm,wmv,flv,m4v,mpg,mpeg,vob,mts,m2ts,vid,3gp,ogv,rmvb,asf,divx,m3u8,mpd"
+        case .audio:
+            return "mp3,wav,flac,ogg,m4a,aac,opus,aiff,aif,alac,caf,wma,ape,wv,dsf,mpc,ac3,dts,mid,midi"
+        case .image:
+            return "png,jpg,jpeg,gif,webp,bmp,ico,tif,tiff,svg,heic,heif,avif,raw,cr2,nef,arw,raf,dng,psd"
+        case .document:
+            return "pdf,doc,docx,xls,xlsx,ppt,pptx,pages,numbers,key,odt,rtf"
+        case .markdown:
+            return "md,markdown,mdx"
+        case .archive:
+            return "zip,7z,rar,tar,gz,tgz,xz,zst,bz2,dmg,pkg,iso"
+        case .code:
+            return "rs,py,js,jsx,ts,tsx,c,h,cpp,hpp,cc,m,mm,cs,go,java,kt,swift,rb,php,lua,zig,sh,bash,zsh,fish,ps1,bat,cmd,json,toml,yaml,yml,xml,plist,html,htm,css,scss,sql,ini,cfg,conf,env,txt,log,csv,tsv,gitignore,dockerfile,makefile,xcconfig,pbxproj,pine"
+        case .executable:
+            return "app,command,tool,dylib,framework,bundle"
+        case .directory, .other:
+            return ""
+        }
+    }
+
     /// Recursively searches a directory and all its subdirectories (including external NTFS/SMB volumes)
     /// by filename keywords and/or natural file-type queries (e.g. `"video files"`).
     public nonisolated static func searchInDirectory(
@@ -372,6 +395,27 @@ public actor SearchIndexer {
         let kindFilter = parsed.kind
         let tokens = parsed.remainingTokens
         guard kindFilter != nil || !tokens.isEmpty else { return ([], 0) }
+
+        // Fast path: multi-threaded Rust `jwalk` parallel directory search
+        let extsCSV = kindFilter.map(extensionsCSV(for:)) ?? ""
+        if let rustHits = RustCoreBridge.fastDirSearchSync(
+            at: rootDir,
+            tokens: tokens.joined(separator: " "),
+            extensionsCSV: extsCSV,
+            maxResults: UInt32(min(max(limit, 1), 2000))
+        ) {
+            let items = rustHits.map { hit in
+                SearchResultItem(
+                    name: hit.name,
+                    url: URL(fileURLWithPath: hit.path).standardizedFileURL,
+                    isDir: hit.is_dir,
+                    fromSpotlight: false,
+                    fileSize: hit.is_dir ? nil : hit.file_size
+                )
+            }
+            let elapsed = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
+            return (items, elapsed)
+        }
 
         let skipDirs: Set<String> = [
             ".git", "node_modules", ".build", "target", ".venv", "venv",
