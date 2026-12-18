@@ -390,9 +390,18 @@ import Testing
     #expect(q1.kind == .video)
     #expect(q1.remainingTokens.isEmpty)
 
-    let q2 = SearchIndexer.parseFileTypeQuery("video 2024")
+    let q2 = SearchIndexer.parseFileTypeQuery("video files 2024")
     #expect(q2.kind == .video)
     #expect(q2.remainingTokens == ["2024"])
+
+    // Type keywords inside ordinary name queries must not hijack them into a type filter
+    let qName = SearchIndexer.parseFileTypeQuery("Tuan Anh")
+    #expect(qName.kind == nil)
+    #expect(qName.remainingTokens == ["tuan", "anh"])
+    let qWord = SearchIndexer.parseFileTypeQuery("word count")
+    #expect(qWord.kind == nil)
+    #expect(SearchIndexer.parseFileTypeQuery("kind:pdf report").kind == .document)
+    #expect(SearchIndexer.parseFileTypeQuery("tệp ảnh").kind == .image)
 
     let q3 = SearchIndexer.parseFileTypeQuery("phim")
     #expect(q3.kind == .video)
@@ -414,7 +423,7 @@ import Testing
     #expect(allVideos.count == 2)
     #expect(Set(allVideos.map(\.name)) == Set(["clip1.mp4", "movie_2024.mkv"]))
 
-    let (filteredVideos, _) = SearchIndexer.searchInDirectory(tmp, query: "video 2024", limit: 50)
+    let (filteredVideos, _) = SearchIndexer.searchInDirectory(tmp, query: "video files 2024", limit: 50)
     #expect(filteredVideos.count == 1)
     #expect(filteredVideos.first?.name == "movie_2024.mkv")
 
@@ -522,4 +531,154 @@ import Testing
     let hits = await RustCoreBridge.fastContentSearch(at: tmp, query: "rust core bridge", maxHits: 20)
     #expect(hits.count == 1)
     #expect(hits.first?.file_name == "readme.txt")
+}
+
+private func currentResidentBytes() -> UInt64 {
+    var info = mach_task_basic_info()
+    var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
+    let kr = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+        }
+    }
+    return kr == KERN_SUCCESS ? info.resident_size : 0
+}
+
+private final class PeakBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: UInt64 = 0
+    func record(_ v: UInt64) { lock.withLock { value = max(value, v) } }
+    var peak: UInt64 { lock.withLock { value } }
+}
+
+@Test func transferQueueCopyKeepsXattrsAndBoundedMemory() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("mx-transfer-\(UUID().uuidString)")
+    let srcDir = root.appendingPathComponent("src")
+    let dstDir = root.appendingPathComponent("dst")
+    try fm.createDirectory(at: srcDir.appendingPathComponent("folder"), withIntermediateDirectories: true)
+    try fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+
+    // 384 MB sparse file: without per-chunk autoreleasepool RSS grows by the whole file size.
+    let bigURL = srcDir.appendingPathComponent("big.bin")
+    let fileSize: UInt64 = 384 * 1024 * 1024
+    #expect(fm.createFile(atPath: bigURL.path, contents: nil))
+    let h = try FileHandle(forWritingTo: bigURL)
+    try h.truncate(atOffset: fileSize)
+    try h.close()
+
+    let attr = "com.macexplorer.test"
+    let value = Array("tag-red".utf8)
+    let folderURL = srcDir.appendingPathComponent("folder")
+    #expect(setxattr(bigURL.path, attr, value, value.count, 0, 0) == 0)
+    #expect(setxattr(folderURL.path, attr, value, value.count, 0, 0) == 0)
+
+    let baseline = currentResidentBytes()
+    let peak = PeakBox()
+    let summary = await TransferQueueEngine.execute(
+        jobID: UUID(),
+        mode: .copy,
+        sources: [bigURL, folderURL],
+        destDir: dstDir,
+        controller: TransferJobController(),
+        onProgress: { _ in peak.record(currentResidentBytes()) },
+        onConflict: { _ in }
+    )
+
+    #expect(summary.completedCount == 2)
+    #expect(summary.errorMessage == nil)
+    let copied = dstDir.appendingPathComponent("big.bin")
+    let copiedSize = (try? fm.attributesOfItem(atPath: copied.path)[.size] as? NSNumber)?.uint64Value
+    #expect(copiedSize == fileSize)
+    #expect(getxattr(copied.path, attr, nil, 0, 0, 0) == value.count)
+    #expect(getxattr(dstDir.appendingPathComponent("folder").path, attr, nil, 0, 0, 0) == value.count)
+
+    let growth = peak.peak > baseline ? peak.peak - baseline : 0
+    #expect(growth < 160 * 1024 * 1024, "RSS grew \(growth >> 20) MB while streaming a 384 MB file")
+}
+
+@Test func folderSearchStopsWhenRustCancelTokenFires() throws {
+    let fm = FileManager.default
+    let tmp = fm.temporaryDirectory.appendingPathComponent("mx-search-cancel-\(UUID().uuidString)")
+    try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: tmp) }
+    try Data([0x01]).write(to: tmp.appendingPathComponent("clip.mp4"))
+
+    let live = RustCancelToken()
+    #expect(SearchIndexer.searchInDirectory(tmp, query: "clip", cancelToken: live).results.count == 1)
+
+    let cancelled = RustCancelToken()
+    cancelled.cancel()
+    #expect(SearchIndexer.searchInDirectory(tmp, query: "clip", cancelToken: cancelled).results.isEmpty)
+}
+
+private func makeMergeFixture(_ fm: FileManager) throws -> (root: URL, src: URL, dst: URL) {
+    let root = fm.temporaryDirectory.appendingPathComponent("mx-merge-\(UUID().uuidString)")
+    let src = root.appendingPathComponent("src")
+    let dst = root.appendingPathComponent("dst")
+    try fm.createDirectory(at: src.appendingPathComponent("Photos/sub"), withIntermediateDirectories: true)
+    try fm.createDirectory(at: dst.appendingPathComponent("Photos"), withIntermediateDirectories: true)
+    try "new-a".write(to: src.appendingPathComponent("Photos/a.txt"), atomically: true, encoding: .utf8)
+    try "new-b".write(to: src.appendingPathComponent("Photos/sub/b.txt"), atomically: true, encoding: .utf8)
+    try "old-a".write(to: dst.appendingPathComponent("Photos/a.txt"), atomically: true, encoding: .utf8)
+    try "keep-me".write(to: dst.appendingPathComponent("Photos/only-in-dest.txt"), atomically: true, encoding: .utf8)
+    return (root, src, dst)
+}
+
+/// Answers folder clashes with Merge and file clashes with Keep Both; records what was asked.
+private final class MergeResponder: @unchecked Sendable {
+    let controller = TransferJobController()
+    private let lock = NSLock()
+    private var asked: [(name: String, canMerge: Bool)] = []
+    var prompts: [(name: String, canMerge: Bool)] { lock.withLock { asked } }
+    func respond(_ p: TransferConflictPrompt) {
+        lock.withLock { asked.append((p.sourceURL.lastPathComponent, p.canMerge)) }
+        controller.resolveConflict(TransferConflictDecision(choice: p.canMerge ? .merge : .keepBoth, applyToAll: false))
+    }
+}
+
+@Test func transferQueueMergeFoldersKeepsDestinationOnlyFiles() async throws {
+    let fm = FileManager.default
+    let (root, src, dst) = try makeMergeFixture(fm)
+    defer { try? fm.removeItem(at: root) }
+
+    let responder = MergeResponder()
+    let summary = await TransferQueueEngine.execute(
+        jobID: UUID(), mode: .copy, sources: [src.appendingPathComponent("Photos")], destDir: dst,
+        controller: responder.controller, onProgress: { _ in }, onConflict: { responder.respond($0) }
+    )
+    #expect(summary.errorMessage == nil)
+    #expect(responder.prompts.map(\.name) == ["Photos", "a.txt"])
+    #expect(responder.prompts.map(\.canMerge) == [true, false])
+
+    let merged = dst.appendingPathComponent("Photos")
+    #expect(try String(contentsOf: merged.appendingPathComponent("only-in-dest.txt"), encoding: .utf8) == "keep-me")
+    #expect(try String(contentsOf: merged.appendingPathComponent("a.txt"), encoding: .utf8) == "old-a")
+    #expect(try String(contentsOf: merged.appendingPathComponent("a copy.txt"), encoding: .utf8) == "new-a")
+    #expect(try String(contentsOf: merged.appendingPathComponent("sub/b.txt"), encoding: .utf8) == "new-b")
+    #expect(fm.fileExists(atPath: src.appendingPathComponent("Photos/a.txt").path))
+}
+
+@Test func transferQueueMergeMoveRemovesEmptiedSourceAndUndoRestoresIt() async throws {
+    let fm = FileManager.default
+    let (root, src, dst) = try makeMergeFixture(fm)
+    defer { try? fm.removeItem(at: root) }
+
+    let responder = MergeResponder()
+    let summary = await TransferQueueEngine.execute(
+        jobID: UUID(), mode: .cut, sources: [src.appendingPathComponent("Photos")], destDir: dst,
+        controller: responder.controller, onProgress: { _ in }, onConflict: { responder.respond($0) }
+    )
+    #expect(summary.errorMessage == nil)
+    #expect(!fm.fileExists(atPath: src.appendingPathComponent("Photos").path))
+    #expect(fm.fileExists(atPath: dst.appendingPathComponent("Photos/only-in-dest.txt").path))
+    #expect(fm.fileExists(atPath: dst.appendingPathComponent("Photos/sub/b.txt").path))
+
+    // Undo (same steps the view model pushes) must recreate the removed source folders.
+    let steps = summary.movedPairs.reversed().map { AIUndoStep.moveBack(from: $0.to, to: $0.from) }
+    _ = try await AIAssistant().undoBatch(AIUndoBatch(summary: "Move", steps: steps))
+    #expect(try String(contentsOf: src.appendingPathComponent("Photos/a.txt"), encoding: .utf8) == "new-a")
+    #expect(try String(contentsOf: src.appendingPathComponent("Photos/sub/b.txt"), encoding: .utf8) == "new-b")
+    #expect(try String(contentsOf: dst.appendingPathComponent("Photos/a.txt"), encoding: .utf8) == "old-a")
 }

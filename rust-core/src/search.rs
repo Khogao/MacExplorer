@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Serialize)]
@@ -150,7 +151,12 @@ pub fn fast_dir_search(
     tokens_str: &str,
     exts_csv: &str,
     max_results: usize,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> Vec<DirSearchHit> {
+    let is_cancelled = |c: &Option<Arc<AtomicBool>>| c.as_ref().is_some_and(|f| f.load(Ordering::Relaxed));
+    if is_cancelled(&cancel) {
+        return Vec::new();
+    }
     let tokens: Vec<String> = tokens_str
         .split_whitespace()
         .map(|t| t.to_lowercase())
@@ -181,10 +187,16 @@ pub fn fast_dir_search(
         "$RECYCLE.BIN",
     ];
 
+    let walk_cancel = cancel.clone();
     let walker = WalkDir::new(root)
         .skip_hidden(false)
         .follow_links(false)
         .process_read_dir(move |_depth, _path, _state, children| {
+            // Stop descending as soon as the caller cancels (user typed a newer query).
+            if walk_cancel.as_ref().is_some_and(|f| f.load(Ordering::Relaxed)) {
+                children.clear();
+                return;
+            }
             for entry_res in children.iter_mut() {
                 if let Ok(entry) = entry_res {
                     if entry.file_type().is_dir() {
@@ -229,6 +241,9 @@ pub fn fast_dir_search(
         visited += 1;
         if visited > max_visited {
             break;
+        }
+        if is_cancelled(&cancel) {
+            return Vec::new();
         }
         let Ok(entry) = entry_res else { continue };
         if entry.depth() == 0 {

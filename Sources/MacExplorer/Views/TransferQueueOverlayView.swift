@@ -206,6 +206,15 @@ public struct TransferConflictModalView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(p.accent)
 
+                    if prompt.canMerge {
+                        Button("Merge") {
+                            vm.resolveTransferConflict(choice: .merge, applyToAll: box.applyToAll)
+                        }
+                        .buttonStyle(.bordered)
+                        .help("Combine both folders; files with the same name are asked one by one")
+                        .accessibilityLabel("Merge folders")
+                    }
+
                     Button("Replace", role: .destructive) {
                         vm.resolveTransferConflict(choice: .replace, applyToAll: box.applyToAll)
                     }

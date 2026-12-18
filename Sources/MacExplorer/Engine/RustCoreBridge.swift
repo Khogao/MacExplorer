@@ -23,6 +23,15 @@ public struct RustDirSearchHit: Codable, Sendable {
     public let file_size: UInt64
 }
 
+/// Rust-owned cancellation flag for long FFI walks; `cancel()` is safe from any thread.
+public final class RustCancelToken: @unchecked Sendable {
+    fileprivate let raw: UnsafeMutableRawPointer?
+
+    public init() { raw = explorer_core_cancel_token_new() }
+    public func cancel() { explorer_core_cancel_token_cancel(raw) }
+    deinit { explorer_core_cancel_token_free(raw) }
+}
+
 public struct RustArchiveExtractResult: Codable, Sendable {
     public let ok: Bool
     public let extracted_count: Int
@@ -108,13 +117,16 @@ public enum RustCoreBridge {
         at rootDir: URL,
         tokens: String,
         extensionsCSV: String,
-        maxResults: UInt32 = 1000
+        maxResults: UInt32 = 1000,
+        cancelToken: RustCancelToken? = nil
     ) -> [RustDirSearchHit]? {
         let rootPath = rootDir.standardizedFileURL.path
         let json = rootPath.withCString { cRoot in
             tokens.withCString { cTokens in
                 extensionsCSV.withCString { cExts in
-                    takeOwnedString(explorer_core_search_dir(cRoot, cTokens, cExts, maxResults))
+                    withExtendedLifetime(cancelToken) {
+                        takeOwnedString(explorer_core_search_dir(cRoot, cTokens, cExts, maxResults, cancelToken?.raw))
+                    }
                 }
             }
         }

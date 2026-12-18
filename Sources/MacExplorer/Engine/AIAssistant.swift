@@ -746,6 +746,8 @@ public actor AIAssistant {
             switch step {
             case .moveBack(let from, let to):
                 if fm.fileExists(atPath: from.path) && !fm.fileExists(atPath: to.path) {
+                    // A merged Move may have removed the emptied source folder; recreate it first.
+                    try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try fm.moveItem(at: from, to: to)
                     undone += 1
                 }

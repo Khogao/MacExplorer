@@ -313,7 +313,7 @@ public actor SearchIndexer {
     }
 
     /// Parses natural English / Vietnamese file-type queries such as `"video files"`, `"phim"`,
-    /// `"video 2024"`, `"audio"`, `"images"`, `"ảnh"`, `"pdf"`, `"kind:video"`.
+    /// `"video files 2024"`, `"audio"`, `"images"`, `"ảnh"`, `"pdf"`, `"kind:video"`.
     public nonisolated static func parseFileTypeQuery(_ raw: String) -> (kind: FileKind?, remainingTokens: [String]) {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let rawTokens = lower.split(whereSeparator: { $0.isWhitespace }).map(String.init)
@@ -337,6 +337,13 @@ public actor SearchIndexer {
             "archive": .archive, "archives": .archive, "zip": .archive, "nén": .archive, "kind:archive": .archive,
             "code": .code, "source": .code, "script": .code, "scripts": .code, "kind:code": .code,
         ]
+
+        // Filter by type only when intent is explicit: a `kind:` token, a "file/tệp/loại" marker, or a
+        // one-word query. Otherwise "Tuan Anh" or "word count" stay plain filename searches.
+        let intentMarkers: Set<String> = ["file", "files", "tệp", "tep", "loại", "loai"]
+        let explicitType = rawTokens.count == 1
+            || rawTokens.contains { $0.hasPrefix("kind:") || intentMarkers.contains($0) }
+        guard explicitType else { return (nil, rawTokens) }
 
         var detectedKind: FileKind? = nil
         var remaining: [String] = []
@@ -385,7 +392,8 @@ public actor SearchIndexer {
     public nonisolated static func searchInDirectory(
         _ rootDir: URL,
         query: String,
-        limit: Int = 200
+        limit: Int = 200,
+        cancelToken: RustCancelToken? = nil
     ) -> (results: [SearchResultItem], elapsedMs: Int) {
         let start = CFAbsoluteTimeGetCurrent()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -402,7 +410,8 @@ public actor SearchIndexer {
             at: rootDir,
             tokens: tokens.joined(separator: " "),
             extensionsCSV: extsCSV,
-            maxResults: UInt32(min(max(limit, 1), 2000))
+            maxResults: UInt32(min(max(limit, 1), 2000)),
+            cancelToken: cancelToken
         ) {
             let items = rustHits.map { hit in
                 SearchResultItem(

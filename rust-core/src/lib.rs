@@ -3,9 +3,11 @@ pub mod search;
 pub mod storage;
 
 use std::ffi::{CStr, CString};
-use std::os::raw::c_char;
+use std::os::raw::{c_char, c_void};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 fn to_c_json<T: serde::Serialize>(val: &T) -> *mut c_char {
     let json = serde_json::to_string(val).unwrap_or_else(|_| "[]".to_string());
@@ -79,13 +81,47 @@ pub unsafe extern "C" fn explorer_core_content_search(
     .unwrap_or_else(|_| std::ptr::null_mut())
 }
 
+/// Creates a cancellation token for long-running searches. Free with `explorer_core_cancel_token_free`.
+#[no_mangle]
+pub extern "C" fn explorer_core_cancel_token_new() -> *mut c_void {
+    Arc::into_raw(Arc::new(AtomicBool::new(false))) as *mut c_void
+}
+
+/// Signals cancellation. Safe to call from any thread while a search is using the token.
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_cancel_token_cancel(token: *mut c_void) {
+    if !token.is_null() {
+        (*(token as *const AtomicBool)).store(true, Ordering::Relaxed);
+    }
+}
+
+/// Releases a token created by `explorer_core_cancel_token_new`.
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_cancel_token_free(token: *mut c_void) {
+    if !token.is_null() {
+        drop(Arc::from_raw(token as *const AtomicBool));
+    }
+}
+
+/// Borrows the caller's token as a shared `Arc` without taking ownership.
+unsafe fn borrow_cancel_token(token: *const c_void) -> Option<Arc<AtomicBool>> {
+    if token.is_null() {
+        return None;
+    }
+    let ptr = token as *const AtomicBool;
+    Arc::increment_strong_count(ptr);
+    Some(Arc::from_raw(ptr))
+}
+
 /// Multi-threaded directory & file-type search using `jwalk` (returns JSON `[DirSearchHit]`).
+/// `cancel_token` may be NULL; when cancelled the walk stops early and returns `[]`.
 #[no_mangle]
 pub unsafe extern "C" fn explorer_core_search_dir(
     root_path: *const c_char,
     tokens: *const c_char,
     exts_csv: *const c_char,
     max_results: u32,
+    cancel_token: *const c_void,
 ) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
         let Some(root) = from_c_str(root_path) else {
@@ -93,7 +129,8 @@ pub unsafe extern "C" fn explorer_core_search_dir(
         };
         let toks = from_c_str(tokens).unwrap_or_default();
         let exts = from_c_str(exts_csv).unwrap_or_default();
-        let hits = search::fast_dir_search(Path::new(&root), &toks, &exts, max_results as usize);
+        let cancel = borrow_cancel_token(cancel_token);
+        let hits = search::fast_dir_search(Path::new(&root), &toks, &exts, max_results as usize, cancel);
         to_c_json(&hits)
     }))
     .unwrap_or_else(|_| std::ptr::null_mut())
@@ -184,25 +221,40 @@ mod tests {
         fs::write(sub.join("movie_2024.mkv"), vec![2u8; 1024]).unwrap();
         fs::write(sub.join("readme.txt"), "hello").unwrap();
 
-        let videos = search::fast_dir_search(&dir, "", "mp4,mkv,avi", 50);
+        let videos = search::fast_dir_search(&dir, "", "mp4,mkv,avi", 50, None);
         assert_eq!(videos.len(), 2);
         assert_eq!(videos[0].name, "clip1.mp4");
         assert_eq!(videos[0].file_size, 512);
         assert_eq!(videos[1].name, "movie_2024.mkv");
         assert_eq!(videos[1].file_size, 1024);
 
-        let filtered = search::fast_dir_search(&dir, "2024", "mp4,mkv,avi", 50);
+        let filtered = search::fast_dir_search(&dir, "2024", "mp4,mkv,avi", 50, None);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].name, "movie_2024.mkv");
 
         // Evicted .icloud placeholder must be matched by its real name/ext while regular dotfiles stay hidden
         fs::write(sub.join(".vacation.mp4.icloud"), vec![0u8; 64]).unwrap();
         fs::write(sub.join(".hidden_secret.mp4"), vec![0u8; 64]).unwrap();
-        let with_icloud = search::fast_dir_search(&dir, "", "mp4,mkv,avi", 50);
+        let with_icloud = search::fast_dir_search(&dir, "", "mp4,mkv,avi", 50, None);
         assert_eq!(with_icloud.len(), 3);
         assert!(with_icloud.iter().any(|h| h.name == "vacation.mp4"));
         assert!(!with_icloud.iter().any(|h| h.name.contains("hidden_secret")));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_fast_dir_search_honours_cancel_token() {
+        let dir = make_temp_dir("dirsearch-cancel");
+        fs::write(dir.join("clip.mp4"), vec![1u8; 16]).unwrap();
+        unsafe {
+            let token = explorer_core_cancel_token_new();
+            let live = borrow_cancel_token(token);
+            assert_eq!(search::fast_dir_search(&dir, "", "mp4", 50, live.clone()).len(), 1);
+            explorer_core_cancel_token_cancel(token);
+            assert!(search::fast_dir_search(&dir, "", "mp4", 50, live).is_empty());
+            explorer_core_cancel_token_free(token);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -4,6 +4,8 @@ public enum TransferConflictChoice: Sendable {
     case keepBoth
     case replace
     case skip
+    /// Folder-into-folder only: combine contents (Windows style); each clashing file is asked separately.
+    case merge
 }
 
 public struct TransferConflictDecision: Sendable {
@@ -22,6 +24,8 @@ public struct TransferConflictPrompt: Identifiable, Sendable {
     public let sourceURL: URL
     public let destURL: URL
     public let isDirectory: Bool
+    /// True when both source and destination are real folders (not symlinks), so Merge is offered.
+    public let canMerge: Bool
     public let sourceSize: UInt64
     public let destSize: UInt64
     public let sourceModified: Date?
@@ -225,6 +229,8 @@ public enum TransferQueueEngine {
         var skippedTop = 0
         var movedPairs: [(from: URL, to: URL)] = []
         var applyAllChoice: TransferConflictChoice? = nil
+        var mergeAllFolders = false
+        var mergedSourceDirs: [URL] = []
         var lastError: String? = nil
 
         let startTime = CFAbsoluteTimeGetCurrent()
@@ -246,19 +252,25 @@ public enum TransferQueueEngine {
             onProgress(state)
         }
 
-        for (idx, rawSrc) in sources.enumerated() {
+        // Work queue of (item, destination folder). Merge pushes a folder's children to the front.
+        var queue: [(src: URL, destDir: URL)] = sources.map { (src: $0, destDir: stdDest) }
+        var queueIndex = 0
+
+        while queueIndex < queue.count {
+            let (rawSrc, itemDestDir) = queue[queueIndex]
+            queueIndex += 1
             guard await controller.waitIfPaused() else { break }
             let src = rawSrc.standardizedFileURL
             guard fm.fileExists(atPath: src.path) else { continue }
 
             // Guard against copying/moving a folder into itself or a descendant
-            if stdDest.path == src.path || stdDest.path.hasPrefix(src.path + "/") {
+            if itemDestDir.path == src.path || itemDestDir.path.hasPrefix(src.path + "/") {
                 lastError = "Cannot move/copy '\(src.lastPathComponent)' into itself."
                 skippedTop += 1
                 continue
             }
 
-            var target = stdDest.appendingPathComponent(src.lastPathComponent)
+            var target = itemDestDir.appendingPathComponent(src.lastPathComponent)
             let sameParentAndName = (target.standardizedFileURL == src)
             var replacingExisting = false
 
@@ -267,14 +279,19 @@ public enum TransferQueueEngine {
                     skippedTop += 1
                     continue
                 }
+                let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
+                let srcVals = try? src.resourceValues(forKeys: keys)
+                let dstVals = try? target.resourceValues(forKeys: keys)
+                let bothFolders = srcVals?.isDirectory == true && dstVals?.isDirectory == true
+                    && srcVals?.isSymbolicLink != true && dstVals?.isSymbolicLink != true
                 let choice: TransferConflictChoice
                 if mode == .copy && sameParentAndName {
                     choice = .keepBoth
+                } else if bothFolders && mergeAllFolders {
+                    choice = .merge
                 } else if let remembered = applyAllChoice {
                     choice = remembered
                 } else {
-                    let srcVals = try? src.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
-                    let dstVals = try? target.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
                     let isDir = (srcVals?.isDirectory == true) || (dstVals?.isDirectory == true)
                     let prompt = TransferConflictPrompt(
                         id: UUID(),
@@ -282,11 +299,12 @@ public enum TransferQueueEngine {
                         sourceURL: src,
                         destURL: target,
                         isDirectory: isDir,
+                        canMerge: bothFolders,
                         sourceSize: UInt64(max(0, srcVals?.fileSize ?? 0)),
                         destSize: UInt64(max(0, dstVals?.fileSize ?? 0)),
                         sourceModified: srcVals?.contentModificationDate,
                         destModified: dstVals?.contentModificationDate,
-                        remainingCount: max(0, sources.count - idx - 1)
+                        remainingCount: max(0, queue.count - queueIndex)
                     )
                     let decision = await controller.waitForConflictDecision {
                         onConflict(prompt)
@@ -294,7 +312,8 @@ public enum TransferQueueEngine {
                     if controller.isCancelled { break }
                     choice = decision.choice
                     if decision.applyToAll {
-                        applyAllChoice = choice
+                        // "Merge all" applies to folders only; clashing files inside are still asked.
+                        if choice == .merge { mergeAllFolders = true } else { applyAllChoice = choice }
                     }
                 }
 
@@ -307,11 +326,22 @@ public enum TransferQueueEngine {
                 case .replace:
                     // ECC: Never remove `target` up front; stage copy and atomically swap after 100% success.
                     replacingExisting = true
+                case .merge:
+                    guard bothFolders,
+                          let children = try? fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil) else {
+                        lastError = "Cannot merge '\(src.lastPathComponent)'."
+                        skippedTop += 1
+                        continue
+                    }
+                    queue.insert(contentsOf: children.map { (src: $0, destDir: target) }, at: queueIndex)
+                    if mode == .cut { mergedSourceDirs.append(src) }
+                    completedTop += 1
+                    continue
                 }
             }
 
             // Fast atomic move when on the exact same volume
-            if mode == .cut && Self.isSameVolume(src, stdDest) {
+            if mode == .cut && Self.isSameVolume(src, itemDestDir) {
                 do {
                     if replacingExisting {
                         _ = try fm.replaceItemAt(target, withItemAt: src)
@@ -332,7 +362,7 @@ public enum TransferQueueEngine {
 
             // Determine write destination: hidden sibling staging path when replacing an existing item
             let writeDest: URL = replacingExisting
-                ? stdDest.appendingPathComponent(".macexplorer-tmp-\(UUID().uuidString)-\(target.lastPathComponent)")
+                ? itemDestDir.appendingPathComponent(".macexplorer-tmp-\(UUID().uuidString)-\(target.lastPathComponent)")
                 : target
 
             do {
@@ -380,6 +410,13 @@ public enum TransferQueueEngine {
             } catch {
                 lastError = error.localizedDescription
                 try? fm.removeItem(at: writeDest)
+            }
+        }
+
+        // Move + Merge: drop source folders the merge left empty (deepest first); never touch non-empty ones.
+        for dir in mergedSourceDirs.reversed() {
+            if let rest = try? fm.contentsOfDirectory(atPath: dir.path), rest.isEmpty {
+                try? fm.removeItem(at: dir)
             }
         }
 
@@ -431,6 +468,7 @@ public enum TransferQueueEngine {
                 )
                 if !ok { return false }
             }
+            _ = copyfile(src.path, dst.path, nil, copyfile_flags_t(COPYFILE_METADATA))
             return true
         }
 
@@ -468,14 +506,21 @@ public enum TransferQueueEngine {
                 try? fm.removeItem(at: dst)
                 return false
             }
-            let chunk = try srcHandle.read(upToCount: chunkSize) ?? Data()
-            if chunk.isEmpty { break }
-            try dstHandle.write(contentsOf: chunk)
-            onBytes(UInt64(chunk.count), name)
+            // Drain the autoreleased NSData of each chunk; without this, RSS grows by the full file size.
+            let chunkCount: Int = try autoreleasepool {
+                let chunk = try srcHandle.read(upToCount: chunkSize) ?? Data()
+                if !chunk.isEmpty { try dstHandle.write(contentsOf: chunk) }
+                return chunk.count
+            }
+            if chunkCount == 0 { break }
+            onBytes(UInt64(chunkCount), name)
         }
 
         // Flush buffers to disk before verifying
         try dstHandle.synchronize()
+
+        // Preserve xattrs (Finder tags, quarantine) and ACLs; a cross-volume Move deletes the source afterwards.
+        _ = copyfile(src.path, dst.path, nil, copyfile_flags_t(COPYFILE_METADATA))
 
         if let attrs = try? fm.attributesOfItem(atPath: src.path) {
             var keep: [FileAttributeKey: Any] = [:]

@@ -1317,7 +1317,7 @@ public final class ExplorerViewModel: ObservableObject {
                 let item = await PhotoLibraryEngine.shared.loadVideoPlayerItem(for: assetID, onProgress: reportProgress)
                 let poster = await PhotoLibraryEngine.shared.loadFullImage(for: assetID, maxDimension: 1200)
                 guard !Task.isCancelled else { return }
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     guard let self, self.selectedPhotoAsset?.id == assetID else { return }
                     self.selectedPhotoPlayerItem = item
                     if let poster { self.selectedPhotoFullImage = poster }
@@ -1327,7 +1327,7 @@ public final class ExplorerViewModel: ObservableObject {
             } else {
                 let full = await PhotoLibraryEngine.shared.loadFullImage(for: assetID, maxDimension: 2200, onProgress: reportProgress)
                 guard !Task.isCancelled else { return }
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     guard let self, self.selectedPhotoAsset?.id == assetID else { return }
                     if let full { self.selectedPhotoFullImage = full }
                     self.selectedPhotoLoading = false
@@ -1446,14 +1446,14 @@ public final class ExplorerViewModel: ObservableObject {
         let name = url.lastPathComponent
         Task.detached(priority: .userInitiated) { [weak self] in
             if let img = NSImage(contentsOf: url) {
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     let pb = NSPasteboard.general
                     pb.clearContents()
                     pb.writeObjects([img])
                     self?.showToast("Copied image \(name) to clipboard")
                 }
             } else {
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     self?.showToast("Could not decode image \(name)", isError: true)
                 }
             }
@@ -1622,8 +1622,9 @@ public final class ExplorerViewModel: ObservableObject {
         let controller = TransferJobController()
         transferControllers[jobID] = controller
         let stdDest = destDir.standardizedFileURL
+        weak let weakSelf = self
 
-        Task.detached(priority: .userInitiated) { [weak self] in
+        Task.detached(priority: .userInitiated) {
             let summary = await TransferQueueEngine.execute(
                 jobID: jobID,
                 mode: mode,
@@ -1631,8 +1632,8 @@ public final class ExplorerViewModel: ObservableObject {
                 destDir: stdDest,
                 controller: controller,
                 onProgress: { updatedState in
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.transferControllers[jobID] != nil else { return }
+                    DispatchQueue.main.async {
+                        guard let self = weakSelf, self.transferControllers[jobID] != nil else { return }
                         if let idx = self.transferJobs.firstIndex(where: { $0.id == jobID }) {
                             self.transferJobs[idx] = updatedState
                         } else if !updatedState.isFinished {
@@ -1641,8 +1642,8 @@ public final class ExplorerViewModel: ObservableObject {
                     }
                 },
                 onConflict: { prompt in
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.transferControllers[jobID] != nil else { return }
+                    DispatchQueue.main.async {
+                        guard let self = weakSelf, self.transferControllers[jobID] != nil else { return }
                         if self.activeTransferConflict == nil {
                             self.activeTransferConflict = prompt
                         } else {
@@ -1652,8 +1653,8 @@ public final class ExplorerViewModel: ObservableObject {
                 }
             )
 
-            await MainActor.run { [weak self] in
-                guard let self else { return }
+            await MainActor.run {
+                guard let self = weakSelf else { return }
                 self.transferControllers.removeValue(forKey: jobID)
                 self.transferJobs.removeAll { $0.id == jobID }
                 self.pendingTransferConflicts.removeAll { $0.jobID == jobID }
@@ -2432,7 +2433,13 @@ public final class ExplorerViewModel: ObservableObject {
             searchTask = Task.detached(priority: .userInitiated) {
                 try? await Task.sleep(nanoseconds: 120_000_000)
                 guard !Task.isCancelled else { return }
-                let (results, elapsed) = SearchIndexer.searchInDirectory(dir, query: trimmed, limit: 1000)
+                // Stop the Rust walk as soon as a newer keystroke cancels this task.
+                let token = RustCancelToken()
+                let (results, elapsed) = await withTaskCancellationHandler {
+                    SearchIndexer.searchInDirectory(dir, query: trimmed, limit: 1000, cancelToken: token)
+                } onCancel: {
+                    token.cancel()
+                }
                 guard !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
                     guard let self, self.searchQuery == query, self.searchMode == .currentFolder else { return }

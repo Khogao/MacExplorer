@@ -11,7 +11,10 @@ void explorer_core_free_string(char *ptr);
 char *explorer_core_scan_storage(const char *root_path);
 char *explorer_core_find_duplicates(const char *root_path, uint64_t min_bytes, uint32_t max_groups);
 char *explorer_core_content_search(const char *root_path, const char *query, uint32_t max_hits);
-char *explorer_core_search_dir(const char *root_path, const char *tokens, const char *exts_csv, uint32_t max_results);
+void *explorer_core_cancel_token_new(void);
+void explorer_core_cancel_token_cancel(void *token);
+void explorer_core_cancel_token_free(void *token);
+char *explorer_core_search_dir(const char *root_path, const char *tokens, const char *exts_csv, uint32_t max_results, const void *cancel_token);
 char *explorer_core_extract_clean(const char *archive_path, const char *dest_dir);
 
 #ifdef __cplusplus
