@@ -1116,6 +1116,24 @@ public final class ExplorerViewModel: ObservableObject {
         previewRotationQuarterTurns = (previewRotationQuarterTurns + 1) % 4
     }
 
+    public func copyImageFileToClipboard(_ url: URL) {
+        let name = url.lastPathComponent
+        Task.detached(priority: .userInitiated) { [weak self] in
+            if let img = NSImage(contentsOf: url) {
+                await MainActor.run {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.writeObjects([img])
+                    self?.showToast("Copied image \(name) to clipboard")
+                }
+            } else {
+                await MainActor.run {
+                    self?.showToast("Could not decode image \(name)", isError: true)
+                }
+            }
+        }
+    }
+
     // MARK: - File Operations
 
     public func openNewFolderModal() {

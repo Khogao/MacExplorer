@@ -675,7 +675,7 @@ public struct PreviewPaneView: View {
                 }
             }
 
-        case .image(_, let cgImage, let w, let h, let fileSize, let exifSummary):
+        case .image(let imgURL, let cgImage, let w, let h, let fileSize, let exifSummary):
             let rotDeg = Double(vm.previewRotationQuarterTurns) * 90.0
             let isOddRot = (vm.previewRotationQuarterTurns % 2) != 0
             VStack(spacing: 8) {
@@ -736,6 +736,20 @@ public struct PreviewPaneView: View {
                         }
                     }
                     Spacer()
+                    Button {
+                        vm.copyImageFileToClipboard(imgURL)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(p.textPrimary)
+                            .frame(width: 24, height: 22)
+                            .background(Capsule().fill(p.bgCard))
+                            .overlay(Capsule().stroke(p.border, lineWidth: 1))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Copy Image to Clipboard")
+                    .accessibilityLabel("Copy Image to Clipboard")
                     rotatePill(palette: p)
                     zoomPill(palette: p)
                 }

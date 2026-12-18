@@ -607,6 +607,9 @@ public struct FileContextMenu: View {
         Divider()
 
         Button("Copy") { vm.copySelection(paths: targets) }
+        if entry.kind == .image {
+            Button("Copy Image") { vm.copyImageFileToClipboard(entry.path) }
+        }
         Button("Cut") { vm.cutSelection(paths: targets) }
         if vm.clipboard != nil {
             Button("Paste Here") { vm.pasteHere() }
@@ -650,6 +653,11 @@ public struct EmptyCanvasContextMenu: View {
     }
 }
 
+private final class DiskThumbBox: ObservableObject {
+    @Published var image: NSImage? = nil
+    var loadedPath: String = ""
+}
+
 @MainActor
 private struct GridItemCardView: View {
     @ObservedObject var vm: ExplorerViewModel
@@ -660,15 +668,41 @@ private struct GridItemCardView: View {
     let palette: Palette
 
     @FocusState private var renameFocused: Bool
+    @StateObject private var thumb = DiskThumbBox()
 
     var body: some View {
         let isRenaming = (vm.renameState?.target == entry.path)
+        let supportsThumb = !entry.isDir && DiskThumbnailCache.supportsThumbnail(extLower: entry.extensionLower)
+        let isVideoThumb = entry.kind == .video && supportsThumb
         VStack(spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                Image(systemName: entry.kind.sfSymbol)
-                    .font(.system(size: 32, weight: .light))
-                    .foregroundStyle(palette.color(for: entry.kind))
-                    .frame(width: 54, height: 48)
+                if let img = thumb.image {
+                    ZStack(alignment: .bottomTrailing) {
+                        Image(nsImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 96, height: 76)
+                            .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                                    .stroke(palette.border.opacity(0.6), lineWidth: 1)
+                            )
+                        if isVideoThumb {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(.white)
+                                .padding(4)
+                                .background(Circle().fill(Color.black.opacity(0.45)))
+                                .padding(4)
+                        }
+                    }
+                    .frame(height: 76)
+                } else {
+                    Image(systemName: entry.kind.sfSymbol)
+                        .font(.system(size: 32, weight: .light))
+                        .foregroundStyle(palette.color(for: entry.kind))
+                        .frame(width: 96, height: 76)
+                }
                 if let tag {
                     Circle()
                         .fill(tag.color)
@@ -735,6 +769,20 @@ private struct GridItemCardView: View {
             guard entry.isDir else { return false }
             vm.dropMove(urls: urls, into: entry.path)
             return true
+        }
+        .task(id: entry.path) {
+            guard supportsThumb else { return }
+            if thumb.loadedPath == entry.path.path, thumb.image != nil { return }
+            if let hit = DiskThumbnailCache.shared.cached(for: entry.path) {
+                thumb.loadedPath = entry.path.path
+                thumb.image = hit
+                return
+            }
+            let img = await DiskThumbnailCache.shared.loadThumbnail(for: entry.path)
+            if !Task.isCancelled, let img {
+                thumb.loadedPath = entry.path.path
+                thumb.image = img
+            }
         }
     }
 }
