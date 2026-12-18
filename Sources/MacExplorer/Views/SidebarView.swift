@@ -364,7 +364,7 @@ public struct SidebarView: View {
 
                     ForEach(vm.linuxPartitions) { part in
                         Button {
-                            vm.mountLinuxPartition(part)
+                            vm.requestMountLinuxPartition(part)
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "externaldrive.badge.plus")
@@ -386,7 +386,7 @@ public struct SidebarView: View {
                             .padding(.vertical, 5)
                         }
                         .buttonStyle(.plain)
-                        .help("Mount \(part.deviceNode) (\(part.sizeLabel)) via anylinuxfs")
+                        .help("Mount \(part.deviceNode) (\(part.sizeLabel)) via anylinuxfs — asks before running")
                         .accessibilityLabel("Mount Linux partition \(part.name)")
                     }
                 }

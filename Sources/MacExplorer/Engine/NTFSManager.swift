@@ -72,6 +72,81 @@ public struct ExternalLinuxPartition: Identifiable, Hashable, Sendable {
     public let deviceNode: String
     public let sizeLabel: String
     public let name: String
+    public var sizeBytes: UInt64 = 0
+}
+
+/// Linux volumes seen through `anylinuxfs`, which serves a partition from a microVM over NFS
+/// (`disk5s3.local:/mnt/fedora`) so macOS reports it as a non-local network share.
+public enum LinuxVolumeInfo {
+    /// Partitions smaller than this are hidden from the sidebar: Linux `/boot` (Fedora ~1–2 GB) and similar system parts.
+    public static let minListedPartitionBytes: UInt64 = 4 * 1_000_000_000
+
+    /// `/dev/diskNsM` behind an anylinuxfs NFS mount (`diskNsM.local:/…`), else `nil`.
+    public static func anylinuxfsSourceDevice(mountedFrom: String) -> String? {
+        guard let match = mountedFrom.range(of: #"^disk[0-9]+s[0-9]+(?=\.local:/)"#, options: .regularExpression) else {
+            return nil
+        }
+        return "/dev/" + mountedFrom[match]
+    }
+
+    /// NFS served from this Mac itself (anylinuxfs microVM or a loopback export), not from another computer.
+    public static func isLocalLinuxNFS(mountedFrom: String, fsType: String?) -> Bool {
+        guard fsType?.lowercased() == "nfs" else { return false }
+        if anylinuxfsSourceDevice(mountedFrom: mountedFrom) != nil { return true }
+        let host = mountedFrom.split(separator: ":", maxSplits: 1).first.map(String.init)?.lowercased() ?? ""
+        return host == "localhost" || host == "127.0.0.1" || host == "::1"
+    }
+
+    /// `anylinuxfs status` lines (`/dev/disk5s3 on /Volumes/fedora (btrfs, mounted by phile) VM[…]`) → mount path : fs type.
+    public static func parseAnylinuxfsStatus(_ text: String) -> [String: String] {
+        var out: [String: String] = [:]
+        for line in text.components(separatedBy: .newlines) {
+            // The fs-type group is the last " (" before ") VM[" (or the line end), so names like "Data (2)" stay whole.
+            let body = line.range(of: ") VM[").map { line[..<$0.upperBound] } ?? line[...]
+            guard let on = body.range(of: " on "),
+                  let open = body.range(of: " (", options: .backwards, range: on.upperBound..<body.endIndex),
+                  let close = body[open.upperBound...].firstIndex(where: { $0 == "," || $0 == ")" }) else { continue }
+            let mountPath = String(line[on.upperBound..<open.lowerBound])
+            out[URL(fileURLWithPath: mountPath).standardizedFileURL.path] = String(line[open.upperBound..<close])
+        }
+        return out
+    }
+
+    /// Sidebar badge for a Linux file system type; `nil` for NTFS (handled by the NTFS badge).
+    public static func badge(fsType: String?) -> String? {
+        let t = (fsType ?? "").lowercased()
+        if t.hasPrefix("ntfs") { return nil }
+        if t == "btrfs" { return "Btrfs" }
+        if t == "ext4" || t == "ext3" || t == "ext2" { return t }
+        if t == "xfs" { return "XFS" }
+        if t == "f2fs" { return "F2FS" }
+        return "Linux"
+    }
+
+    /// Linux partitions from `diskutil list -plist external` (swap excluded).
+    public static func parsePartitions(plist data: Data) -> [ExternalLinuxPartition] {
+        guard let root = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let disks = root["AllDisksAndPartitions"] as? [[String: Any]] else { return [] }
+        var found: [ExternalLinuxPartition] = []
+        for disk in disks {
+            for part in disk["Partitions"] as? [[String: Any]] ?? [] {
+                let content = part["Content"] as? String ?? ""
+                guard content.localizedCaseInsensitiveContains("Linux"), !content.localizedCaseInsensitiveContains("swap"),
+                      let ident = part["DeviceIdentifier"] as? String else { continue }
+                let node = "/dev/\(ident)"
+                guard NTFSManager.isValidBSDDeviceNode(node) else { continue }
+                let bytes = (part["Size"] as? NSNumber)?.uint64Value ?? 0
+                let size = ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
+                found.append(ExternalLinuxPartition(deviceNode: node, sizeLabel: size, name: "Linux · \(size) (\(ident))", sizeBytes: bytes))
+            }
+        }
+        return found
+    }
+
+    /// Hides partitions already mounted (natively or via anylinuxfs) and small boot/system partitions.
+    public static func visiblePartitions(_ all: [ExternalLinuxPartition], mountedDevices: Set<String>) -> [ExternalLinuxPartition] {
+        all.filter { !mountedDevices.contains($0.deviceNode) && $0.sizeBytes >= minListedPartitionBytes }
+    }
 }
 
 /// Pure user-space NTFS volume detector, remount helper (prioritizing `anylinuxfs` Linux `ntfs3`,
@@ -231,7 +306,7 @@ public actor NTFSManager {
     /// Safely flushes and ejects an external/NTFS volume (handles both standard disks and anylinuxfs mounts).
     public func ejectVolume(drive: DriveInfo) async throws {
         let status = detectDriverStatus()
-        if drive.isNetwork, let anylinuxfs = status.anylinuxfsPath {
+        if drive.isNetwork || drive.linuxSourceDevice != nil, let anylinuxfs = status.anylinuxfsPath {
             let (code, _) = try runProcess(executable: "/sbin/umount", arguments: [drive.root.path])
             if code == 0 { return }
             _ = try? runProcess(executable: anylinuxfs, arguments: ["stop"])
@@ -252,39 +327,29 @@ public actor NTFSManager {
         }
     }
 
-    /// Read-only scan for plugged-in unmounted external Linux partitions (`ext4` / `Btrfs` / `XFS`).
-    public func listUnmountedLinuxPartitions() -> [ExternalLinuxPartition] {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-        proc.arguments = ["list", "external"]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            guard proc.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else {
-                return []
-            }
-            var found: [ExternalLinuxPartition] = []
-            for line in text.components(separatedBy: .newlines) {
-                guard line.contains("Linux Filesystem") || line.contains("Linux") else { continue }
-                let parts = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-                guard let devShort = parts.last, devShort.hasPrefix("disk") else { continue }
-                let devNode = "/dev/\(devShort)"
-                guard Self.isValidBSDDeviceNode(devNode) else { continue }
-                let sizeLabel = parts.count >= 3 ? "\(parts[parts.count - 3]) \(parts[parts.count - 2])" : ""
-                found.append(ExternalLinuxPartition(deviceNode: devNode, sizeLabel: sizeLabel, name: "Linux (\(devShort))"))
-            }
-            return found
-        } catch {
+    /// Read-only scan for plugged-in external Linux partitions (`ext4` / `Btrfs` / `XFS`) that are not mounted yet
+    /// and are large enough to be data partitions. `mountedDevices`: device nodes behind the current volumes.
+    public func listUnmountedLinuxPartitions(mountedDevices: Set<String>) -> [ExternalLinuxPartition] {
+        guard let data = try? runProcessOutput(executable: "/usr/sbin/diskutil", arguments: ["list", "-plist", "external"]) else {
             return []
         }
+        return LinuxVolumeInfo.visiblePartitions(LinuxVolumeInfo.parsePartitions(plist: data), mountedDevices: mountedDevices)
+    }
+
+    /// Mount path → Linux fs type for volumes served by `anylinuxfs` (empty when it is not installed or idle).
+    public func anylinuxfsMountTypes() -> [String: String] {
+        guard let anylinuxfs = detectDriverStatus().anylinuxfsPath,
+              let data = try? runProcessOutput(executable: anylinuxfs, arguments: ["status"]) else { return [:] }
+        return LinuxVolumeInfo.parseAnylinuxfsStatus(String(decoding: data, as: UTF8.self))
+    }
+
+    /// Shown to the user before mounting, and exactly what runs (with administrator rights).
+    public nonisolated static func linuxMountCommand(anylinuxfsPath: String, deviceNode: String, readOnly: Bool) -> String {
+        readOnly ? "\(anylinuxfsPath) mount -o ro \(deviceNode)" : "\(anylinuxfsPath) mount \(deviceNode)"
     }
 
     /// Mounts a Linux partition (`ext4`/`Btrfs`/`XFS`) safely via `anylinuxfs` (zero raw block writes from app).
-    public func mountLinuxPartition(_ partition: ExternalLinuxPartition) async throws -> URL {
+    public func mountLinuxPartition(_ partition: ExternalLinuxPartition, readOnly: Bool) async throws -> URL {
         let status = detectDriverStatus()
         guard let anylinuxfs = status.anylinuxfsPath else {
             throw "Install anylinuxfs to mount Linux partitions (\(status.installCommand))"
@@ -292,7 +357,8 @@ public actor NTFSManager {
         guard Self.isValidBSDDeviceNode(partition.deviceNode) else {
             throw "Invalid BSD device node '\(partition.deviceNode)'."
         }
-        let sh = "/usr/bin/nohup '\(anylinuxfs)' '\(partition.deviceNode)' >/dev/null 2>&1 </dev/null & sleep 2"
+        let roFlag = readOnly ? " -o ro" : ""
+        let sh = "/usr/bin/nohup '\(anylinuxfs)' mount\(roFlag) '\(partition.deviceNode)' >/dev/null 2>&1 </dev/null & sleep 2"
         let escaped = sh.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         let script = "do shell script \"\(escaped)\" with administrator privileges"
         let (code, stderr) = try runProcess(executable: "/usr/bin/osascript", arguments: ["-e", script])
@@ -300,6 +366,21 @@ public actor NTFSManager {
             throw stderr.localizedCaseInsensitiveContains("User canceled") ? "Cancelled by user." : "Mount failed: \(stderr)"
         }
         return URL(fileURLWithPath: "/Volumes").standardizedFileURL
+    }
+
+    /// Stdout of a short read-only command; throws on a non-zero exit.
+    private func runProcessOutput(executable: String, arguments: [String]) throws -> Data {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = arguments
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        try proc.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { throw "\(executable) exited \(proc.terminationStatus)" }
+        return data
     }
 
     private func runProcess(executable: String, arguments: [String]) throws -> (Int32, String) {
