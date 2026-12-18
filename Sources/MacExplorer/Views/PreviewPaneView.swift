@@ -239,8 +239,13 @@ public struct PreviewPaneView: View {
                 .padding(.vertical, 6)
                 .background(p.bgCard.opacity(0.6))
 
-                NativePDFPreviewView(url: url, zoomFactor: vm.previewImageZoom, fitToken: vm.previewFitToken)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                NativePDFPreviewView(
+                    url: url,
+                    zoomFactor: vm.previewImageZoom,
+                    autoFit: vm.previewAutoFit,
+                    fitToken: vm.previewFitToken
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
         case .media(let url, let isVideo, let fileSize, let meta):
@@ -568,17 +573,40 @@ public struct PreviewPaneView: View {
 
         case .image(_, let cgImage, let w, let h, let fileSize, let exifSummary):
             VStack(spacing: 8) {
-                ScrollView([.horizontal, .vertical]) {
-                    Image(decorative: cgImage, scale: 1.0)
-                        .resizable()
-                        .scaledToFit()
-                        .scaleEffect(vm.previewImageZoom)
-                        .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
-                                .stroke(p.imageOutline, lineWidth: 1)
-                        )
-                        .padding(12)
+                GeometryReader { geo in
+                    let availW = max(40, geo.size.width - 24)
+                    let availH = max(40, geo.size.height - 24)
+                    let imgW = max(1, CGFloat(w))
+                    let imgH = max(1, CGFloat(h))
+                    let fitScale = min(availW / imgW, availH / imgH)
+                    let targetW = imgW * fitScale * vm.previewImageZoom
+                    let targetH = imgH * fitScale * vm.previewImageZoom
+
+                    if vm.previewAutoFit {
+                        Image(decorative: cgImage, scale: 1.0)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                                    .stroke(p.imageOutline, lineWidth: 1)
+                            )
+                            .padding(12)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                    } else {
+                        ScrollView([.horizontal, .vertical]) {
+                            Image(decorative: cgImage, scale: 1.0)
+                                .resizable()
+                                .frame(width: targetW, height: targetH)
+                                .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                                        .stroke(p.imageOutline, lineWidth: 1)
+                                )
+                                .padding(12)
+                                .frame(minWidth: geo.size.width, minHeight: geo.size.height)
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -798,13 +826,14 @@ public struct PreviewPaneView: View {
             Button {
                 vm.zoomFitPreview()
             } label: {
-                Text(abs(vm.previewImageZoom - 1.0) < 0.01 ? "Fit" : "\(Int((vm.previewImageZoom * 100).rounded()))%")
+                Text(vm.previewAutoFit ? "Fit" : "\(Int((vm.previewImageZoom * 100).rounded()))%")
                     .font(AppFonts.mono(10, weight: .semibold))
+                    .foregroundStyle(vm.previewAutoFit ? p.accent : p.textPrimary)
                     .frame(minWidth: 32)
             }
             .buttonStyle(.plain)
-            .help("Fit All / Reset 100% (0 or ⌘0)")
-            .accessibilityLabel("Zoom Fit All")
+            .help(vm.previewAutoFit ? "Auto Zoom-Fit active (0 or ⌘0)" : "Reset to Auto Zoom-Fit (0 or ⌘0)")
+            .accessibilityLabel("Auto Zoom Fit")
 
             Button {
                 vm.zoomInPreview()

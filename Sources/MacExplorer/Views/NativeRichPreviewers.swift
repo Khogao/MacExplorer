@@ -50,21 +50,24 @@ public struct HTMLWebPreviewView: NSViewRepresentable {
     }
 }
 
-/// Full multi-page interactive PDF reader via Apple PDFKit with Zoom In/Out/Fit support.
+/// Full multi-page interactive PDF reader via Apple PDFKit with live Auto-Fit and manual Zoom In/Out support.
 public struct NativePDFPreviewView: NSViewRepresentable {
     public let url: URL
     public let zoomFactor: CGFloat
+    public let autoFit: Bool
     public let fitToken: Int
 
-    public init(url: URL, zoomFactor: CGFloat = 1.0, fitToken: Int = 0) {
+    public init(url: URL, zoomFactor: CGFloat = 1.0, autoFit: Bool = true, fitToken: Int = 0) {
         self.url = url
         self.zoomFactor = zoomFactor
+        self.autoFit = autoFit
         self.fitToken = fitToken
     }
 
     public final class Coordinator {
         var loadedURL: URL?
         var lastZoom: CGFloat = 1.0
+        var lastAutoFit: Bool = true
         var lastFitToken: Int = 0
         var baseFitScale: CGFloat = 1.0
     }
@@ -73,7 +76,7 @@ public struct NativePDFPreviewView: NSViewRepresentable {
 
     public func makeNSView(context: Context) -> PDFView {
         let view = PDFView()
-        view.autoScales = true
+        view.autoScales = autoFit
         view.displayMode = .singlePageContinuous
         view.displaysPageBreaks = true
         view.backgroundColor = .textBackgroundColor
@@ -84,21 +87,21 @@ public struct NativePDFPreviewView: NSViewRepresentable {
     public func updateNSView(_ view: PDFView, context: Context) {
         loadIfNeeded(view, coordinator: context.coordinator)
         let coord = context.coordinator
-        if coord.lastFitToken != fitToken {
+        if autoFit {
+            if !view.autoScales || coord.lastFitToken != fitToken || !coord.lastAutoFit {
+                view.autoScales = true
+            }
+            coord.lastAutoFit = true
             coord.lastFitToken = fitToken
             coord.lastZoom = 1.0
-            view.autoScales = true
-        } else if abs(coord.lastZoom - zoomFactor) > 0.01 {
-            if abs(coord.lastZoom - 1.0) < 0.01 {
+        } else if coord.lastAutoFit || abs(coord.lastZoom - zoomFactor) > 0.01 {
+            if coord.lastAutoFit {
                 coord.baseFitScale = max(0.25, view.scaleFactor)
             }
+            coord.lastAutoFit = false
             coord.lastZoom = zoomFactor
-            if abs(zoomFactor - 1.0) < 0.01 {
-                view.autoScales = true
-            } else {
-                view.autoScales = false
-                view.scaleFactor = coord.baseFitScale * zoomFactor
-            }
+            view.autoScales = false
+            view.scaleFactor = coord.baseFitScale * zoomFactor
         }
     }
 

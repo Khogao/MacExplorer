@@ -50,8 +50,13 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var previewPayload: PreviewPayload = .none
     @Published public var previewTargetURL: URL? = nil
     @Published public var previewShowSource: Bool = false
+    @Published public var previewAutoFit: Bool = true
     @Published public var previewImageZoom: CGFloat = 1.0
     @Published public var previewFitToken: Int = 0
+    @Published public var previewPaneWidth: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: "ui.previewPaneWidth")
+        return saved >= 240 ? CGFloat(saved) : 380
+    }()
 
     // Everything-style global search overlay (Filename + In-File Content)
     @Published public var searchOverlayOpen: Bool = false
@@ -932,15 +937,29 @@ public final class ExplorerViewModel: ObservableObject {
         }
     }
 
+    public func setPreviewPaneWidth(_ width: CGFloat, maxWidth: CGFloat) {
+        let clamped = max(240, min(maxWidth, width))
+        previewPaneWidth = clamped
+        UserDefaults.standard.set(Double(clamped), forKey: "ui.previewPaneWidth")
+    }
+
+    public func resetPreviewPaneWidth() {
+        previewPaneWidth = 380
+        UserDefaults.standard.set(380.0, forKey: "ui.previewPaneWidth")
+    }
+
     public func zoomInPreview() {
+        previewAutoFit = false
         previewImageZoom = min(4.0, ((previewImageZoom + 0.25) * 100).rounded() / 100)
     }
 
     public func zoomOutPreview() {
+        previewAutoFit = false
         previewImageZoom = max(0.5, ((previewImageZoom - 0.25) * 100).rounded() / 100)
     }
 
     public func zoomFitPreview() {
+        previewAutoFit = true
         previewImageZoom = 1.0
         previewFitToken &+= 1
     }
@@ -967,6 +986,7 @@ public final class ExplorerViewModel: ObservableObject {
         if previewTargetURL == std, case .loading = previewPayload { return }
         previewTargetURL = std
         previewShowSource = false
+        previewAutoFit = true
         previewImageZoom = 1.0
         previewGen &+= 1
         let gen = previewGen
