@@ -82,6 +82,14 @@ A blazing-fast, native **macOS 27 (Swift 6 / SwiftUI / AppKit)** twin of [Rustpl
 
 ---
 
+## NTFS & External Filesystems Remark
+
+- **OS-Level Driver First (Zero Conflict):** MacExplorer intentionally **does NOT bundle or install a kernel/FSKit driver** inside the app. On macOS 27, NTFS Read/Write is best handled at the OS level via **Apple FSKit** (e.g., free open-source **[TT NTFS Native](https://github.com/dr-kbadawi/ttntfs)** ~1.5 MB, or commercial **Paragon NTFS v18+**), so *all* apps (MacExplorer, Finder, Terminal, Office, Adobe) share consistent Read/Write access under `/Volumes/`.
+- **Passive Detection & Optional Helper:** MacExplorer uses POSIX `statfs` to automatically badge volumes as `NTFS · R/W` (green) or `NTFS · RO` (amber). If an NTFS volume is already mounted Read/Write by an OS driver, MacExplorer stays completely out of the way. If mounted Read-Only, MacExplorer offers a 1-click **Enable Read/Write** helper (prioritizing `anylinuxfs` Linux kernel `ntfs3`, with fallback to `FUSE-T / macFUSE + ntfs-3g`) and **Safe Eject**.
+- **Rule of Thumb:** Never enable two competing OS-level NTFS drivers at the same time (e.g., TT NTFS Native + Paragon simultaneously). For cross-platform external drives that can be reformatted, **ExFAT** remains the fastest native zero-driver choice.
+
+---
+
 ## Build, Test & Run
 
 ```bash
