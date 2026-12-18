@@ -5,9 +5,37 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="MacExplorer"
 BUILD_DIR="$ROOT_DIR/.build/release"
 APP_BUNDLE="$ROOT_DIR/dist/${APP_NAME}.app"
+SKIP_GATES=0
+
+for arg in "$@"; do
+    case "$arg" in
+        --skip-gates) SKIP_GATES=1 ;;
+    esac
+done
+
+export PATH="$HOME/.cargo/bin:$PATH"
+
+if [ "$SKIP_GATES" -eq 0 ]; then
+    echo "==> [Gate 1/4] Running Rust Core tests (RUSTFLAGS=-D warnings)..."
+    (cd "$ROOT_DIR/rust-core" && RUSTFLAGS="-D warnings" cargo test --quiet)
+
+    echo "==> [Gate 2/4] Running Swift unit & FFI tests..."
+    (cd "$ROOT_DIR" && swift test)
+
+    QA_SCRIPT="$HOME/.gemini/config/skills/macos-qa-tester/scripts/qa_macos_app.py"
+    if [ -f "$QA_SCRIPT" ]; then
+        echo "==> [Gate 3/4] Running macOS QA Trap Scanner..."
+        python3 "$QA_SCRIPT" "$ROOT_DIR"
+    fi
+
+    ECC_SCRIPT="$HOME/.gemini/config/skills/macos27-ui-audit/scripts/audit_macos27_ui.py"
+    if [ -f "$ECC_SCRIPT" ]; then
+        echo "==> [Gate 4/4] Running macOS 27 HIG & ECC Audit..."
+        python3 "$ECC_SCRIPT" "$ROOT_DIR"
+    fi
+fi
 
 echo "==> Building shared Rust core (explorer_core — aarch64 release)..."
-export PATH="$HOME/.cargo/bin:$PATH"
 cd "$ROOT_DIR/rust-core"
 cargo build --release
 
