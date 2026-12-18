@@ -182,7 +182,7 @@ pub fn fast_dir_search(
     ];
 
     let walker = WalkDir::new(root)
-        .skip_hidden(true)
+        .skip_hidden(false)
         .follow_links(false)
         .process_read_dir(move |_depth, _path, _state, children| {
             for entry_res in children.iter_mut() {
@@ -202,9 +202,15 @@ pub fn fast_dir_search(
             }
             children.retain(|entry_res| match entry_res {
                 Ok(entry) => {
-                    if entry.file_type().is_dir() {
-                        if let Some(name) = entry.file_name().to_str() {
-                            if skip_dirs.contains(&name) {
+                    if let Some(name) = entry.file_name().to_str() {
+                        if entry.file_type().is_dir() {
+                            if name.starts_with('.') || skip_dirs.contains(&name) {
+                                return false;
+                            }
+                        } else if name.starts_with('.') {
+                            // Keep evicted iCloud placeholders (`.filename.ext.icloud`), skip all other dotfiles
+                            let is_icloud_stub = name.ends_with(".icloud") && name.len() > 8;
+                            if !is_icloud_stub {
                                 return false;
                             }
                         }
@@ -230,8 +236,13 @@ pub fn fast_dir_search(
         }
 
         let is_dir = entry.file_type().is_dir();
-        let name = entry.file_name().to_string_lossy().to_string();
-        let name_lower = name.to_lowercase();
+        let raw_name = entry.file_name().to_string_lossy().to_string();
+        let display_name = if !is_dir && raw_name.starts_with('.') && raw_name.ends_with(".icloud") && raw_name.len() > 8 {
+            raw_name[1..raw_name.len() - 7].to_string()
+        } else {
+            raw_name
+        };
+        let name_lower = display_name.to_lowercase();
 
         if !ext_set.is_empty() {
             if is_dir {
@@ -272,7 +283,7 @@ pub fn fast_dir_search(
             name_lower,
             DirSearchHit {
                 path: full_str,
-                name,
+                name: display_name,
                 is_dir,
                 file_size,
             },

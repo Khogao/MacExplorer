@@ -195,6 +195,14 @@ mod tests {
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].name, "movie_2024.mkv");
 
+        // Evicted .icloud placeholder must be matched by its real name/ext while regular dotfiles stay hidden
+        fs::write(sub.join(".vacation.mp4.icloud"), vec![0u8; 64]).unwrap();
+        fs::write(sub.join(".hidden_secret.mp4"), vec![0u8; 64]).unwrap();
+        let with_icloud = search::fast_dir_search(&dir, "", "mp4,mkv,avi", 50);
+        assert_eq!(with_icloud.len(), 3);
+        assert!(with_icloud.iter().any(|h| h.name == "vacation.mp4"));
+        assert!(!with_icloud.iter().any(|h| h.name.contains("hidden_secret")));
+
         let _ = fs::remove_dir_all(&dir);
     }
 

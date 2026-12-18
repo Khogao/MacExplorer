@@ -2430,6 +2430,8 @@ public final class ExplorerViewModel: ObservableObject {
         case .currentFolder:
             guard let dir = currentTab?.currentDir else { return }
             searchTask = Task.detached(priority: .userInitiated) {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard !Task.isCancelled else { return }
                 let (results, elapsed) = SearchIndexer.searchInDirectory(dir, query: trimmed, limit: 1000)
                 guard !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
@@ -2457,6 +2459,8 @@ public final class ExplorerViewModel: ObservableObject {
             guard let dir = currentTab?.currentDir else { return }
             let engine = contentSearch
             searchTask = Task.detached(priority: .userInitiated) {
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard !Task.isCancelled else { return }
                 let (hits, elapsed) = await engine.search(query: trimmed, in: dir, limit: 120)
                 guard !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
