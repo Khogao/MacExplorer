@@ -244,6 +244,17 @@ mod tests {
     }
 
     #[test]
+    fn test_fast_dir_search_matches_vietnamese_in_nfd_and_nfc() {
+        let dir = make_temp_dir("dirsearch-vn");
+        // "Tết" stored decomposed (e + combining circumflex + combining acute), as Finder/iCloud often do
+        fs::write(dir.join("Phim Te\u{302}\u{301}t.mp4"), b"x").unwrap();
+        fs::write(dir.join("Ảnh cưới.jpg"), b"x").unwrap();
+        assert_eq!(search::fast_dir_search(&dir, "tết", "", 50, None).len(), 1);
+        assert_eq!(search::fast_dir_search(&dir, "A\u{309}nh", "", 50, None).len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn test_fast_dir_search_honours_cancel_token() {
         let dir = make_temp_dir("dirsearch-cancel");
         fs::write(dir.join("clip.mp4"), vec![1u8; 16]).unwrap();

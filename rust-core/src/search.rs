@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DirSearchHit {
@@ -159,7 +160,7 @@ pub fn fast_dir_search(
     }
     let tokens: Vec<String> = tokens_str
         .split_whitespace()
-        .map(|t| t.to_lowercase())
+        .map(|t| t.nfc().collect::<String>().to_lowercase())
         .filter(|t| !t.is_empty())
         .collect();
     let ext_set: HashSet<String> = exts_csv
@@ -257,7 +258,8 @@ pub fn fast_dir_search(
         } else {
             raw_name
         };
-        let name_lower = display_name.to_lowercase();
+        // Compare in NFC: Finder/iCloud names are often decomposed (NFD) while typed queries are composed.
+        let name_lower = display_name.nfc().collect::<String>().to_lowercase();
 
         if !ext_set.is_empty() {
             if is_dir {
@@ -278,6 +280,8 @@ pub fn fast_dir_search(
             let rel_lower = full_str
                 .strip_prefix(&root_str)
                 .unwrap_or(&full_str)
+                .nfc()
+                .collect::<String>()
                 .to_lowercase();
             let all_ok = tokens
                 .iter()

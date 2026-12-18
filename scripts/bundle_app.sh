@@ -20,6 +20,8 @@ if [ "$SKIP_GATES" -eq 0 ]; then
     (cd "$ROOT_DIR/rust-core" && RUSTFLAGS="-D warnings" cargo test --quiet)
 
     echo "==> [Gate 2/4] Running Swift unit & FFI tests..."
+    # Swift links rust-core/target/release; rebuild it first so FFI tests never run against a stale library.
+    (cd "$ROOT_DIR/rust-core" && cargo build --release --quiet)
     (cd "$ROOT_DIR" && swift test)
 
     QA_SCRIPT="$HOME/.gemini/config/skills/macos-qa-tester/scripts/qa_macos_app.py"
