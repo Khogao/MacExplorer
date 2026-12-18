@@ -21,6 +21,7 @@ public struct TransferConflictPrompt: Identifiable, Sendable {
     public let jobID: UUID
     public let sourceURL: URL
     public let destURL: URL
+    public let isDirectory: Bool
     public let sourceSize: UInt64
     public let destSize: UInt64
     public let sourceModified: Date?
@@ -72,9 +73,12 @@ public struct TransferJobState: Identifiable, Sendable {
 }
 
 /// Thread-safe pause / cancel / conflict-resolution controller for a single transfer job.
+/// Tracks accumulated paused duration so MB/s and ETA remain accurate after resuming.
 public final class TransferJobController: @unchecked Sendable {
     private let lock = NSLock()
     private var paused = false
+    private var pauseStart: CFAbsoluteTime? = nil
+    private var accumulatedPausedSeconds: Double = 0
     private var cancelled = false
     private var conflictContinuation: CheckedContinuation<TransferConflictDecision, Never>?
 
@@ -88,9 +92,26 @@ public final class TransferJobController: @unchecked Sendable {
         lock.withLock { cancelled }
     }
 
+    public var totalPausedSeconds: Double {
+        lock.withLock {
+            var total = accumulatedPausedSeconds
+            if let ps = pauseStart {
+                total += max(0, CFAbsoluteTimeGetCurrent() - ps)
+            }
+            return total
+        }
+    }
+
     public func togglePause() -> Bool {
         lock.withLock {
             paused.toggle()
+            let now = CFAbsoluteTimeGetCurrent()
+            if paused {
+                pauseStart = now
+            } else if let ps = pauseStart {
+                accumulatedPausedSeconds += max(0, now - ps)
+                pauseStart = nil
+            }
             return paused
         }
     }
@@ -98,6 +119,10 @@ public final class TransferJobController: @unchecked Sendable {
     public func cancel() {
         let cont: CheckedContinuation<TransferConflictDecision, Never>? = lock.withLock {
             cancelled = true
+            if let ps = pauseStart {
+                accumulatedPausedSeconds += max(0, CFAbsoluteTimeGetCurrent() - ps)
+                pauseStart = nil
+            }
             paused = false
             let c = conflictContinuation
             conflictContinuation = nil
@@ -118,7 +143,8 @@ public final class TransferJobController: @unchecked Sendable {
     public func waitForConflictDecision(
         present: @escaping @Sendable () -> Void
     ) async -> TransferConflictDecision {
-        await withCheckedContinuation { cont in
+        let waitStart = CFAbsoluteTimeGetCurrent()
+        let decision = await withCheckedContinuation { cont in
             let alreadyCancelled = lock.withLock { () -> Bool in
                 if cancelled { return true }
                 conflictContinuation = cont
@@ -130,6 +156,10 @@ public final class TransferJobController: @unchecked Sendable {
                 present()
             }
         }
+        // Exclude time spent waiting for user conflict choice from MB/s speed calculation
+        let waited = max(0, CFAbsoluteTimeGetCurrent() - waitStart)
+        lock.withLock { accumulatedPausedSeconds += waited }
+        return decision
     }
 
     public func resolveConflict(_ decision: TransferConflictDecision) {
@@ -150,8 +180,10 @@ public struct TransferJobSummary: Sendable {
     public let errorMessage: String?
 }
 
-/// Streaming file transfer engine with real-time MB/s speed, ETA, Pause/Resume, Cancel,
-/// conflict resolution (Keep Both / Replace / Skip), and safe cross-volume Move verification.
+/// ECC-hardened streaming file transfer engine:
+/// - Atomic Replace via sibling staging file (never deletes original destination before copy succeeds)
+/// - Verified cross-volume Move (fsync + byte/file-count verification before removing source; isolated error handling)
+/// - Real-time MB/s & ETA excluding paused/conflict wait time
 public enum TransferQueueEngine {
 
     private static let chunkSize = 2 * 1024 * 1024 // 2 MB streaming chunks
@@ -168,7 +200,6 @@ public enum TransferQueueEngine {
         let fm = FileManager.default
         let stdDest = destDir.standardizedFileURL
 
-        // 1. Pre-scan total bytes & file count
         let (totalFiles, totalBytes) = await Task.detached(priority: .userInitiated) {
             Self.measureSources(sources)
         }.value
@@ -205,11 +236,11 @@ public enum TransferQueueEngine {
             let now = CFAbsoluteTimeGetCurrent()
             if !force && (now - lastReportTime) < 0.09 { return }
             lastReportTime = now
-            let elapsed = max(0.05, now - startTime)
+            let activeElapsed = max(0.05, (now - startTime) - controller.totalPausedSeconds)
             if let currentName { state.currentFileName = currentName }
             state.copiedBytes = copiedBytesTotal
             state.completedFiles = completedFileCount
-            state.bytesPerSecond = Double(copiedBytesTotal) / elapsed
+            state.bytesPerSecond = Double(copiedBytesTotal) / activeElapsed
             state.isPaused = controller.isPaused
             state.isCancelled = controller.isCancelled
             onProgress(state)
@@ -229,6 +260,7 @@ public enum TransferQueueEngine {
 
             var target = stdDest.appendingPathComponent(src.lastPathComponent)
             let sameParentAndName = (target.standardizedFileURL == src)
+            var replacingExisting = false
 
             if fm.fileExists(atPath: target.path) {
                 if mode == .cut && sameParentAndName {
@@ -241,13 +273,15 @@ public enum TransferQueueEngine {
                 } else if let remembered = applyAllChoice {
                     choice = remembered
                 } else {
-                    let srcVals = try? src.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-                    let dstVals = try? target.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                    let srcVals = try? src.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
+                    let dstVals = try? target.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
+                    let isDir = (srcVals?.isDirectory == true) || (dstVals?.isDirectory == true)
                     let prompt = TransferConflictPrompt(
                         id: UUID(),
                         jobID: jobID,
                         sourceURL: src,
                         destURL: target,
+                        isDirectory: isDir,
                         sourceSize: UInt64(max(0, srcVals?.fileSize ?? 0)),
                         destSize: UInt64(max(0, dstVals?.fileSize ?? 0)),
                         sourceModified: srcVals?.contentModificationDate,
@@ -271,17 +305,22 @@ public enum TransferQueueEngine {
                 case .keepBoth:
                     target = Self.uniqueDestination(for: target, fm: fm)
                 case .replace:
-                    try? fm.removeItem(at: target)
+                    // ECC: Never remove `target` up front; stage copy and atomically swap after 100% success.
+                    replacingExisting = true
                 }
             }
 
             // Fast atomic move when on the exact same volume
             if mode == .cut && Self.isSameVolume(src, stdDest) {
                 do {
-                    try fm.moveItem(at: src, to: target)
-                    let (_, bytes) = Self.measureSources([target])
+                    if replacingExisting {
+                        _ = try fm.replaceItemAt(target, withItemAt: src)
+                    } else {
+                        try fm.moveItem(at: src, to: target)
+                    }
+                    let (files, bytes) = Self.measureSources([target])
                     copiedBytesTotal &+= bytes
-                    completedFileCount += 1
+                    completedFileCount += max(1, files)
                     completedTop += 1
                     movedPairs.append((from: src, to: target))
                     emitProgress(force: true, currentName: src.lastPathComponent)
@@ -291,11 +330,15 @@ public enum TransferQueueEngine {
                 }
             }
 
-            // Streaming copy (regular file or directory tree)
+            // Determine write destination: hidden sibling staging path when replacing an existing item
+            let writeDest: URL = replacingExisting
+                ? stdDest.appendingPathComponent(".macexplorer-tmp-\(UUID().uuidString)-\(target.lastPathComponent)")
+                : target
+
             do {
                 let ok = try await Self.streamCopyTree(
                     from: src,
-                    to: target,
+                    to: writeDest,
                     controller: controller,
                     onBytes: { delta, fileName in
                         copiedBytesTotal &+= delta
@@ -307,20 +350,36 @@ public enum TransferQueueEngine {
                     }
                 )
                 if !ok || controller.isCancelled {
-                    // Clean up incomplete destination on cancel
-                    try? fm.removeItem(at: target)
+                    try? fm.removeItem(at: writeDest)
                     break
                 }
+
+                // ECC verification before swapping or removing source
+                let (srcFiles, srcBytes) = Self.measureSources([src])
+                let (dstFiles, dstBytes) = Self.measureSources([writeDest])
+                guard dstFiles == srcFiles && dstBytes == srcBytes else {
+                    try? fm.removeItem(at: writeDest)
+                    throw "Verification mismatch for '\(src.lastPathComponent)' (expected \(srcBytes) B, wrote \(dstBytes) B)."
+                }
+
+                if replacingExisting {
+                    _ = try fm.replaceItemAt(target, withItemAt: writeDest)
+                }
+
+                // For cross-volume Move: isolate source removal so a source-permission error NEVER deletes the valid copy
                 if mode == .cut {
-                    // Verified cross-volume move: only remove source after 100% copy succeeded
-                    try fm.removeItem(at: src)
-                    movedPairs.append((from: src, to: target))
+                    do {
+                        try fm.removeItem(at: src)
+                        movedPairs.append((from: src, to: target))
+                    } catch {
+                        lastError = "Copied '\(src.lastPathComponent)' safely, but could not remove original: \(error.localizedDescription)"
+                    }
                 }
                 completedTop += 1
                 emitProgress(force: true, currentName: src.lastPathComponent)
             } catch {
                 lastError = error.localizedDescription
-                try? fm.removeItem(at: target)
+                try? fm.removeItem(at: writeDest)
             }
         }
 
@@ -415,7 +474,9 @@ public enum TransferQueueEngine {
             onBytes(UInt64(chunk.count), name)
         }
 
-        // Preserve modification date & POSIX permissions best-effort
+        // Flush buffers to disk before verifying
+        try dstHandle.synchronize()
+
         if let attrs = try? fm.attributesOfItem(atPath: src.path) {
             var keep: [FileAttributeKey: Any] = [:]
             if let mod = attrs[.modificationDate] { keep[.modificationDate] = mod }

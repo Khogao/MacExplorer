@@ -129,11 +129,13 @@ public struct FolderViewPreference: Codable, Hashable, Sendable {
     public let viewModeRaw: String
     public let sortKeyRaw: String
     public let sortOrderRaw: String
+    public let updatedAt: TimeInterval?
 
-    public init(viewMode: ViewMode, sortKey: SortKey, sortOrder: SortOrder) {
+    public init(viewMode: ViewMode, sortKey: SortKey, sortOrder: SortOrder, updatedAt: TimeInterval = Date().timeIntervalSince1970) {
         self.viewModeRaw = viewMode.rawValue
         self.sortKeyRaw = sortKey.rawValue
         self.sortOrderRaw = sortOrder == .asc ? "asc" : "desc"
+        self.updatedAt = updatedAt
     }
 
     public var viewMode: ViewMode? { ViewMode(rawValue: viewModeRaw) }
@@ -239,8 +241,11 @@ public final class UserStore {
     public func setFolderPreference(_ pref: FolderViewPreference, for url: URL) {
         let key = url.standardizedFileURL.path
         folderPrefs[key] = pref
-        if folderPrefs.count > 500, let oldest = folderPrefs.keys.first(where: { $0 != key }) {
-            folderPrefs.removeValue(forKey: oldest)
+        if folderPrefs.count > 500,
+           let oldestKey = folderPrefs
+            .filter({ $0.key != key })
+            .min(by: { ($0.value.updatedAt ?? 0) < ($1.value.updatedAt ?? 0) })?.key {
+            folderPrefs.removeValue(forKey: oldestKey)
         }
         try? saveFolderPrefs()
     }

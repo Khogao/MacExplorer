@@ -153,6 +153,7 @@ public struct MainWindowView: View {
 
             if let conflict = vm.activeTransferConflict {
                 TransferConflictModalView(vm: vm, prompt: conflict)
+                    .id(conflict.id)
             }
 
             // Floating Transfer Queue HUD (bottom-right, above status bar)
@@ -165,27 +166,33 @@ public struct MainWindowView: View {
                     }
                 }
                 .padding(.trailing, 14)
-                .padding(.bottom, 34)
+                .padding(.bottom, 40)
                 .allowsHitTesting(true)
             }
 
-            // Toast notification
+            // Toast notification (shifts to bottom-leading when Transfer HUD is visible so they never collide)
             if let toast = vm.toast {
                 VStack {
                     Spacer()
-                    HStack(spacing: 8) {
-                        Image(systemName: toast.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                            .foregroundStyle(toast.isError ? p.danger : p.success)
-                        Text(toast.text)
-                            .font(AppFonts.ui(12.5, weight: .medium))
-                            .foregroundStyle(p.textPrimary)
+                    HStack {
+                        if vm.transferJobs.isEmpty { Spacer() }
+                        HStack(spacing: 8) {
+                            Image(systemName: toast.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                                .foregroundStyle(toast.isError ? p.danger : p.success)
+                            Text(toast.text)
+                                .font(AppFonts.ui(12.5, weight: .medium))
+                                .foregroundStyle(p.textPrimary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .liquidGlassCapsule(interactive: false)
+                        .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
+                        Spacer()
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .liquidGlassCapsule(interactive: false)
-                    .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
-                    .padding(.bottom, 36)
+                    .padding(.leading, vm.transferJobs.isEmpty ? 0 : 16)
+                    .padding(.bottom, 40)
                 }
+                .allowsHitTesting(false)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }

@@ -94,6 +94,7 @@ public final class ExplorerViewModel: ObservableObject {
     // Transfer Queue (streaming MB/s, Pause/Cancel, Conflict Resolution)
     @Published public var transferJobs: [TransferJobState] = []
     @Published public var activeTransferConflict: TransferConflictPrompt? = nil
+    private var pendingTransferConflicts: [TransferConflictPrompt] = []
     private var transferControllers: [UUID: TransferJobController] = [:]
 
     @Published public var previewPayload: PreviewPayload = .none
@@ -233,6 +234,7 @@ public final class ExplorerViewModel: ObservableObject {
             self.themeMode = mode
         }
         applySystemAppearance()
+        applySavedFolderPreference(for: first.currentDir, tabIndex: 0)
 
         loadDirectory(forTabID: first.id, genID: first.loadGen, url: first.currentDir)
         syncFolderTreeToCurrentDir()
@@ -1008,7 +1010,6 @@ public final class ExplorerViewModel: ObservableObject {
         guard activeTabIndex < tabs.count else { return }
         tabs[activeTabIndex].filterText = text
         tabs[activeTabIndex].rebuildView()
-        persistCurrentFolderPreference()
     }
 
     public func setSort(_ key: SortKey) {
@@ -1596,7 +1597,7 @@ public final class ExplorerViewModel: ObservableObject {
                 controller: controller,
                 onProgress: { updatedState in
                     DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
+                        guard let self, self.transferControllers[jobID] != nil else { return }
                         if let idx = self.transferJobs.firstIndex(where: { $0.id == jobID }) {
                             self.transferJobs[idx] = updatedState
                         } else if !updatedState.isFinished {
@@ -1606,7 +1607,12 @@ public final class ExplorerViewModel: ObservableObject {
                 },
                 onConflict: { prompt in
                     DispatchQueue.main.async { [weak self] in
-                        self?.activeTransferConflict = prompt
+                        guard let self, self.transferControllers[jobID] != nil else { return }
+                        if self.activeTransferConflict == nil {
+                            self.activeTransferConflict = prompt
+                        } else {
+                            self.pendingTransferConflicts.append(prompt)
+                        }
                     }
                 }
             )
@@ -1615,8 +1621,10 @@ public final class ExplorerViewModel: ObservableObject {
                 guard let self else { return }
                 self.transferControllers.removeValue(forKey: jobID)
                 self.transferJobs.removeAll { $0.id == jobID }
+                self.pendingTransferConflicts.removeAll { $0.jobID == jobID }
                 if self.activeTransferConflict?.jobID == jobID {
                     self.activeTransferConflict = nil
+                    self.dequeueNextTransferConflict()
                 }
 
                 if clearClipboardOnSuccess && summary.completedCount > 0 && !summary.wasCancelled {
@@ -1656,8 +1664,10 @@ public final class ExplorerViewModel: ObservableObject {
 
     public func cancelTransfer(jobID: UUID) {
         transferControllers[jobID]?.cancel()
+        pendingTransferConflicts.removeAll { $0.jobID == jobID }
         if activeTransferConflict?.jobID == jobID {
             activeTransferConflict = nil
+            dequeueNextTransferConflict()
         }
     }
 
@@ -1667,6 +1677,18 @@ public final class ExplorerViewModel: ObservableObject {
         transferControllers[prompt.jobID]?.resolveConflict(
             TransferConflictDecision(choice: choice, applyToAll: applyToAll)
         )
+        dequeueNextTransferConflict()
+    }
+
+    private func dequeueNextTransferConflict() {
+        guard activeTransferConflict == nil else { return }
+        while !pendingTransferConflicts.isEmpty {
+            let next = pendingTransferConflicts.removeFirst()
+            if transferControllers[next.jobID] != nil {
+                activeTransferConflict = next
+                return
+            }
+        }
     }
 
     public func dropMove(urls: [URL], into destDir: URL) {
