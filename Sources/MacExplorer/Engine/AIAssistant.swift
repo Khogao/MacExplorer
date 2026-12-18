@@ -131,6 +131,8 @@ public enum AIViewAction: Hashable, Sendable {
     case selectMatching(String)
     case previewFile(String)
     case searchFolder(String)
+    /// Phrase search over file names and document contents (Word/Excel/PowerPoint/PDF/text).
+    case searchContent(String)
 }
 
 public struct AIPlannedOp: Identifiable, Hashable, Sendable {
@@ -504,6 +506,48 @@ public actor AIAssistant {
         return try AIPlanParser.parseAndValidate(rawText: rawResponse, baseDir: baseDir, existingNames: existingNames)
     }
 
+    /// Pulls the core phrase out of a natural "find documents about X" request, keeping the user's casing.
+    /// Returns nil unless the request names documents/content (so "tìm file video" stays a filename search).
+    public nonisolated static func documentSearchTerm(_ raw: String) -> String? {
+        let quotes = CharacterSet(charactersIn: "\"'“”‘’«»")
+        var text = raw.precomposedStringWithCanonicalMapping
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "?.!")))
+
+        let commands = [
+            "tìm kiếm", "tim kiem", "tìm giúp tôi", "tìm cho tôi", "tìm giúp", "tìm", "tim", "liệt kê", "liet ke",
+            "search for", "search", "find me", "find all", "find", "look for", "show me", "list",
+        ]
+        let intent: Set<String> = [
+            "tài liệu", "tai lieu", "văn bản", "van ban", "hồ sơ", "ho so", "nội dung", "noi dung", "có nội dung",
+            "có chứa", "chứa", "nào có", "nào chứa", "có liên quan đến", "có liên quan tới", "có liên quan với", "có liên quan",
+            "liên quan đến", "liên quan tới", "liên quan với", "liên quan", "lien quan", "nói về", "đề cập đến", "đề cập",
+            "nhắc đến", "nào nhắc đến", "document", "documents", "docs", "related to", "relating to", "that mention",
+            "which mention", "mentioning", "mention", "about", "containing", "that contain", "contain",
+        ]
+        let fillers = intent.union([
+            "tất cả", "tat ca", "các", "cac", "những", "nhung", "mọi", "nào", "file", "files", "tệp", "tep",
+            "về", "đến", "tới", "của", "công ty", "cty", "tập đoàn", "doanh nghiệp", "all", "any", "company", "for", "of",
+        ]).sorted { $0.count > $1.count }
+
+        func dropLeading(_ phrases: [String]) -> String? {
+            let lower = text.lowercased()
+            for p in phrases where lower == p || lower.hasPrefix(p + " ") {
+                text = String(text.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)
+                return p
+            }
+            return nil
+        }
+
+        guard dropLeading(commands.sorted { $0.count > $1.count }) != nil else { return nil }
+        var sawIntent = false
+        while let f = dropLeading(fillers) {
+            if intent.contains(f) { sawIntent = true }
+        }
+        let term = text.trimmingCharacters(in: quotes.union(.whitespaces))
+        guard sawIntent, term.count >= 2 else { return nil }
+        return term
+    }
+
     public nonisolated func parseInstantViewAction(_ raw: String, entries: [FileEntry]) -> AIViewAction? {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty else { return nil }
@@ -524,6 +568,11 @@ public actor AIAssistant {
             if lower.contains("tên") || lower.contains("name") {
                 return .sort(.name, order)
             }
+        }
+
+        // Document search ("tìm tài liệu có liên quan công ty Hưng Long", "find documents about ...")
+        if let term = Self.documentSearchTerm(raw) {
+            return .searchContent(term)
         }
 
         // Recursive folder search commands ("find video files", "tìm phim", "list pdf", "search ...")
@@ -587,6 +636,7 @@ public actor AIAssistant {
         case .selectMatching(let term): return "Selected items matching \"\(term)\""
         case .previewFile(let name): return "Opened Preview for \"\(name)\""
         case .searchFolder(let query): return "Searching folder & subfolders for \"\(query)\""
+        case .searchContent(let query): return "Searching file names & document contents for \"\(query)\""
         }
     }
 

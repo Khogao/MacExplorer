@@ -12,8 +12,16 @@ public struct RustDuplicateGroup: Identifiable, Hashable, Codable, Sendable {
 public struct RustContentHit: Codable, Sendable {
     public let path: String
     public let file_name: String
+    /// 0 means the file name matched (no content line).
     public let line_number: Int
     public let snippet: String
+}
+
+/// Rust content search output: hits plus `.pdf`/`.doc` paths the host must extract itself.
+public struct RustContentSearchResult: Codable, Sendable {
+    public let hits: [RustContentHit]
+    public let host_extract_paths: [String]
+    public static let empty = RustContentSearchResult(hits: [], host_extract_paths: [])
 }
 
 public struct RustDirSearchHit: Codable, Sendable {
@@ -124,7 +132,7 @@ public enum RustCoreBridge {
         }
     }
 
-    public static func fastContentSearch(at rootDir: URL, query: String, maxHits: UInt32 = 120) async -> [RustContentHit] {
+    public static func fastContentSearch(at rootDir: URL, query: String, maxHits: UInt32 = 120) async -> RustContentSearchResult {
         let rootPath = rootDir.path
         return await runCancellableFFI { token in
             let json = rootPath.withCString { cRoot in
@@ -135,10 +143,10 @@ public enum RustCoreBridge {
                 }
             }
             guard let data = json.data(using: .utf8),
-                  let hits = try? JSONDecoder().decode([RustContentHit].self, from: data) else {
-                return []
+                  let result = try? JSONDecoder().decode(RustContentSearchResult.self, from: data) else {
+                return .empty
             }
-            return hits
+            return result
         }
     }
 

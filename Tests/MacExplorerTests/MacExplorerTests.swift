@@ -528,7 +528,7 @@ import Testing
     #expect(dupes.first?.paths.count == 2)
     #expect(dupes.first?.wasted_bytes == 4096)
 
-    let hits = await RustCoreBridge.fastContentSearch(at: tmp, query: "rust core bridge", maxHits: 20)
+    let hits = await RustCoreBridge.fastContentSearch(at: tmp, query: "rust core bridge", maxHits: 20).hits
     #expect(hits.count == 1)
     #expect(hits.first?.file_name == "readme.txt")
 }

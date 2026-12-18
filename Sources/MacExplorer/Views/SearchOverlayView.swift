@@ -137,7 +137,7 @@ public struct SearchOverlayView: View {
                                     ? "Search recursively in this folder & all subfolders. Try \"video files\", \"audio\", \"images\", \"pdf\", or any filename keyword. ↑↓ to navigate, Enter to jump."
                                     : vm.searchMode == .filename
                                     ? "Start typing to search across your Mac instantly (Fast Index + Spotlight). ↑↓ to navigate, Enter to jump, Esc to close."
-                                    : "Type 2+ characters to search inside text/code/markdown/json/csv/html files in the current folder (skips secrets & build dirs)."
+                                    : "Type 2+ characters to find a phrase in file names and inside text, Word, Excel, PowerPoint & PDF files in this folder and subfolders (case-insensitive; skips secrets & build dirs)."
                             )
                                 .font(AppFonts.ui(12.5))
                                 .foregroundStyle(p.textMuted)
@@ -155,7 +155,7 @@ public struct SearchOverlayView: View {
                                     ForEach(Array(vm.contentSearchResults.enumerated()), id: \.element.id) { idx, hit in
                                         let selected = idx == vm.searchSelectedIndex
                                         HStack(spacing: 10) {
-                                            Text("L\(hit.lineNumber)")
+                                            Text(hit.isNameMatch ? "Name" : "L\(hit.lineNumber)")
                                                 .font(AppFonts.mono(10.5, weight: .bold))
                                                 .foregroundStyle(p.accent)
                                                 .frame(width: 42, alignment: .leading)
@@ -164,7 +164,7 @@ public struct SearchOverlayView: View {
                                                     .font(AppFonts.ui(12.5, weight: .semibold))
                                                     .foregroundStyle(p.textPrimary)
                                                     .lineLimit(1)
-                                                Text(hit.snippet)
+                                                Text(hit.isNameMatch ? "File name matches" : hit.snippet)
                                                     .font(AppFonts.mono(10.5))
                                                     .foregroundStyle(p.textSecondary)
                                                     .lineLimit(1)

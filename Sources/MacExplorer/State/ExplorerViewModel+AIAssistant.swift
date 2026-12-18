@@ -104,6 +104,10 @@ extension ExplorerViewModel {
             searchOverlayOpen = true
             searchMode = .currentFolder
             runGlobalSearch(query)
+        case .searchContent(let query):
+            searchOverlayOpen = true
+            searchMode = .content
+            runGlobalSearch(query)
         }
     }
 

@@ -1,36 +1,33 @@
 import Foundation
-import PDFKit
+@preconcurrency import PDFKit
 
 public struct ContentSearchHit: Identifiable, Hashable, Sendable {
     public var id: String { "\(url.path):\(lineNumber)" }
     public let url: URL
     public let fileName: String
     public let relativePath: String
+    /// 1-based line/paragraph of the match; 0 when the file name (not its content) matched.
     public let lineNumber: Int
     public let snippet: String
+
+    public var isNameMatch: Bool { lineNumber == 0 }
 }
 
-/// Fast, cancellable, secret-safe in-file content search for the active folder (up to 5 levels deep).
+/// Phrase search over file names and contents of the active folder and its subfolders.
+/// The Rust core walks the tree once and reads text + `.docx`/`.xlsx`/`.pptx`; this engine then reads the
+/// `.pdf` (PDFKit) and legacy `.doc` (`textutil`) files the core handed back, on a background queue.
 public actor ContentSearchEngine {
-    private static let maxDepth = 5
-    private static let maxFileBytes = 512 * 1024
-    private static let maxRichDocBytes = 10 * 1024 * 1024
     public static let maxHits = 120
-    private static let maxFilesScanned = 4_000
+    private static let maxHitsPerFile = 3
+    private static let maxHostExtractFiles = 400
+    private static let maxExtractedChars = 2_000_000
+    private static let maxPDFPages = 300
+    private static let maxDocOutputBytes = 4 * 1024 * 1024
+    private static let docTimeout: TimeInterval = 4
+    private static let snippetChars = 160
 
-    private static let richDocExts: Set<String> = ["pdf", "docx", "xlsx"]
-
-    private static let skipDirs: Set<String> = [
-        ".git", ".build", "target", "node_modules", ".venv", "venv", "__pycache__",
-        ".ssh", ".aws", ".gnupg", ".kube", ".azure", ".Trash", "DerivedData", "Pods", ".next", "dist"
-    ]
-
-    private static let searchableExts: Set<String> = [
-        "swift", "rs", "py", "js", "jsx", "ts", "tsx", "c", "h", "cpp", "hpp", "m", "mm", "go",
-        "java", "kt", "rb", "php", "sh", "bash", "zsh", "json", "toml", "yaml", "yml", "xml",
-        "plist", "html", "htm", "css", "scss", "sql", "md", "markdown", "mdx", "txt", "log",
-        "csv", "tsv", "ini", "cfg", "conf", "pine"
-    ]
+    /// Serial: one PDF/DOC at a time keeps spinning disks (NTFS HDD) from thrashing and never touches the main thread.
+    private static let extractQueue = DispatchQueue(label: "com.khogao.MacExplorer.contentExtract", qos: .userInitiated)
 
     public init() {}
 
@@ -44,168 +41,133 @@ public actor ContentSearchEngine {
         return false
     }
 
+    /// Same canonical form as the Rust core: NFC, lowercase, whitespace runs collapsed to one space.
+    public static func normalizeForMatch(_ s: String) -> String {
+        s.precomposedStringWithCanonicalMapping.lowercased()
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+    }
+
     public func search(query: String, in rootDir: URL, limit: Int = maxHits) async -> (hits: [ContentSearchHit], elapsedMs: Int) {
         let start = CFAbsoluteTimeGetCurrent()
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2 else {
-            return ([], 0)
-        }
-
-        let tokens = trimmed.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        guard !tokens.isEmpty else { return ([], 0) }
+        let needle = Self.normalizeForMatch(query)
+        guard needle.count >= 2 else { return ([], 0) }
 
         let stdRoot = rootDir.standardizedFileURL
         let basePrefix = stdRoot.path.hasSuffix("/") ? stdRoot.path : (stdRoot.path + "/")
-
-        // Fast parallel Rust ripgrep-style text search for single-phrase queries
-        var hits: [ContentSearchHit] = []
-        hits.reserveCapacity(min(limit, 64))
-        var seenPaths = Set<String>()
-
-        if tokens.count == 1 {
-            let rustHits = await RustCoreBridge.fastContentSearch(at: stdRoot, query: trimmed, maxHits: UInt32(min(limit, 250)))
-            for rh in rustHits {
-                let u = URL(fileURLWithPath: rh.path).standardizedFileURL
-                if Self.isSensitiveFileName(rh.file_name) { continue }
-                let rel = u.path.hasPrefix(basePrefix) ? String(u.path.dropFirst(basePrefix.count)) : rh.file_name
-                hits.append(ContentSearchHit(
-                    url: u,
-                    fileName: rh.file_name,
-                    relativePath: rel,
-                    lineNumber: rh.line_number,
-                    snippet: rh.snippet
-                ))
-                seenPaths.insert(u.path)
-            }
-            if hits.count >= limit {
-                let elapsed = max(1, Int((CFAbsoluteTimeGetCurrent() - start) * 1000))
-                return (hits, elapsed)
-            }
+        func relative(_ u: URL) -> String {
+            u.path.hasPrefix(basePrefix) ? String(u.path.dropFirst(basePrefix.count)) : u.lastPathComponent
         }
 
-        let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .fileSizeKey, .nameKey]
-
-        guard let enumerator = fm.enumerator(
-            at: stdRoot,
-            includingPropertiesForKeys: keys,
-            options: [.skipsPackageDescendants]
-        ) else {
-            let elapsed = max(1, Int((CFAbsoluteTimeGetCurrent() - start) * 1000))
-            return (hits, elapsed)
+        let rust = await RustCoreBridge.fastContentSearch(at: stdRoot, query: query, maxHits: UInt32(min(max(limit, 1), 500)))
+        var hits: [ContentSearchHit] = rust.hits.compactMap { rh in
+            if Self.isSensitiveFileName(rh.file_name) { return nil }
+            let u = URL(fileURLWithPath: rh.path).standardizedFileURL
+            return ContentSearchHit(url: u, fileName: rh.file_name, relativePath: relative(u), lineNumber: rh.line_number, snippet: rh.snippet)
         }
 
-        var filesScanned = 0
-
-        while let rawURL = enumerator.nextObject() as? URL {
-            if Task.isCancelled || hits.count >= limit || filesScanned >= Self.maxFilesScanned {
-                break
-            }
-
-            let values = try? rawURL.resourceValues(forKeys: Set(keys))
-            let name = values?.name ?? rawURL.lastPathComponent
-            let isPackage = values?.isPackage ?? false
-            let isDir = (values?.isDirectory ?? false) && !isPackage
-
-            if isDir {
-                if Self.skipDirs.contains(name) || enumerator.level > Self.maxDepth {
-                    enumerator.skipDescendants()
-                }
-                continue
-            }
-
-            if Self.isSensitiveFileName(name) { continue }
-            if seenPaths.contains(rawURL.standardizedFileURL.path) { continue }
-            let ext = rawURL.pathExtension.lowercased()
-            let isRichDoc = Self.richDocExts.contains(ext)
-            guard isRichDoc || Self.searchableExts.contains(ext) else { continue }
-            let size = values?.fileSize ?? 0
-            let maxAllowed = isRichDoc ? Self.maxRichDocBytes : Self.maxFileBytes
-            guard size > 0 && size <= maxAllowed else { continue }
-
-            filesScanned += 1
-            guard let text = extractSearchableText(from: rawURL, ext: ext) else { continue }
-
-            // Fast whole-file pre-check before splitting lines
-            let lowerText = text.lowercased()
-            guard tokens.allSatisfy({ lowerText.contains($0) }) else { continue }
-
-            let stdFile = rawURL.standardizedFileURL
-            let relPath = stdFile.path.hasPrefix(basePrefix)
-                ? String(stdFile.path.dropFirst(basePrefix.count))
-                : name
-
-            let lines = text.components(separatedBy: .newlines)
-            var matchedInFile = 0
-            for (idx, line) in lines.enumerated() {
-                let lowerLine = line.lowercased()
-                if tokens.allSatisfy({ lowerLine.contains($0) }) || (tokens.count > 1 && lowerLine.contains(tokens[0])) {
-                    let snippet = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let clipped = snippet.count > 140 ? String(snippet.prefix(140)) + "…" : snippet
-                    hits.append(ContentSearchHit(
-                        url: stdFile,
-                        fileName: name,
-                        relativePath: relPath,
-                        lineNumber: idx + 1,
-                        snippet: clipped
-                    ))
-                    matchedInFile += 1
-                    if matchedInFile >= 2 || hits.count >= limit { break }
-                }
-            }
+        for path in rust.host_extract_paths.prefix(Self.maxHostExtractFiles) {
+            if Task.isCancelled || hits.count >= limit { break }
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            if Self.isSensitiveFileName(url.lastPathComponent) { continue }
+            guard let text = await Self.extractText(url) else { continue }
+            hits += Self.lineHits(in: text, needle: needle, url: url, relativePath: relative(url))
         }
 
-        let elapsed = Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded())
+        if Task.isCancelled { return ([], 0) }
+        hits.sort { a, b in
+            if a.isNameMatch != b.isNameMatch { return a.isNameMatch }
+            if a.relativePath != b.relativePath { return a.relativePath < b.relativePath }
+            return a.lineNumber < b.lineNumber
+        }
+        if hits.count > limit { hits.removeSubrange(limit...) }
+        let elapsed = max(1, Int(((CFAbsoluteTimeGetCurrent() - start) * 1000.0).rounded()))
         return (hits, elapsed)
     }
 
-    private func extractSearchableText(from url: URL, ext: String) -> String? {
-        if ext == "pdf" {
-            guard let doc = PDFDocument(url: url) else { return nil }
-            let maxPages = min(doc.pageCount, 40)
-            var out = ""
-            for i in 0..<maxPages {
-                if let pageText = doc.page(at: i)?.string {
-                    out += pageText + "\n"
-                    if out.utf8.count >= Self.maxFileBytes { break }
-                }
-            }
-            return out.isEmpty ? nil : out
+    static func lineHits(in text: String, needle: String, url: URL, relativePath: String) -> [ContentSearchHit] {
+        var out: [ContentSearchHit] = []
+        var lineNo = 0
+        text.enumerateLines { line, stop in
+            lineNo += 1
+            let norm = normalizeForMatch(line)
+            guard let r = norm.range(of: needle) else { return }
+            let display = line.precomposedStringWithCanonicalMapping
+                .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            let matchAt = norm.distance(from: norm.startIndex, to: r.lowerBound)
+            let begin = min(max(0, matchAt - snippetChars / 3), display.count)
+            var snippet = String(display.dropFirst(begin).prefix(snippetChars))
+            if begin > 0 { snippet = "…" + snippet }
+            if begin + snippetChars < display.count { snippet += "…" }
+            out.append(ContentSearchHit(url: url, fileName: url.lastPathComponent, relativePath: relativePath, lineNumber: lineNo, snippet: snippet))
+            if out.count >= maxHitsPerFile { stop = true }
         }
-
-        if ext == "docx" || ext == "xlsx" {
-            let entryPath = (ext == "docx") ? "word/document.xml" : "xl/sharedStrings.xml"
-            return extractOfficeXMLText(from: url, zipEntry: entryPath)
-        }
-
-        guard let handle = try? FileHandle(forReadingFrom: url),
-              let data = try? handle.read(upToCount: Self.maxFileBytes) else { return nil }
-        try? handle.close()
-        if data.contains(0) { return nil }
-        return String(data: data, encoding: .utf8)
+        return out
     }
 
-    private func extractOfficeXMLText(from url: URL, zipEntry: String) -> String? {
+    /// Reads `.pdf` / `.doc` text on `extractQueue` so neither the main thread nor the Swift cooperative pool blocks.
+    static func extractText(_ url: URL) async -> String? {
+        await withCheckedContinuation { continuation in
+            extractQueue.async {
+                let ext = url.pathExtension.lowercased()
+                let text: String?
+                switch ext {
+                case "pdf": text = extractPDFText(url)
+                case "doc": text = extractDocText(url)
+                default: text = nil
+                }
+                continuation.resume(returning: text)
+            }
+        }
+    }
+
+    static func extractPDFText(_ url: URL) -> String? {
+        guard let doc = PDFDocument(url: url) else { return nil }
+        var out = ""
+        for i in 0..<min(doc.pageCount, maxPDFPages) {
+            autoreleasepool {
+                if let pageText = doc.page(at: i)?.string {
+                    out += pageText + "\n"
+                }
+            }
+            if out.utf8.count >= maxExtractedChars { break }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    /// Legacy Word `.doc` via `textutil`, killed after `docTimeout` so a corrupt file cannot stall the search.
+    static func extractDocText(_ url: URL) -> String? {
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        proc.arguments = ["-p", url.path, zipEntry]
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/textutil")
+        proc.arguments = ["-convert", "txt", "-encoding", "UTF-8", "-stdout", url.path]
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-            let data = pipe.fileHandleForReading.readData(ofLength: Self.maxFileBytes)
-            if proc.isRunning { proc.terminate() }
-            proc.waitUntilExit()
-            guard !data.isEmpty, let xml = String(data: data, encoding: .utf8) else { return nil }
-            // Strip XML tags cleanly into newline-separated text runs
-            let withBreaks = xml
-                .replacingOccurrences(of: "</w:p>", with: "\n")
-                .replacingOccurrences(of: "</si>", with: "\n")
-            let stripped = withBreaks.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
-            return stripped
-        } catch {
-            return nil
+        do { try proc.run() } catch { return nil }
+
+        let box = OutputBox()
+        let done = DispatchSemaphore(value: 0)
+        let reader = pipe.fileHandleForReading
+        DispatchQueue.global(qos: .utility).async {
+            // Bounded read: returns at maxDocOutputBytes or EOF (process exit / termination).
+            box.set(reader.readData(ofLength: maxDocOutputBytes))
+            done.signal()
         }
+        if done.wait(timeout: .now() + docTimeout) == .timedOut {
+            proc.terminate()
+            _ = done.wait(timeout: .now() + 1)
+        }
+        if proc.isRunning { proc.terminate() }
+        let data = box.get()
+        guard !data.isEmpty else { return nil }
+        let text = String(decoding: data, as: UTF8.self)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
+    private final class OutputBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+        func set(_ d: Data) { lock.lock(); data = d; lock.unlock() }
+        func get() -> Data { lock.lock(); defer { lock.unlock() }; return data }
     }
 }
