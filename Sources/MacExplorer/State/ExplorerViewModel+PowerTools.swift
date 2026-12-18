@@ -230,7 +230,66 @@ extension ExplorerViewModel {
         if showSplitPane {
             let startDir = currentTab?.currentDir ?? FileManager.default.homeDirectoryForCurrentUser
             loadSecondaryDirectory(startDir)
+        } else {
+            showDualPaneDiff = false
+            dualPaneDiffOnlyChanges = false
         }
+    }
+
+    public var dualPaneDiffSummary: PowerToolsEngine.FolderDiffSummary? {
+        guard showSplitPane && showDualPaneDiff else { return nil }
+        return PowerToolsEngine.compareFolders(left: currentTab?.entries ?? [], right: secondaryEntries)
+    }
+
+    public func toggleDualPaneDiff() {
+        showDualPaneDiff.toggle()
+        if !showDualPaneDiff {
+            dualPaneDiffOnlyChanges = false
+        } else if currentTab?.currentDir.standardizedFileURL == secondaryDir.standardizedFileURL {
+            showToast("Same folder in both panes — navigate one pane to compare")
+        }
+    }
+
+    public func syncMissingToRightPane() {
+        guard let summary = dualPaneDiffSummary, let leftEntries = currentTab?.entries else { return }
+        let sources = leftEntries
+            .filter {
+                let st = summary.leftStatuses[$0.path]
+                return st == .leftOnly || st == .newerLeft
+            }
+            .map(\.path)
+        guard !sources.isEmpty else {
+            showToast("Right pane already has all newer/missing files")
+            return
+        }
+        enqueueTransfer(
+            mode: .copy,
+            sources: sources,
+            destDir: secondaryDir,
+            clearClipboardOnSuccess: false,
+            reloadSecondary: true
+        )
+    }
+
+    public func syncMissingToLeftPane() {
+        guard let summary = dualPaneDiffSummary, let leftDir = currentTab?.currentDir else { return }
+        let sources = secondaryEntries
+            .filter {
+                let st = summary.rightStatuses[$0.path]
+                return st == .rightOnly || st == .newerRight
+            }
+            .map(\.path)
+        guard !sources.isEmpty else {
+            showToast("Left pane already has all newer/missing files")
+            return
+        }
+        enqueueTransfer(
+            mode: .copy,
+            sources: sources,
+            destDir: leftDir,
+            clearClipboardOnSuccess: false,
+            reloadSecondary: false
+        )
     }
 
     public func navigateSecondary(to url: URL) {

@@ -350,6 +350,97 @@ public enum PowerToolsEngine {
         }
     }
 
+    // MARK: - 8. Dual-Pane Folder Diff
+
+    public enum FolderDiffStatus: String, Sendable, Equatable {
+        case leftOnly
+        case rightOnly
+        case newerLeft
+        case newerRight
+        case sizeDiff
+        case identical
+    }
+
+    public struct FolderDiffSummary: Sendable, Equatable {
+        public let leftStatuses: [URL: FolderDiffStatus]
+        public let rightStatuses: [URL: FolderDiffStatus]
+        public let leftOnlyCount: Int
+        public let rightOnlyCount: Int
+        public let changedCount: Int
+        public let identicalCount: Int
+    }
+
+    /// Compares two directory listings by NFC-normalized case-insensitive name, size, and modification time (2s tolerance).
+    public static func compareFolders(left: [FileEntry], right: [FileEntry]) -> FolderDiffSummary {
+        func key(_ entry: FileEntry) -> String {
+            entry.name.precomposedStringWithCanonicalMapping.lowercased()
+        }
+
+        var leftMap: [String: FileEntry] = [:]
+        leftMap.reserveCapacity(left.count)
+        for item in left { leftMap[key(item)] = item }
+
+        var rightMap: [String: FileEntry] = [:]
+        rightMap.reserveCapacity(right.count)
+        for item in right { rightMap[key(item)] = item }
+
+        var leftStatuses: [URL: FolderDiffStatus] = [:]
+        var rightStatuses: [URL: FolderDiffStatus] = [:]
+        var leftOnlyCount = 0
+        var rightOnlyCount = 0
+        var changedCount = 0
+        var identicalCount = 0
+
+        for (k, l) in leftMap {
+            guard let r = rightMap[k] else {
+                leftStatuses[l.path] = .leftOnly
+                leftOnlyCount += 1
+                continue
+            }
+            if l.isDir && r.isDir {
+                leftStatuses[l.path] = .identical
+                rightStatuses[r.path] = .identical
+                identicalCount += 1
+                continue
+            }
+            if l.isDir != r.isDir {
+                leftStatuses[l.path] = .sizeDiff
+                rightStatuses[r.path] = .sizeDiff
+                changedCount += 1
+                continue
+            }
+            let dt = (l.modified?.timeIntervalSince1970 ?? 0) - (r.modified?.timeIntervalSince1970 ?? 0)
+            if abs(dt) > 2.0 {
+                let status: FolderDiffStatus = dt > 0 ? .newerLeft : .newerRight
+                leftStatuses[l.path] = status
+                rightStatuses[r.path] = status
+                changedCount += 1
+            } else if l.size != r.size {
+                leftStatuses[l.path] = .sizeDiff
+                rightStatuses[r.path] = .sizeDiff
+                changedCount += 1
+            } else {
+                leftStatuses[l.path] = .identical
+                rightStatuses[r.path] = .identical
+                identicalCount += 1
+            }
+        }
+
+        for (k, r) in rightMap where leftMap[k] == nil {
+            rightStatuses[r.path] = .rightOnly
+            rightOnlyCount += 1
+        }
+
+        return FolderDiffSummary(
+            leftStatuses: leftStatuses,
+            rightStatuses: rightStatuses,
+            leftOnlyCount: leftOnlyCount,
+            rightOnlyCount: rightOnlyCount,
+            changedCount: changedCount,
+            identicalCount: identicalCount
+        )
+    }
+
     /// Generates a self-contained HTML5 file catalog with clickable `file://` links, folder paths,
     /// file sizes, live search filter, and automatic Light/Dark mode.
     public static func generateHTMLFileList(

@@ -522,6 +522,11 @@ private struct FileRowView: View {
                                 .fill(tag.color)
                                 .frame(width: 7, height: 7)
                         }
+                        if vm.showSplitPane, vm.showDualPaneDiff,
+                           let status = vm.dualPaneDiffSummary?.leftStatuses[entry.path],
+                           status != .identical {
+                            DualPaneDiffBadge(status: status, isLeftPane: true, palette: palette)
+                        }
                     }
                 }
             }

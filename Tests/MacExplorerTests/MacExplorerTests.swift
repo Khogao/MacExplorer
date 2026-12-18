@@ -742,3 +742,51 @@ private final class MergeResponder: @unchecked Sendable {
     #expect(md.contains("[a.txt](file:///tmp/a.txt)"))
     #expect(md.contains("[b \\[draft\\].md](file:///tmp/b%20%5Bdraft%5D.md)"))
 }
+
+@Test func dualPaneFolderDiffClassifiesMissingNewerSizeAndVietnameseNFC() throws {
+    let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+    func entry(_ name: String, dir: String, isDir: Bool = false, size: UInt64 = 100, mtime: Date = t0) -> FileEntry {
+        FileEntry(
+            name: name,
+            path: URL(fileURLWithPath: "\(dir)/\(name)"),
+            isDir: isDir,
+            size: size,
+            modified: mtime,
+            created: mtime,
+            extensionLower: isDir ? "" : (name as NSString).pathExtension.lowercased(),
+            kind: isDir ? .directory : .document,
+            isHidden: false
+        )
+    }
+
+    let left = [
+        entry("same.txt", dir: "/L", size: 50, mtime: t0),
+        entry("only-left.txt", dir: "/L", size: 10, mtime: t0),
+        entry("newer-left.txt", dir: "/L", size: 20, mtime: t0.addingTimeInterval(10)),
+        entry("newer-right.txt", dir: "/L", size: 20, mtime: t0),
+        entry("size-diff.txt", dir: "/L", size: 200, mtime: t0),
+        entry("Đà Lạt.txt".precomposedStringWithCanonicalMapping, dir: "/L", size: 80, mtime: t0),
+        entry("Sub", dir: "/L", isDir: true, size: 0, mtime: t0),
+    ]
+    let right = [
+        entry("SAME.TXT", dir: "/R", size: 50, mtime: t0.addingTimeInterval(1.5)), // within 2s tolerance
+        entry("only-right.txt", dir: "/R", size: 10, mtime: t0),
+        entry("newer-left.txt", dir: "/R", size: 20, mtime: t0),
+        entry("newer-right.txt", dir: "/R", size: 20, mtime: t0.addingTimeInterval(30)),
+        entry("size-diff.txt", dir: "/R", size: 250, mtime: t0.addingTimeInterval(0.5)),
+        entry("Đà Lạt.txt".decomposedStringWithCanonicalMapping, dir: "/R", size: 80, mtime: t0),
+        entry("Sub", dir: "/R", isDir: true, size: 0, mtime: t0),
+    ]
+
+    let diff = PowerToolsEngine.compareFolders(left: left, right: right)
+    #expect(diff.leftOnlyCount == 1)
+    #expect(diff.rightOnlyCount == 1)
+    #expect(diff.changedCount == 3)
+    #expect(diff.identicalCount == 3)
+    #expect(diff.leftStatuses[URL(fileURLWithPath: "/L/only-left.txt")] == .leftOnly)
+    #expect(diff.rightStatuses[URL(fileURLWithPath: "/R/only-right.txt")] == .rightOnly)
+    #expect(diff.leftStatuses[URL(fileURLWithPath: "/L/newer-left.txt")] == .newerLeft)
+    #expect(diff.rightStatuses[URL(fileURLWithPath: "/R/newer-right.txt")] == .newerRight)
+    #expect(diff.leftStatuses[URL(fileURLWithPath: "/L/size-diff.txt")] == .sizeDiff)
+    #expect(diff.leftStatuses[URL(fileURLWithPath: "/L/same.txt")] == .identical)
+}
