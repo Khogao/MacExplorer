@@ -113,6 +113,10 @@ public final class ExplorerViewModel: ObservableObject {
         }
         return UserDefaults.standard.bool(forKey: "ui.showFolderTree")
     }()
+    @Published public var folderTreeHeight: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: "ui.folderTreeHeight")
+        return saved >= 140 ? CGFloat(saved) : 300
+    }()
     @Published public var showTagsSection: Bool = {
         if UserDefaults.standard.object(forKey: "ui.showTagsSection") == nil {
             return false
@@ -637,6 +641,16 @@ public final class ExplorerViewModel: ObservableObject {
         if showFolderTree {
             syncFolderTreeToCurrentDir()
         }
+    }
+
+    public func setFolderTreeHeight(_ height: CGFloat) {
+        let clamped = min(max(height, 140), 680)
+        folderTreeHeight = clamped
+        UserDefaults.standard.set(Double(clamped), forKey: "ui.folderTreeHeight")
+    }
+
+    public func resetFolderTreeHeight() {
+        setFolderTreeHeight(300)
     }
 
     public func toggleTagsSection() {

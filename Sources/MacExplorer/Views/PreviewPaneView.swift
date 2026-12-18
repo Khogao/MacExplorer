@@ -604,37 +604,40 @@ public struct PreviewPaneView: View {
                     .padding(.vertical, 6)
                     .background(p.bgCard.opacity(0.6))
 
-                    ScrollView([.vertical, .horizontal]) {
-                        LazyVStack(alignment: .leading, spacing: 1) {
-                            if !headers.isEmpty {
-                                HStack(spacing: 1) {
-                                    ForEach(Array(headers.enumerated()), id: \.offset) { _, h in
-                                        Text(h)
-                                            .font(.system(size: cellFont, weight: .semibold))
-                                            .foregroundStyle(p.textPrimary)
-                                            .frame(width: colW, alignment: .leading)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 5)
-                                            .background(p.bgToolbar)
+                    GeometryReader { geo in
+                        ScrollView([.vertical, .horizontal]) {
+                            LazyVStack(alignment: .leading, spacing: 1) {
+                                if !headers.isEmpty {
+                                    HStack(spacing: 1) {
+                                        ForEach(Array(headers.enumerated()), id: \.offset) { _, h in
+                                            Text(h)
+                                                .font(.system(size: cellFont, weight: .semibold))
+                                                .foregroundStyle(p.textPrimary)
+                                                .frame(width: colW, alignment: .leading)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 5)
+                                                .background(p.bgToolbar)
+                                        }
+                                    }
+                                }
+                                ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, cols in
+                                    HStack(spacing: 1) {
+                                        ForEach(0..<max(headers.count, cols.count), id: \.self) { cIdx in
+                                            Text(cIdx < cols.count ? cols[cIdx] : "")
+                                                .font(.system(size: cellFont, design: .monospaced))
+                                                .foregroundStyle(p.textSecondary)
+                                                .lineLimit(1)
+                                                .frame(width: colW, alignment: .leading)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 4)
+                                                .background(rIdx % 2 == 0 ? p.bgCanvas : p.bgCard.opacity(0.4))
+                                        }
                                     }
                                 }
                             }
-                            ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, cols in
-                                HStack(spacing: 1) {
-                                    ForEach(0..<max(headers.count, cols.count), id: \.self) { cIdx in
-                                        Text(cIdx < cols.count ? cols[cIdx] : "")
-                                            .font(.system(size: cellFont, design: .monospaced))
-                                            .foregroundStyle(p.textSecondary)
-                                            .lineLimit(1)
-                                            .frame(width: colW, alignment: .leading)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(rIdx % 2 == 0 ? p.bgCanvas : p.bgCard.opacity(0.4))
-                                    }
-                                }
-                            }
+                            .padding(8)
+                            .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .topLeading)
                         }
-                        .padding(8)
                     }
                 }
             }
@@ -976,7 +979,7 @@ public struct PreviewPaneView: View {
                             }
                         }
                         .padding(10)
-                        .frame(minWidth: geo.size.width, alignment: .leading)
+                        .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .topLeading)
                     }
                 }
             }
@@ -1228,24 +1231,45 @@ public struct PreviewPaneView: View {
             .background(p.bgCard.opacity(0.6))
 
             let scaledCodeSize = max(9.0, min(22.0, 11.5 * vm.previewImageZoom))
+            let gutterW = max(36.0, ceil(scaledCodeSize * 3.2))
+            let visibleLines = Array(lines.prefix(2000).enumerated())
             GeometryReader { geo in
                 ScrollView([.vertical, .horizontal]) {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(lines.prefix(2000).enumerated()), id: \.offset) { idx, line in
-                            HStack(alignment: .top, spacing: 10) {
-                                Text("\(idx + 1)")
-                                    .font(Font.system(size: scaledCodeSize, design: .monospaced).monospacedDigit())
-                                    .foregroundStyle(p.textMuted.opacity(0.55))
-                                    .frame(width: 38, alignment: .trailing)
-                                Text(SyntaxHighlighter.highlight(line: line, palette: p))
-                                    .font(Font.system(size: scaledCodeSize, design: .monospaced))
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .textSelection(.enabled)
+                    Group {
+                        if visibleLines.count <= 400 {
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(visibleLines, id: \.offset) { idx, line in
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Text("\(idx + 1)")
+                                            .font(Font.system(size: scaledCodeSize, design: .monospaced).monospacedDigit())
+                                            .foregroundStyle(p.textMuted.opacity(0.55))
+                                            .frame(width: gutterW, alignment: .trailing)
+                                        Text(SyntaxHighlighter.highlight(line: line, palette: p))
+                                            .font(Font.system(size: scaledCodeSize, design: .monospaced))
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                            }
+                        } else {
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                ForEach(visibleLines, id: \.offset) { idx, line in
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Text("\(idx + 1)")
+                                            .font(Font.system(size: scaledCodeSize, design: .monospaced).monospacedDigit())
+                                            .foregroundStyle(p.textMuted.opacity(0.55))
+                                            .frame(width: gutterW, alignment: .trailing)
+                                        Text(SyntaxHighlighter.highlight(line: line, palette: p))
+                                            .font(Font.system(size: scaledCodeSize, design: .monospaced))
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .textSelection(.enabled)
+                                    }
+                                }
                             }
                         }
                     }
                     .padding(10)
-                    .frame(minWidth: geo.size.width, alignment: .leading)
+                    .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .topLeading)
                 }
             }
         }

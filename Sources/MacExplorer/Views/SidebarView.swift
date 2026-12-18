@@ -109,18 +109,53 @@ public struct SidebarView: View {
 
                     if vm.showFolderTree {
                         let nodes = vm.visibleFolderTreeNodes()
-                        ScrollView(.vertical, showsIndicators: true) {
-                            LazyVStack(alignment: .leading, spacing: 1) {
-                                ForEach(nodes) { node in
-                                    folderTreeRow(
-                                        node: node,
-                                        suppressPrimaryHighlight: inPhotosLibrary || vm.activeTagView != nil || matchedShortcut,
-                                        palette: p
-                                    )
+                        let activeTreeID = currentDir?.standardizedFileURL.path ?? ""
+                        ScrollViewReader { treeProxy in
+                            ScrollView(.vertical, showsIndicators: true) {
+                                LazyVStack(alignment: .leading, spacing: 1) {
+                                    ForEach(nodes) { node in
+                                        folderTreeRow(
+                                            node: node,
+                                            suppressPrimaryHighlight: inPhotosLibrary || vm.activeTagView != nil || matchedShortcut,
+                                            palette: p
+                                        )
+                                        .id(node.id)
+                                    }
+                                }
+                            }
+                            .frame(maxHeight: vm.folderTreeHeight)
+                            .onAppear {
+                                guard !activeTreeID.isEmpty else { return }
+                                DispatchQueue.main.async {
+                                    treeProxy.scrollTo(activeTreeID, anchor: .center)
+                                }
+                            }
+                            .onChange(of: activeTreeID) { _, newID in
+                                guard !newID.isEmpty else { return }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        treeProxy.scrollTo(newID, anchor: .center)
+                                    }
+                                }
+                            }
+                            .onChange(of: nodes.count) { _, _ in
+                                guard !activeTreeID.isEmpty else { return }
+                                DispatchQueue.main.async {
+                                    treeProxy.scrollTo(activeTreeID, anchor: .center)
                                 }
                             }
                         }
-                        .frame(maxHeight: 280)
+
+                        FolderTreeResizeHandle(
+                            currentHeight: vm.folderTreeHeight,
+                            palette: p,
+                            onResize: { newH in
+                                vm.setFolderTreeHeight(newH)
+                            },
+                            onReset: {
+                                vm.resetFolderTreeHeight()
+                            }
+                        )
                     }
                 }
 
@@ -473,5 +508,76 @@ public struct SidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+private final class FolderTreeResizeBox: ObservableObject {
+    @Published var isHovered: Bool = false
+    @Published var isDragging: Bool = false
+    var dragStartHeight: CGFloat? = nil
+    var cursorPushed: Bool = false
+}
+
+@MainActor
+private struct FolderTreeResizeHandle: View {
+    let currentHeight: CGFloat
+    let palette: Palette
+    let onResize: (CGFloat) -> Void
+    let onReset: () -> Void
+
+    @StateObject private var box = FolderTreeResizeBox()
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(palette.border.opacity(box.isHovered || box.isDragging ? 0.9 : 0.45))
+                .frame(height: 1)
+            Capsule()
+                .fill(box.isDragging ? palette.accent : (box.isHovered ? palette.textSecondary : palette.textMuted.opacity(0.45)))
+                .frame(width: 28, height: 3)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 9)
+        .padding(.horizontal, 6)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            box.isHovered = hovering
+            if hovering && !box.cursorPushed {
+                NSCursor.resizeUpDown.push()
+                box.cursorPushed = true
+            } else if !hovering && box.cursorPushed {
+                NSCursor.pop()
+                box.cursorPushed = false
+            }
+        }
+        .onDisappear {
+            if box.cursorPushed {
+                NSCursor.pop()
+                box.cursorPushed = false
+            }
+            box.isDragging = false
+            box.dragStartHeight = nil
+        }
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if box.dragStartHeight == nil {
+                        box.dragStartHeight = currentHeight
+                        box.isDragging = true
+                    }
+                    if let start = box.dragStartHeight {
+                        onResize(start + value.translation.height)
+                    }
+                }
+                .onEnded { _ in
+                    box.dragStartHeight = nil
+                    box.isDragging = false
+                }
+        )
+        .onTapGesture(count: 2) {
+            onReset()
+        }
+        .help("Drag up/down to resize Folder Tree height (Double-click to reset)")
+        .accessibilityLabel("Resize Folder Tree Height")
     }
 }
