@@ -33,7 +33,7 @@ public actor FileSystemWorker {
             let kind: FileKind = isPackage ? .executable : classifyFile(isDir: isDir, extLower: extLower)
             let size = isDir ? 0 : UInt64(max(0, values?.fileSize ?? 0))
             let modified = values?.contentModificationDate
-            let isHidden = (values?.isHidden ?? false) || name.hasPrefix(".")
+            let isHidden = (values?.isHidden ?? false) || name.hasPrefix(".") || name.hasPrefix("$")
             let nativeTag = values?.tagNames.flatMap { FinderTag.fromNativeTagNames($0) }
 
             results.append(FileEntry(
@@ -73,7 +73,7 @@ public actor FileSystemWorker {
             let kind: FileKind = isPackage ? .executable : classifyFile(isDir: isDir, extLower: extLower)
             let size = isDir ? 0 : UInt64(max(0, values?.fileSize ?? 0))
             let modified = values?.contentModificationDate
-            let isHidden = (values?.isHidden ?? false) || name.hasPrefix(".")
+            let isHidden = (values?.isHidden ?? false) || name.hasPrefix(".") || name.hasPrefix("$")
             let nativeTag = values?.tagNames.flatMap { FinderTag.fromNativeTagNames($0) }
 
             results.append(FileEntry(

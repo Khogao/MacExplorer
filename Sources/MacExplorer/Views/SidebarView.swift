@@ -75,9 +75,10 @@ public struct SidebarView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
                             .background(
-                                RoundedRectangle(cornerRadius: 6)
+                                RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
                                     .fill(vm.activeTagView == tag ? p.bgSelected : Color.clear)
                             )
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -113,15 +114,11 @@ public struct SidebarView: View {
                                 }
 
                                 if drive.totalBytes > 0 {
-                                    GeometryReader { geo in
-                                        ZStack(alignment: .leading) {
-                                            Capsule().fill(p.border)
-                                            Capsule()
-                                                .fill(drive.usedFraction > 0.88 ? p.danger : p.accent)
-                                                .frame(width: max(2, geo.size.width * drive.usedFraction))
-                                        }
-                                    }
-                                    .frame(height: 4)
+                                    ProgressView(value: min(max(drive.usedFraction, 0), 1))
+                                        .progressViewStyle(.linear)
+                                        .tint(drive.usedFraction > 0.88 ? p.danger : p.accent)
+                                        .controlSize(.mini)
+                                        .allowsHitTesting(false)
 
                                     Text("\(formatSize(drive.freeBytes)) free of \(formatSize(drive.totalBytes))")
                                         .font(AppFonts.mono(10))
@@ -130,12 +127,19 @@ public struct SidebarView: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
                                 RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
                                     .fill(isActive ? p.bgSelected : Color.clear)
                             )
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .dropDestination(for: URL.self) { urls, _ in
+                            guard !drive.isReadOnly else { return false }
+                            vm.dropMove(urls: urls, into: drive.root)
+                            return true
+                        }
                         .contextMenu {
                             Button("Open in New Tab") { vm.openNewTab(dir: drive.root) }
                             if drive.isNTFS && drive.isReadOnly {
@@ -269,14 +273,16 @@ public struct SidebarView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
                     .fill(isActive ? palette.bgSelected : Color.clear)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
                     .stroke(isActive ? palette.accent.opacity(0.6) : Color.clear, lineWidth: 1)
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
