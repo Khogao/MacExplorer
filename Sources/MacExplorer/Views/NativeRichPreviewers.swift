@@ -161,13 +161,21 @@ public struct NativeMediaPreviewView: NSViewRepresentable {
         guard coordinator.loadedURL != std else { return }
         coordinator.loadedURL = std
         view.player?.pause()
-        view.player = AVPlayer(url: std)
+        let asset = AVURLAsset(url: std, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        view.player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
     }
 }
 
-/// Embedded native macOS QLPreviewView for Word, Excel, PowerPoint, Pages, Numbers, Keynote, RTF.
+/// Embedded native macOS QLPreviewView for Word, Excel, PowerPoint, Pages, Numbers, Keynote, RTF
+/// with optical Zoom Out (< 100%), Zoom In (> 100%) + smooth horizontal trackpad panning & scrollbar.
 public struct EmbeddedQuickLookView: NSViewRepresentable {
     public let url: URL
+    public let zoomFactor: CGFloat
+
+    public init(url: URL, zoomFactor: CGFloat = 1.0) {
+        self.url = url
+        self.zoomFactor = zoomFactor
+    }
 
     public final class Coordinator {
         var loadedURL: URL?
@@ -175,26 +183,146 @@ public struct EmbeddedQuickLookView: NSViewRepresentable {
 
     public func makeCoordinator() -> Coordinator { Coordinator() }
 
-    public func makeNSView(context: Context) -> QLPreviewView {
-        let view = QLPreviewView(frame: .zero, style: .normal) ?? QLPreviewView()
-        view.autostarts = true
-        loadIfNeeded(view, coordinator: context.coordinator)
-        return view
+    public func makeNSView(context: Context) -> ZoomableQLContainerView {
+        let container = ZoomableQLContainerView()
+        loadIfNeeded(container, coordinator: context.coordinator)
+        container.setZoom(zoomFactor)
+        return container
     }
 
-    public func updateNSView(_ view: QLPreviewView, context: Context) {
-        loadIfNeeded(view, coordinator: context.coordinator)
+    public func updateNSView(_ container: ZoomableQLContainerView, context: Context) {
+        loadIfNeeded(container, coordinator: context.coordinator)
+        container.setZoom(zoomFactor)
     }
 
-    public static func dismantleNSView(_ view: QLPreviewView, coordinator: Coordinator) {
-        view.close()
+    public static func dismantleNSView(_ container: ZoomableQLContainerView, coordinator: Coordinator) {
+        container.teardown()
     }
 
-    private func loadIfNeeded(_ view: QLPreviewView, coordinator: Coordinator) {
+    private func loadIfNeeded(_ container: ZoomableQLContainerView, coordinator: Coordinator) {
         let std = url.standardizedFileURL
         guard coordinator.loadedURL != std else { return }
         coordinator.loadedURL = std
-        view.previewItem = std as NSURL
+        container.previewView.previewItem = std as NSURL
+        container.resetScrollPosition()
+    }
+}
+
+/// AppKit container that hosts `QLPreviewView` inside an `NSScrollView` and forwards horizontal
+/// trackpad scroll gestures so zoomed-in Office documents (`> 100%`) pan smoothly left & right.
+public final class ZoomableQLContainerView: NSView {
+    public let previewView: QLPreviewView
+    private let scrollView = NSScrollView()
+    private let documentHost = NSView()
+    private var zoomFactor: CGFloat = 1.0
+    private var scrollMonitor: Any?
+
+    public override init(frame frameRect: NSRect) {
+        self.previewView = QLPreviewView(frame: .zero, style: .normal) ?? QLPreviewView()
+        super.init(frame: frameRect)
+        self.previewView.autostarts = true
+        self.previewView.wantsLayer = true
+
+        scrollView.hasVerticalScroller = false
+        scrollView.hasHorizontalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.documentView = documentHost
+
+        documentHost.wantsLayer = true
+        documentHost.addSubview(previewView)
+        addSubview(scrollView)
+
+        installHorizontalPanMonitor()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        if let monitor = scrollMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+
+    public func teardown() {
+        if let monitor = scrollMonitor {
+            NSEvent.removeMonitor(monitor)
+            scrollMonitor = nil
+        }
+        previewView.close()
+    }
+
+    public func setZoom(_ zoom: CGFloat) {
+        let clamped = max(0.5, min(4.0, zoom))
+        guard abs(clamped - zoomFactor) > 0.005 else { return }
+        zoomFactor = clamped
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
+    public func resetScrollPosition() {
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    public override func layout() {
+        super.layout()
+        scrollView.frame = bounds
+        let w = max(1, bounds.width)
+        let h = max(1, bounds.height)
+        let z = zoomFactor
+
+        if abs(z - 1.0) < 0.01 {
+            scrollView.hasHorizontalScroller = false
+            documentHost.frame = NSRect(x: 0, y: 0, width: w, height: h)
+            previewView.frame = NSRect(x: 0, y: 0, width: w, height: h)
+            previewView.layer?.sublayerTransform = CATransform3DIdentity
+            previewView.layer?.transform = CATransform3DIdentity
+        } else if z < 1.0 {
+            // Zoom OUT: give QLPreviewView a wider virtual viewport (w/z, h/z) and scale down to fit 100%
+            scrollView.hasHorizontalScroller = false
+            documentHost.frame = NSRect(x: 0, y: 0, width: w, height: h)
+            previewView.frame = NSRect(x: 0, y: 0, width: w / z, height: h / z)
+            previewView.layer?.anchorPoint = CGPoint(x: 0, y: 0)
+            previewView.layer?.position = CGPoint(x: 0, y: 0)
+            previewView.layer?.transform = CATransform3DMakeScale(z, z, 1.0)
+        } else {
+            // Zoom IN (> 100%): expand documentHost horizontally by z and scale previewView on GPU
+            // so horizontal trackpad swipe + scrollbar pan smoothly across the magnified page!
+            scrollView.hasHorizontalScroller = true
+            scrollView.autohidesScrollers = false
+            let scaledW = w * z
+            let scaledH = max(h, h * z)
+            documentHost.frame = NSRect(x: 0, y: 0, width: scaledW, height: scaledH)
+            previewView.frame = NSRect(x: 0, y: 0, width: w, height: scaledH / z)
+            previewView.layer?.anchorPoint = CGPoint(x: 0, y: 0)
+            previewView.layer?.position = CGPoint(x: 0, y: 0)
+            previewView.layer?.transform = CATransform3DMakeScale(z, z, 1.0)
+        }
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    private func installHorizontalPanMonitor() {
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, self.zoomFactor > 1.01 else { return event }
+            guard event.window === self.window else { return event }
+            let localPt = self.convert(event.locationInWindow, from: nil)
+            guard self.bounds.contains(localPt) else { return event }
+
+            let dx = event.scrollingDeltaX
+            guard abs(dx) > 0.1 else { return event }
+
+            let clipView = self.scrollView.contentView
+            let maxX = max(0, self.documentHost.bounds.width - clipView.bounds.width)
+            guard maxX > 0 else { return event }
+
+            let step = event.hasPreciseScrollingDeltas ? dx : dx * 18
+            let nextX = min(max(0, clipView.bounds.origin.x - step), maxX)
+            clipView.scroll(to: NSPoint(x: nextX, y: clipView.bounds.origin.y))
+            self.scrollView.reflectScrolledClipView(clipView)
+            return event
+        }
     }
 }
 

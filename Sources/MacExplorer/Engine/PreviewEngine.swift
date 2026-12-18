@@ -268,7 +268,7 @@ public actor PreviewEngine {
     }
 
     private func loadMediaMetadata(url: URL, isVideo: Bool) async -> MediaMetadata {
-        let asset = AVURLAsset(url: url)
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         let durationSec: Double? = await {
             guard let dur = try? await asset.load(.duration), dur.isNumeric, dur.seconds.isFinite, dur.seconds > 0 else {
                 return nil

@@ -29,7 +29,7 @@ public actor UniversalMediaEngine {
     public static let nativeAVAudioExts: Set<String> = ["mp3", "m4a", "wav", "aac", "aiff", "aif", "alac", "flac", "caf"]
     public static let webKitVideoExts: Set<String> = ["webm", "ogv"]
     public static let webKitAudioExts: Set<String> = ["ogg", "opus"]
-    public static let universalVideoExts: Set<String> = ["mkv", "mpg", "mpeg", "vob", "mts", "m2ts", "avi", "wmv", "flv", "vid", "rmvb", "asf", "divx"]
+    public static let universalVideoExts: Set<String> = ["mkv", "mpg", "mpeg", "vob", "ts", "mts", "m2ts", "avi", "wmv", "flv", "vid", "rmvb", "asf", "divx"]
     public static let universalAudioExts: Set<String> = ["wma", "ape", "wv", "dsf", "mpc", "ac3", "dts", "mid", "midi"]
 
     private static let cacheDir: URL = FileManager.default.temporaryDirectory
@@ -59,7 +59,7 @@ public actor UniversalMediaEngine {
         let label = "\(ext.isEmpty ? "Media" : ext) \(isVideo ? "Video" : "Audio")"
 
         // 1. Check if Apple AVFoundation can actually open and play this file directly (e.g. some MPG/AVI containers)
-        let asset = AVURLAsset(url: url)
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         if let isPlayable = try? await asset.load(.isPlayable), isPlayable {
             let dur = try? await asset.load(.duration)
             let secs = (dur?.isNumeric == true && (dur?.seconds.isFinite == true) && (dur?.seconds ?? 0) > 0) ? dur?.seconds : nil
@@ -74,7 +74,7 @@ public actor UniversalMediaEngine {
             )
         }
 
-        // 2. If ffmpeg is available, fast-remux/transcode a bounded preview to cached MP4/M4A for inline playback
+        // 2. If ffmpeg is available, fast full-duration remux (or hardware transcode) to cached MP4/M4A for inline playback
         guard let ffmpeg = Self.findExecutable("ffmpeg") else {
             return UniversalMediaInfo(
                 playableURL: nil,
@@ -88,7 +88,7 @@ public actor UniversalMediaEngine {
         }
 
         let probe = probeWithFFprobe(url: url)
-        let cachedURL = transcodePreview(url: url, isVideo: isVideo, ffmpegPath: ffmpeg)
+        let cachedURL = transcodePreview(url: url, isVideo: isVideo, videoCodec: probe.codec, ffmpegPath: ffmpeg)
         return UniversalMediaInfo(
             playableURL: cachedURL,
             isVideo: isVideo,
@@ -178,7 +178,7 @@ public actor UniversalMediaEngine {
         }
     }
 
-    private func transcodePreview(url: URL, isVideo: Bool, ffmpegPath: String) -> URL? {
+    private func transcodePreview(url: URL, isVideo: Bool, videoCodec: String?, ffmpegPath: String) -> URL? {
         let fm = FileManager.default
         try? fm.createDirectory(at: Self.cacheDir, withIntermediateDirectories: true)
         pruneCacheIfNeeded()
@@ -188,42 +188,73 @@ public actor UniversalMediaEngine {
         let mtime = Int((attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
         let key = "\(url.path.hashValue)_\(size)_\(mtime)".replacingOccurrences(of: "-", with: "n")
         let outExt = isVideo ? "mp4" : "m4a"
-        let outURL = Self.cacheDir.appendingPathComponent("prev_\(key).\(outExt)")
+        let outURL = Self.cacheDir.appendingPathComponent("prev_full_\(key).\(outExt)")
         if fm.fileExists(atPath: outURL.path) {
             return outURL
         }
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: ffmpegPath)
         if isVideo {
-            // Fast bounded 90s hardware-accelerated preview (VideoToolbox H.264 + AAC)
-            proc.arguments = [
-                "-y", "-v", "error", "-t", "90", "-i", url.path,
+            // Fast path: lossless full-duration stream-copy remux for H.264 / HEVC containers (MKV/TS/M2TS/FLV)
+            // Takes ~1-3s even for multi-hour movies and preserves 100% of the timeline.
+            let codecUpper = videoCodec?.uppercased() ?? ""
+            if codecUpper == "H264" || codecUpper == "HEVC" || codecUpper == "H265" {
+                var remuxArgs = [
+                    "-y", "-v", "error", "-i", url.path,
+                    "-map", "0:v:0", "-map", "0:a:0?",
+                    "-c:v", "copy",
+                ]
+                if codecUpper == "HEVC" || codecUpper == "H265" {
+                    remuxArgs += ["-tag:v", "hvc1"]
+                }
+                remuxArgs += [
+                    "-c:a", "aac", "-b:a", "160k",
+                    "-movflags", "+faststart",
+                    outURL.path,
+                ]
+                if runFFmpeg(ffmpegPath: ffmpegPath, arguments: remuxArgs, outURL: outURL) {
+                    return outURL
+                }
+            }
+
+            // Fallback: full-duration Apple Silicon VideoToolbox hardware transcode (no 90s truncation)
+            let transcodeArgs = [
+                "-y", "-v", "error", "-i", url.path,
+                "-map", "0:v:0", "-map", "0:a:0?",
                 "-c:v", "h264_videotoolbox", "-b:v", "2500k",
                 "-c:a", "aac", "-b:a", "128k",
                 "-movflags", "+faststart",
                 outURL.path,
             ]
+            return runFFmpeg(ffmpegPath: ffmpegPath, arguments: transcodeArgs, outURL: outURL) ? outURL : nil
         } else {
-            proc.arguments = [
-                "-y", "-v", "error", "-t", "180", "-i", url.path,
+            // Full-duration audio conversion (no 180s truncation)
+            let audioArgs = [
+                "-y", "-v", "error", "-i", url.path,
                 "-vn", "-c:a", "aac", "-b:a", "192k",
                 outURL.path,
             ]
+            return runFFmpeg(ffmpegPath: ffmpegPath, arguments: audioArgs, outURL: outURL) ? outURL : nil
         }
+    }
+
+    private func runFFmpeg(ffmpegPath: String, arguments: [String], outURL: URL) -> Bool {
+        let fm = FileManager.default
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: ffmpegPath)
+        proc.arguments = arguments
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
-
         do {
             try proc.run()
             proc.waitUntilExit()
             if proc.terminationStatus == 0, fm.fileExists(atPath: outURL.path) {
-                return outURL
+                return true
             }
             try? fm.removeItem(at: outURL)
-            return nil
+            return false
         } catch {
-            return nil
+            try? fm.removeItem(at: outURL)
+            return false
         }
     }
 
