@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import AppKit
 
 public enum FinderTag: String, CaseIterable, Hashable, Codable, Sendable {
     case red = "Red"
@@ -22,6 +23,47 @@ public enum FinderTag: String, CaseIterable, Hashable, Codable, Sendable {
         case .purple: return Color(red: 178/255, green: 130/255, blue: 218/255)
         case .gray: return Color(red: 154/255, green: 152/255, blue: 148/255)
         }
+    }
+
+    public var nsColor: NSColor {
+        switch self {
+        case .red: return .systemRed
+        case .orange: return .systemOrange
+        case .yellow: return .systemYellow
+        case .green: return .systemGreen
+        case .blue: return .systemBlue
+        case .purple: return .systemPurple
+        case .gray: return .systemGray
+        }
+    }
+
+    /// Renders a crisp non-template colored circle dot for native macOS NSMenu / SwiftUI context menus.
+    public func menuDotImage(selected: Bool) -> NSImage {
+        let size = NSSize(width: 12, height: 12)
+        let img = NSImage(size: size, flipped: false) { rect in
+            let insetRect = rect.insetBy(dx: 1, dy: 1)
+            let circle = NSBezierPath(ovalIn: insetRect)
+            self.nsColor.setFill()
+            circle.fill()
+            NSColor.labelColor.withAlphaComponent(0.18).setStroke()
+            circle.lineWidth = 0.6
+            circle.stroke()
+
+            if selected {
+                let check = NSBezierPath()
+                check.move(to: NSPoint(x: 3.3, y: 6.1))
+                check.line(to: NSPoint(x: 5.2, y: 4.1))
+                check.line(to: NSPoint(x: 8.8, y: 8.1))
+                NSColor.white.setStroke()
+                check.lineWidth = 1.5
+                check.lineCapStyle = .round
+                check.lineJoinStyle = .round
+                check.stroke()
+            }
+            return true
+        }
+        img.isTemplate = false
+        return img
     }
 
     public static func fromNativeTagNames(_ names: [String]) -> FinderTag? {

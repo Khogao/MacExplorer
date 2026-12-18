@@ -461,27 +461,71 @@ public struct SidebarView: View {
             return true
         }
         .contextMenu {
-            Button("Open") { vm.navigateFromFolderTree(to: node.url) }
-            Button("Open in New Tab") { vm.openNewTab(dir: node.url) }
-            Button(node.isExpanded ? "Collapse Folder" : "Expand Folder") {
-                vm.toggleTreeExpanded(node.url)
+            let currentTag = vm.tag(for: node.url)
+            Button { vm.navigateFromFolderTree(to: node.url) } label: {
+                Label("Open", systemImage: "folder")
+            }
+            Button { vm.openNewTab(dir: node.url) } label: {
+                Label("Open in New Tab", systemImage: "plus.rectangle.on.folder")
+            }
+            Button { vm.toggleTreeExpanded(node.url) } label: {
+                Label(node.isExpanded ? "Collapse Folder" : "Expand Folder", systemImage: node.isExpanded ? "chevron.up" : "chevron.down")
             }
             Divider()
-            Button(vm.isPinned(node.url) ? "Unpin from Quick Access" : "Pin to Quick Access") {
-                vm.togglePin(node.url)
+            Button { vm.togglePin(node.url) } label: {
+                Label(
+                    vm.isPinned(node.url) ? "Unpin from Quick Access" : "Pin to Quick Access",
+                    systemImage: vm.isPinned(node.url) ? "pin.slash" : "pin"
+                )
             }
-            Button("Open in Terminal") { vm.openTerminalHere(dir: node.url) }
-            Button("Reveal in Finder") { MacSystemActions.revealInFinder([node.url]) }
+            Button { vm.openTerminalHere(dir: node.url) } label: {
+                Label("Open in Terminal", systemImage: "terminal")
+            }
+            Button { MacSystemActions.revealInFinder([node.url]) } label: {
+                Label("Reveal in Finder", systemImage: "magnifyingglass")
+            }
             Divider()
-            Button("Copy") { vm.copySelection(paths: [node.url]) }
-            Button("Copy as Path") { vm.copyPath(node.url) }
-            Button("Compress \"\(node.name)\"") { vm.compressItems([node.url]) }
-            Button("Duplicate") { vm.duplicateItems([node.url]) }
+            Button { vm.copySelection(paths: [node.url]) } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+            Button { vm.copyPath(node.url) } label: {
+                Label("Copy as Path", systemImage: "link")
+            }
+            Button { vm.compressItems([node.url]) } label: {
+                Label("Compress \"\(node.name)\"", systemImage: "doc.zipper")
+            }
+            Button { vm.duplicateItems([node.url]) } label: {
+                Label("Duplicate", systemImage: "plus.square.on.square")
+            }
             Divider()
-            Button("Get Info / Properties") { vm.showProperties(for: node.url) }
+            Menu {
+                ForEach(FinderTag.allCases, id: \.self) { tag in
+                    Button {
+                        vm.setTag(tag, for: [node.url])
+                    } label: {
+                        Label {
+                            Text(tag.label)
+                        } icon: {
+                            Image(nsImage: tag.menuDotImage(selected: currentTag == tag))
+                        }
+                    }
+                }
+                Divider()
+                Button { vm.setTag(nil, for: [node.url]) } label: {
+                    Label("Clear Tag", systemImage: "xmark.circle")
+                }
+            } label: {
+                Label("Tags", systemImage: "tag")
+            }
+            Divider()
+            Button { vm.showProperties(for: node.url) } label: {
+                Label("Get Info / Properties", systemImage: "info.circle")
+            }
             if !node.isRoot {
                 Divider()
-                Button("Move to Trash", role: .destructive) { vm.trashSelection(paths: [node.url]) }
+                Button(role: .destructive) { vm.trashSelection(paths: [node.url]) } label: {
+                    Label("Move to Trash", systemImage: "trash")
+                }
             }
         }
     }

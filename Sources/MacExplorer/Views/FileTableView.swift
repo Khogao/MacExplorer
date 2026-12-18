@@ -203,9 +203,9 @@ public struct FileTableView: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(p.textMuted)
                         .frame(width: 28, height: 29)
-                        .background(p.bgToolbar)
+                        .background(Color(nsColor: .windowBackgroundColor))
                         .overlay(alignment: .leading) {
-                            Rectangle().fill(p.border.opacity(0.7)).frame(width: 1)
+                            Rectangle().fill(p.border.opacity(0.85)).frame(width: 1)
                         }
                         .overlay(alignment: .bottom) {
                             Rectangle().fill(p.border).frame(height: 1)
@@ -589,96 +589,146 @@ public struct FileContextMenu: View {
         let currentTag = vm.tag(for: entry.path)
 
         // 1. Open & Open With (macOS Finder + Windows Explorer)
-        Button(entry.isDir ? "Open" : "Open") {
+        Button {
             vm.activateEntry(entry)
+        } label: {
+            Label("Open", systemImage: entry.isDir ? "folder" : "arrow.up.forward.app")
         }
         if !entry.isDir && !openWithApps.isEmpty {
-            Menu("Open With") {
+            Menu {
                 ForEach(openWithApps, id: \.self) { appURL in
-                    Button(appURL.deletingPathExtension().lastPathComponent) {
+                    Button {
                         vm.openFile(entry.path, withApplication: appURL)
+                    } label: {
+                        Label {
+                            Text(appURL.deletingPathExtension().lastPathComponent)
+                        } icon: {
+                            Image(nsImage: appMenuIcon(for: appURL))
+                        }
                     }
                 }
+            } label: {
+                Label("Open With", systemImage: "square.and.arrow.up.on.square")
             }
         }
         if entry.isDir {
-            Button("Open in New Tab") { vm.openNewTab(dir: entry.path) }
-            Button(vm.isPinned(entry.path) ? "Unpin from Quick Access" : "Pin to Quick Access") {
-                vm.togglePin(entry.path)
+            Button { vm.openNewTab(dir: entry.path) } label: {
+                Label("Open in New Tab", systemImage: "plus.rectangle.on.folder")
             }
-            Button("Open in Terminal") { vm.openTerminalHere(dir: entry.path) }
+            Button { vm.togglePin(entry.path) } label: {
+                Label(
+                    vm.isPinned(entry.path) ? "Unpin from Quick Access" : "Pin to Quick Access",
+                    systemImage: vm.isPinned(entry.path) ? "pin.slash" : "pin"
+                )
+            }
+            Button { vm.openTerminalHere(dir: entry.path) } label: {
+                Label("Open in Terminal", systemImage: "terminal")
+            }
         }
-        Button("Quick Look") {
+        Button {
             vm.requestPreview(for: entry.path)
             vm.quickLookOpen = true
+        } label: {
+            Label("Quick Look", systemImage: "eye")
         }
-        Button("Native macOS Quick Look") {
+        Button {
             NativeQuickLookController.shared.toggle(for: targets)
+        } label: {
+            Label("Native macOS Quick Look", systemImage: "macwindow")
         }
 
         Divider()
 
         // 2. Core Clipboard & Edit (Windows Explorer + Finder)
-        Button(isMulti ? "Cut \(targets.count) Items" : "Cut") { vm.cutSelection(paths: targets) }
-        Button(isMulti ? "Copy \(targets.count) Items" : "Copy") { vm.copySelection(paths: targets) }
-        if !isMulti && entry.kind == .image {
-            Button("Copy Image") { vm.copyImageFileToClipboard(entry.path) }
+        Button { vm.cutSelection(paths: targets) } label: {
+            Label(isMulti ? "Cut \(targets.count) Items" : "Cut", systemImage: "scissors")
         }
-        Button("Copy as Path") { vm.copyPath(entry.path) }
+        Button { vm.copySelection(paths: targets) } label: {
+            Label(isMulti ? "Copy \(targets.count) Items" : "Copy", systemImage: "doc.on.doc")
+        }
+        if !isMulti && entry.kind == .image {
+            Button { vm.copyImageFileToClipboard(entry.path) } label: {
+                Label("Copy Image", systemImage: "photo")
+            }
+        }
+        Button { vm.copyPath(entry.path) } label: {
+            Label("Copy as Path", systemImage: "link")
+        }
         if vm.clipboard != nil {
-            Button("Paste") { vm.pasteHere() }
+            Button { vm.pasteHere() } label: {
+                Label("Paste", systemImage: "doc.on.clipboard")
+            }
         }
         if !isMulti {
-            Button("Rename") { vm.startRename(for: entry.path) }
+            Button { vm.startRename(for: entry.path) } label: {
+                Label("Rename", systemImage: "pencil")
+            }
         }
 
         Divider()
 
         // 3. Finder File Actions (Duplicate, Compress, Share, Reveal)
-        Button(isMulti ? "Duplicate \(targets.count) Items" : "Duplicate") {
-            vm.duplicateItems(targets)
+        Button { vm.duplicateItems(targets) } label: {
+            Label(isMulti ? "Duplicate \(targets.count) Items" : "Duplicate", systemImage: "plus.square.on.square")
         }
-        Button(isMulti ? "Compress \(targets.count) Items" : "Compress \"\(entry.name)\"") {
-            vm.compressItems(targets)
+        Button { vm.compressItems(targets) } label: {
+            Label(isMulti ? "Compress \(targets.count) Items" : "Compress \"\(entry.name)\"", systemImage: "doc.zipper")
         }
-        Button("Share…") {
-            vm.shareItems(targets)
+        Button { vm.shareItems(targets) } label: {
+            Label("Share…", systemImage: "square.and.arrow.up")
         }
-        Button("Reveal in Finder") {
-            MacSystemActions.revealInFinder(targets)
+        Button { MacSystemActions.revealInFinder(targets) } label: {
+            Label("Reveal in Finder", systemImage: "magnifyingglass")
         }
 
         Divider()
 
-        // 4. Finder Color Tags
-        Menu("Tags") {
+        // 4. Finder Color Tags (with real colored dot icons!)
+        Menu {
             ForEach(FinderTag.allCases, id: \.self) { tag in
                 Button {
                     vm.setTag(tag, for: targets)
                 } label: {
-                    if currentTag == tag {
-                        Label(tag.label, systemImage: "checkmark")
-                    } else {
+                    Label {
                         Text(tag.label)
+                    } icon: {
+                        Image(nsImage: tag.menuDotImage(selected: currentTag == tag))
                     }
                 }
             }
             Divider()
-            Button("Clear Tag") { vm.setTag(nil, for: targets) }
+            Button { vm.setTag(nil, for: targets) } label: {
+                Label("Clear Tag", systemImage: "xmark.circle")
+            }
+        } label: {
+            Label("Tags", systemImage: "tag")
         }
 
         // 5. Delete (Trash + Permanent)
         Divider()
-        Button(isMulti ? "Move \(targets.count) Items to Trash" : "Move to Trash", role: .destructive) {
+        Button(role: .destructive) {
             vm.trashSelection(paths: targets)
+        } label: {
+            Label(isMulti ? "Move \(targets.count) Items to Trash" : "Move to Trash", systemImage: "trash")
         }
-        Button("Delete Immediately…", role: .destructive) {
+        Button(role: .destructive) {
             vm.requestPermanentDelete(paths: targets)
+        } label: {
+            Label("Delete Immediately…", systemImage: "trash.slash")
         }
 
         // 6. Get Info / Properties (always anchored at bottom like Finder & Windows Explorer)
         Divider()
-        Button("Get Info / Properties") { vm.showProperties(for: entry.path) }
+        Button { vm.showProperties(for: entry.path) } label: {
+            Label("Get Info / Properties", systemImage: "info.circle")
+        }
+    }
+
+    private func appMenuIcon(for appURL: URL) -> NSImage {
+        let icon = NSWorkspace.shared.icon(forFile: appURL.path)
+        let copy = icon.copy() as? NSImage ?? icon
+        copy.size = NSSize(width: 16, height: 16)
+        return copy
     }
 }
 
@@ -689,20 +739,30 @@ public struct EmptyCanvasContextMenu: View {
         let tab = vm.currentTab
 
         // 1. New ▶ (Windows Explorer + Finder)
-        Menu("New") {
-            Button("Folder") { vm.openNewFolderModal() }
+        Menu {
+            Button { vm.openNewFolderModal() } label: {
+                Label("Folder", systemImage: "folder.badge.plus")
+            }
             Divider()
-            Button("Text Document (.txt)") { vm.createNewFile(stem: "Untitled", ext: "txt") }
-            Button("Markdown Document (.md)") { vm.createNewFile(stem: "Untitled", ext: "md") }
+            Button { vm.createNewFile(stem: "Untitled", ext: "txt") } label: {
+                Label("Text Document (.txt)", systemImage: "doc.text")
+            }
+            Button { vm.createNewFile(stem: "Untitled", ext: "md") } label: {
+                Label("Markdown Document (.md)", systemImage: "doc.richtext")
+            }
+        } label: {
+            Label("New", systemImage: "plus")
         }
         if vm.clipboard != nil {
-            Button("Paste") { vm.pasteHere() }
+            Button { vm.pasteHere() } label: {
+                Label("Paste", systemImage: "doc.on.clipboard")
+            }
         }
 
         Divider()
 
         // 2. View ▶ & Sort By ▶ (Windows Explorer + Finder)
-        Menu("View") {
+        Menu {
             ForEach(ViewMode.allCases, id: \.self) { mode in
                 Button {
                     vm.setViewMode(mode)
@@ -710,12 +770,14 @@ public struct EmptyCanvasContextMenu: View {
                     if tab?.viewMode == mode {
                         Label(mode.rawValue, systemImage: "checkmark")
                     } else {
-                        Text(mode.rawValue)
+                        Label(mode.rawValue, systemImage: mode.sfSymbol)
                     }
                 }
             }
+        } label: {
+            Label("View", systemImage: "square.grid.2x2")
         }
-        Menu("Sort By") {
+        Menu {
             ForEach([SortKey.name, .modified, .kind, .size], id: \.self) { key in
                 Button {
                     vm.setSort(key)
@@ -727,25 +789,39 @@ public struct EmptyCanvasContextMenu: View {
                     }
                 }
             }
+        } label: {
+            Label("Sort By", systemImage: "arrow.up.arrow.down")
         }
-        Button(tab?.showHidden == true ? "Hide Hidden Files" : "Show Hidden Files") {
-            vm.toggleHiddenFiles()
+        Button { vm.toggleHiddenFiles() } label: {
+            Label(tab?.showHidden == true ? "Hide Hidden Files" : "Show Hidden Files", systemImage: tab?.showHidden == true ? "eye.slash" : "eye")
         }
-        Button("Refresh") { vm.reload() }
+        Button { vm.reload() } label: {
+            Label("Refresh", systemImage: "arrow.clockwise")
+        }
 
         Divider()
 
         // 3. Tools & Folder Properties
-        Button("Open in Terminal") { vm.openTerminalHere() }
-        if let dir = tab?.currentDir {
-            Button("Reveal in Finder") { MacSystemActions.revealInFinder([dir]) }
-            Button("Copy Folder Path") { vm.copyPath(dir) }
+        Button { vm.openTerminalHere() } label: {
+            Label("Open in Terminal", systemImage: "terminal")
         }
-        Button("AI File Assistant…") { vm.openAIModal() }
+        if let dir = tab?.currentDir {
+            Button { MacSystemActions.revealInFinder([dir]) } label: {
+                Label("Reveal in Finder", systemImage: "magnifyingglass")
+            }
+            Button { vm.copyPath(dir) } label: {
+                Label("Copy Folder Path", systemImage: "link")
+            }
+        }
+        Button { vm.openAIModal() } label: {
+            Label("AI File Assistant…", systemImage: "sparkles")
+        }
 
         if let dir = tab?.currentDir {
             Divider()
-            Button("Get Info / Properties") { vm.showProperties(for: dir) }
+            Button { vm.showProperties(for: dir) } label: {
+                Label("Get Info / Properties", systemImage: "info.circle")
+            }
         }
     }
 }
