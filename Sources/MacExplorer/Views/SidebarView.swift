@@ -111,6 +111,20 @@ public struct SidebarView: View {
                                             RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous)
                                                 .fill(p.bgCard)
                                         )
+                                    if drive.root.path != "/" {
+                                        Button {
+                                            vm.ejectDrive(drive)
+                                        } label: {
+                                            Image(systemName: "eject.fill")
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(p.textSecondary)
+                                                .frame(width: 20, height: 18)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("Safe Eject \(drive.name)")
+                                        .accessibilityLabel("Safe Eject \(drive.name)")
+                                    }
                                 }
 
                                 if drive.totalBytes > 0 {
