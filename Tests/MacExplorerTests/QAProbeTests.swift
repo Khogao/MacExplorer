@@ -84,6 +84,7 @@ private func makeTempDir(_ tag: String) throws -> URL {
     let controller = TransferJobController()
     let summary = await TransferQueueEngine.execute(
         jobID: UUID(), mode: .copy, sources: [src], destDir: dst, controller: controller,
+        allowAPFSClone: false,
         onProgress: { s in if s.copiedBytes > 0 && s.copiedBytes < s.totalBytes { controller.cancel() } },
         onConflict: { _ in }
     )

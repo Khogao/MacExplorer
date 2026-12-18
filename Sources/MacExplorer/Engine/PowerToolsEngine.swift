@@ -311,9 +311,10 @@ public enum PowerToolsEngine {
     // MARK: - 7. Search Results Export (M3U8 Playlist & Interactive HTML Catalog)
 
     /// Generates a UTF-8 M3U8 playlist (compatible with VLC, IINA, QuickTime, Infuse) from file search results.
+    /// Evicted `.icloud` placeholder stubs are skipped because media players cannot open them directly.
     public static func generateM3U8Playlist(items: [SearchResultItem]) -> String {
         var lines: [String] = ["#EXTM3U"]
-        for item in items where !item.isDir {
+        for item in items where !item.isDir && !item.url.lastPathComponent.hasSuffix(".icloud") {
             let safeTitle = item.name
                 .replacingOccurrences(of: "\r", with: " ")
                 .replacingOccurrences(of: "\n", with: " ")
@@ -321,6 +322,32 @@ public enum PowerToolsEngine {
             lines.append(item.url.standardizedFileURL.path)
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    public enum CopyListStyle: Sendable {
+        case filenames
+        case fullPaths
+        case markdownLinks
+    }
+
+    /// Formats a list of file URLs into plain filenames, full POSIX paths, or Markdown `file://` links.
+    public static func formatCopyList(urls: [URL], style: CopyListStyle) -> String {
+        let sorted = urls.sorted {
+            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        }
+        switch style {
+        case .filenames:
+            return sorted.map(\.lastPathComponent).joined(separator: "\n")
+        case .fullPaths:
+            return sorted.map { $0.standardizedFileURL.path }.joined(separator: "\n")
+        case .markdownLinks:
+            return sorted.map { url in
+                let name = url.lastPathComponent
+                    .replacingOccurrences(of: "[", with: "\\[")
+                    .replacingOccurrences(of: "]", with: "\\]")
+                return "[\(name)](\(url.standardizedFileURL.absoluteString))"
+            }.joined(separator: "\n")
+        }
     }
 
     /// Generates a self-contained HTML5 file catalog with clickable `file://` links, folder paths,

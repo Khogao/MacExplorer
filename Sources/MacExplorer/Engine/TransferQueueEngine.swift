@@ -198,6 +198,7 @@ public enum TransferQueueEngine {
         sources: [URL],
         destDir: URL,
         controller: TransferJobController,
+        allowAPFSClone: Bool = true,
         onProgress: @escaping @Sendable (TransferJobState) -> Void,
         onConflict: @escaping @Sendable (TransferConflictPrompt) -> Void
     ) async -> TransferJobSummary {
@@ -340,6 +341,14 @@ public enum TransferQueueEngine {
                 }
             }
 
+            // Skip special non-regular files (FIFOs, sockets, device nodes) so open() never blocks forever
+            if Self.isSpecialNonRegularFile(src) {
+                skippedTop += 1
+                lastError = "Skipped special file '\(src.lastPathComponent)'."
+                emitProgress(force: true, currentName: src.lastPathComponent)
+                continue
+            }
+
             // Fast atomic move when on the exact same volume
             if mode == .cut && Self.isSameVolume(src, itemDestDir) {
                 do {
@@ -364,6 +373,28 @@ public enum TransferQueueEngine {
             let writeDest: URL = replacingExisting
                 ? itemDestDir.appendingPathComponent(".macexplorer-tmp-\(UUID().uuidString)-\(target.lastPathComponent)")
                 : target
+
+            // Instant Copy-on-Write APFS clone when copying on the exact same APFS volume
+            if allowAPFSClone && mode == .copy && Self.isSameVolume(src, itemDestDir) {
+                if clonefile(src.path, writeDest.path, 0) == 0 {
+                    do {
+                        if replacingExisting {
+                            _ = try fm.replaceItemAt(target, withItemAt: writeDest)
+                        }
+                        let (files, bytes) = Self.measureSources([target])
+                        copiedBytesTotal &+= bytes
+                        completedFileCount += max(1, files)
+                        completedTop += 1
+                        emitProgress(force: true, currentName: src.lastPathComponent)
+                        continue
+                    } catch {
+                        try? fm.removeItem(at: writeDest)
+                        // Fall through to streaming copy if atomic replace failed
+                    }
+                } else {
+                    try? fm.removeItem(at: writeDest)
+                }
+            }
 
             do {
                 let ok = try await Self.streamCopyTree(
@@ -445,6 +476,9 @@ public enum TransferQueueEngine {
         onFileDone: (String) -> Void
     ) async throws -> Bool {
         let fm = FileManager.default
+        if Self.isSpecialNonRegularFile(src) {
+            return true
+        }
         let vals = try? src.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         if vals?.isSymbolicLink == true {
             let linkDest = try fm.destinationOfSymbolicLink(atPath: src.path)
@@ -556,11 +590,19 @@ public enum TransferQueueEngine {
         return candidate
     }
 
+    private static func isSpecialNonRegularFile(_ url: URL) -> Bool {
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { return false }
+        let fileType = st.st_mode & S_IFMT
+        return fileType != S_IFREG && fileType != S_IFDIR && fileType != S_IFLNK
+    }
+
     private static func measureSources(_ urls: [URL]) -> (files: Int, bytes: UInt64) {
         let fm = FileManager.default
         var files = 0
         var bytes: UInt64 = 0
         for url in urls {
+            if Self.isSpecialNonRegularFile(url) { continue }
             let vals = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .isSymbolicLinkKey])
             if vals?.isSymbolicLink == true {
                 files += 1

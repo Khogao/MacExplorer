@@ -309,6 +309,21 @@ extension ExplorerViewModel {
         showToast("Copied path to clipboard")
     }
 
+    public func copyList(_ urls: [URL], style: PowerToolsEngine.CopyListStyle) {
+        guard !urls.isEmpty else { return }
+        let text = PowerToolsEngine.formatCopyList(urls: urls, style: style)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        let unit: String
+        switch style {
+        case .filenames: unit = urls.count == 1 ? "filename" : "filenames"
+        case .fullPaths: unit = urls.count == 1 ? "path" : "paths"
+        case .markdownLinks: unit = urls.count == 1 ? "Markdown link" : "Markdown links"
+        }
+        showToast("Copied \(urls.count) \(unit)")
+    }
+
     public func openTerminalHere(dir: URL? = nil) {
         let target = dir ?? currentTab?.currentDir ?? FileManager.default.homeDirectoryForCurrentUser
         MacSystemActions.openTerminal(at: target)
