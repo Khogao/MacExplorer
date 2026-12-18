@@ -1,0 +1,117 @@
+import Foundation
+import SwiftUI
+import AppKit
+import AVFoundation
+
+extension ExplorerViewModel {
+    // MARK: - Details View Column Customization
+
+    func persistDetailsColumns() {
+        if let data = try? JSONEncoder().encode(detailsColumns) {
+            UserDefaults.standard.set(data, forKey: "ui.detailsColumns.v1")
+        }
+    }
+
+    public func toggleDetailsColumn(_ col: DetailsColumnID) {
+        guard col != .name else { return }
+        if let idx = detailsColumns.order.firstIndex(of: col) {
+            detailsColumns.order.remove(at: idx)
+        } else {
+            detailsColumns.order.append(col)
+        }
+        persistDetailsColumns()
+    }
+
+    public func setDetailsColumnWidth(_ col: DetailsColumnID, width: CGFloat) {
+        let clamped = min(max(Double(width), col.minWidth), col.maxWidth)
+        detailsColumns.widths[col.rawValue] = clamped
+        persistDetailsColumns()
+    }
+
+    public func resetDetailsColumnWidth(_ col: DetailsColumnID) {
+        detailsColumns.widths.removeValue(forKey: col.rawValue)
+        persistDetailsColumns()
+    }
+
+    public func moveDetailsColumn(from source: DetailsColumnID, to target: DetailsColumnID) {
+        guard source != target,
+              let fromIdx = detailsColumns.order.firstIndex(of: source),
+              let toIdx = detailsColumns.order.firstIndex(of: target) else { return }
+        let moved = detailsColumns.order.remove(at: fromIdx)
+        detailsColumns.order.insert(moved, at: toIdx)
+        persistDetailsColumns()
+    }
+
+    public func moveDetailsColumnByOffset(_ col: DetailsColumnID, delta: Int) {
+        guard let idx = detailsColumns.order.firstIndex(of: col) else { return }
+        let target = idx + delta
+        guard target >= 0, target < detailsColumns.order.count else { return }
+        detailsColumns.order.swapAt(idx, target)
+        persistDetailsColumns()
+    }
+
+    public func resetDetailsColumns() {
+        detailsColumns = .defaultConfig
+        persistDetailsColumns()
+        showToast("Reset columns to default")
+    }
+
+    public func zoomInPreview() {
+        previewAutoFit = false
+        previewImageZoom = min(4.0, ((previewImageZoom + 0.25) * 100).rounded() / 100)
+    }
+
+    public func zoomOutPreview() {
+        previewAutoFit = false
+        previewImageZoom = max(0.5, ((previewImageZoom - 0.25) * 100).rounded() / 100)
+    }
+
+    public func zoomFitPreview() {
+        previewAutoFit = true
+        previewImageZoom = 1.0
+        previewFitToken &+= 1
+    }
+
+    public func toggleQuickLook() {
+        if quickLookOpen {
+            quickLookOpen = false
+            return
+        }
+        guard let entry = currentTab?.focusedEntry else { return }
+        quickLookOpen = true
+        requestPreview(for: entry.path)
+    }
+
+    public func openNativeQuickLook() {
+        let targets = selectedPathsList()
+        guard !targets.isEmpty else { return }
+        quickLookOpen = false
+        NativeQuickLookController.shared.toggle(for: targets)
+    }
+
+    public func requestPreview(for url: URL) {
+        let std = url.standardizedFileURL
+        if previewTargetURL == std, case .loading = previewPayload { return }
+        previewTargetURL = std
+        previewShowSource = false
+        previewAutoFit = true
+        previewImageZoom = 1.0
+        previewRotationQuarterTurns = 0
+        previewGen &+= 1
+        let gen = previewGen
+        previewPayload = .loading(std)
+        aiPreviewSummary = nil
+        aiPreviewLoading = false
+        aiSummaryTask?.cancel()
+        previewTask?.cancel()
+        let engine = previewEngine
+        previewTask = Task.detached(priority: .userInitiated) {
+            let payload = await engine.loadPreview(for: std)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.previewGen == gen else { return }
+                self.previewPayload = payload
+            }
+        }
+    }
+}
