@@ -3,7 +3,7 @@ use jwalk::WalkDir;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -206,10 +206,31 @@ fn part_number(name: &str) -> u32 {
     digits.chars().rev().collect::<String>().parse().unwrap_or(u32::MAX)
 }
 
+/// Entry count from the zip end-of-central-directory record (last <= 64 KiB of the file),
+/// read before `ZipArchive` indexes every entry: a 49 MB file of 600k empty entries otherwise
+/// costs ~180 MB RAM per file. `None` for ZIP64 (0xFFFF) or a missing record.
+fn zip_entry_count(f: &mut File) -> Option<u64> {
+    const EOCD_MIN: u64 = 22;
+    let len = f.seek(SeekFrom::End(0)).ok()?;
+    if len < EOCD_MIN {
+        return None;
+    }
+    let tail_len = len.min(EOCD_MIN + u64::from(u16::MAX));
+    f.seek(SeekFrom::Start(len - tail_len)).ok()?;
+    let mut tail = vec![0u8; tail_len as usize];
+    f.read_exact(&mut tail).ok()?;
+    let pos = (0..=tail.len() - EOCD_MIN as usize).rev().find(|&i| tail[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])?;
+    let total = u16::from_le_bytes([tail[pos + 10], tail[pos + 11]]);
+    (total != u16::MAX).then_some(u64::from(total))
+}
+
 /// Text of a `.docx` / `.xlsx` / `.pptx`, bounded against zip bombs and cancellable between parts.
 pub fn extract_office_text(path: &Path, ext: &str, cancel: &Option<Arc<AtomicBool>>) -> Option<String> {
-    let f = File::open(path).ok()?;
+    let mut f = File::open(path).ok()?;
     if f.metadata().ok()?.len() > MAX_OFFICE_FILE_BYTES {
+        return None;
+    }
+    if zip_entry_count(&mut f).is_none_or(|n| n > MAX_ZIP_ENTRIES as u64) {
         return None;
     }
     let mut archive = zip::ZipArchive::new(f).ok()?;
@@ -288,7 +309,8 @@ fn collect_line_hits(text: &str, needle: &str, path: &str, file_name: &str, out:
 
 fn read_text_hits(path: &Path, needle: &str, path_str: &str, file_name: &str, out: &mut Vec<ContentSearchHit>) {
     let Ok(f) = File::open(path) else { return };
-    let mut reader = BufReader::with_capacity(32 * 1024, f);
+    // Hard read cap even when the walk could not stat the file (size reported as 0).
+    let mut reader = BufReader::with_capacity(32 * 1024, f.take(MAX_FILE_BYTES));
     let mut line_buf = String::new();
     let mut line_num = 0usize;
     let mut found = 0usize;
@@ -689,6 +711,27 @@ mod office_tests {
         let cancelled = Some(Arc::new(AtomicBool::new(true)));
         let none = fast_content_search(&dir, "hưng long", 100, cancelled);
         assert!(none.hits.is_empty() && none.host_extract_paths.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn many_entry_zip_is_rejected_before_parsing_its_directory() {
+        let dir = temp_dir("entries");
+        let path = dir.join("many.docx");
+        {
+            let mut zw = zip::ZipWriter::new(File::create(&path).unwrap());
+            let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            zw.start_file("word/document.xml", opts).unwrap();
+            zw.write_all(b"<w:document><w:p><w:r><w:t>H\xc6\xb0ng Long</w:t></w:r></w:p></w:document>").unwrap();
+            for i in 0..(MAX_ZIP_ENTRIES + 5) {
+                zw.start_file(format!("x/{i}"), opts).unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        // The count is read from the end-of-central-directory record, not by parsing every entry.
+        let mut f = File::open(&path).unwrap();
+        assert_eq!(zip_entry_count(&mut f), Some((MAX_ZIP_ENTRIES + 6) as u64));
+        assert!(extract_office_text(&path, "docx", &None).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
