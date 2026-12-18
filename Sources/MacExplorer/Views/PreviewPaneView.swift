@@ -826,16 +826,20 @@ public struct PreviewPaneView: View {
                 .padding(.vertical, 6)
                 .background(p.bgCard.opacity(0.6))
 
-                ScrollView([.vertical, .horizontal]) {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(hexLines.enumerated()), id: \.offset) { _, line in
-                            Text(line)
-                                .font(AppFonts.mono(10.5))
-                                .foregroundStyle(p.textSecondary)
-                                .textSelection(.enabled)
+                GeometryReader { geo in
+                    ScrollView([.vertical, .horizontal]) {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(hexLines.enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(AppFonts.mono(10.5))
+                                    .foregroundStyle(p.textSecondary)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .textSelection(.enabled)
+                            }
                         }
+                        .padding(10)
+                        .frame(minWidth: geo.size.width, alignment: .leading)
                     }
-                    .padding(10)
                 }
             }
 
@@ -941,21 +945,25 @@ public struct PreviewPaneView: View {
             .background(p.bgCard.opacity(0.6))
 
             let scaledCodeSize = max(9.0, min(22.0, 11.5 * vm.previewImageZoom))
-            ScrollView([.vertical, .horizontal]) {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(lines.prefix(2000).enumerated()), id: \.offset) { idx, line in
-                        HStack(alignment: .top, spacing: 10) {
-                            Text("\(idx + 1)")
-                                .font(Font.system(size: scaledCodeSize, design: .monospaced).monospacedDigit())
-                                .foregroundStyle(p.textMuted.opacity(0.55))
-                                .frame(width: 38, alignment: .trailing)
-                            Text(SyntaxHighlighter.highlight(line: line, palette: p))
-                                .font(Font.system(size: scaledCodeSize, design: .monospaced))
-                                .textSelection(.enabled)
+            GeometryReader { geo in
+                ScrollView([.vertical, .horizontal]) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(lines.prefix(2000).enumerated()), id: \.offset) { idx, line in
+                            HStack(alignment: .top, spacing: 10) {
+                                Text("\(idx + 1)")
+                                    .font(Font.system(size: scaledCodeSize, design: .monospaced).monospacedDigit())
+                                    .foregroundStyle(p.textMuted.opacity(0.55))
+                                    .frame(width: 38, alignment: .trailing)
+                                Text(SyntaxHighlighter.highlight(line: line, palette: p))
+                                    .font(Font.system(size: scaledCodeSize, design: .monospaced))
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .textSelection(.enabled)
+                            }
                         }
                     }
+                    .padding(10)
+                    .frame(minWidth: geo.size.width, alignment: .leading)
                 }
-                .padding(10)
             }
         }
     }
