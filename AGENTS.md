@@ -1,6 +1,7 @@
 # MacExplorer — Mandatory Build, ECC & Design Critique Rules
 
 These rules apply unconditionally to every session working on `/Users/phile/Antigravity/MacExplorer`.
+The 4 canonical Karpathy rules live verbatim in `.agents/rules/karpathy-guidelines.md` (auto-loaded unconditionally); all rules below are subordinate to it.
 
 ## 1. Mandatory End-of-Build Gate (Karpathy-Aligned)
 Before bundling `/Applications/MacExplorer.app` or pushing to GitHub, ALL automated gates (1–4) MUST pass with **0 failures and 0 warnings**:
