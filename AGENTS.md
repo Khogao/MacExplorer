@@ -2,8 +2,8 @@
 
 These rules apply unconditionally to every session working on `/Users/phile/Antigravity/MacExplorer`.
 
-## 1. Mandatory End-of-Build Gate (EVERY Build — No Exceptions)
-Before finishing ANY code change, bundling `/Applications/MacExplorer.app`, or pushing to GitHub, ALL 5 gates MUST pass with **0 failures and 0 warnings**:
+## 1. Mandatory End-of-Build Gate (Karpathy-Aligned)
+Before bundling `/Applications/MacExplorer.app` or pushing to GitHub, ALL automated gates (1–4) MUST pass with **0 failures and 0 warnings**:
 
 1. **Rust Core Tests (Strict):**
    ```bash
@@ -21,11 +21,12 @@ Before finishing ANY code change, bundling `/Applications/MacExplorer.app`, or p
    ```bash
    python3 ~/.gemini/config/skills/macos27-ui-audit/scripts/audit_macos27_ui.py /Users/phile/Antigravity/MacExplorer
    ```
-5. **Independent ECC & Design Critique Check (MANDATORY at the end of EVERY build):**
-   - Run an independent `ux-ui-critic` / ECC & Design Critique review combining `design-critique`, `tastemaker`, and `macos27-ui-audit` against all changed code and UI surfaces.
-   - Verify:
-     - **ECC (Engineering, Concurrency & Crash safety):** no data loss on file ops (atomic staging + `replaceItemAt`), no main-thread sync I/O, no race conditions/deadlocks, proper error handling, zero force-unwraps (`!`).
-     - **Design Critique & UX:** hierarchy, Light/Dark WCAG AA contrast, zero overlapping overlays (HUD/Toast/sheets), clean alignment/spacing, and full compatibility with the user's dynamic **`A-/A+` font-size preference (`-2pt` to `+4pt`)**.
+5. **Diff-Scoped ECC & Design Critique Review (End of Build):**
+   - **Scope (Surgical):** Review ONLY the `git diff` and directly affected surfaces. Note pre-existing debt without drive-by refactoring (unless P0 data loss/crash).
+   - **Trigger:** Always run **ECC** on logic/I/O/concurrency changes; run **Design Critique** whenever UI/UX files are touched (skip Design Critique for trivial typo/backend-only changes).
+   - **Binary Pass Criteria (Block on P0/P1 only; log P2 as optional):**
+     - **ECC:** atomic staging + `replaceItemAt` on file replace (never delete destination before copy completes), 0 main-thread sync I/O, 0 deadlocks/races, 0 force-unwraps (`!`).
+     - **Design Critique:** Light/Dark WCAG AA contrast, 0 overlapping overlays (HUD/Toast/sheets), 0 clipping/truncation across **`A-/A+` font-size offset (`-2pt` to `+4pt`)**.
    - Fix **100% of P0/P1 findings**, re-run Gates 1–4, then bundle, sign, install, and push.
 
 > Note: `./scripts/bundle_app.sh` enforces Gates 1–4 automatically before packaging and signing.
