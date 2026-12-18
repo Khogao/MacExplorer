@@ -536,14 +536,20 @@ public struct MainWindowView: View {
         let selectedSize = tab?.selectedTotalSize ?? 0
 
         return HStack(spacing: 12) {
-            Text("\(totalItems) items")
-                .font(AppFonts.mono(11))
-                .foregroundStyle(p.textSecondary)
-
-            if selectedCount > 0 {
-                Text("·  \(selectedCount) selected (\(formatSize(selectedSize)))")
+            if tab?.isPhotosLibrary == true {
+                Text("\(vm.photoTotalCount.formatted()) items · \(vm.photoFilter.label)")
                     .font(AppFonts.mono(11))
-                    .foregroundStyle(p.textPrimary)
+                    .foregroundStyle(p.textSecondary)
+            } else {
+                Text("\(totalItems) items")
+                    .font(AppFonts.mono(11))
+                    .foregroundStyle(p.textSecondary)
+
+                if selectedCount > 0 {
+                    Text("·  \(selectedCount) selected (\(formatSize(selectedSize)))")
+                        .font(AppFonts.mono(11))
+                        .foregroundStyle(p.textPrimary)
+                }
             }
 
             if let tab, tab.showHidden {

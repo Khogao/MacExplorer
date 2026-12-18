@@ -33,6 +33,19 @@ public struct PreviewPaneView: View {
                     Spacer(minLength: 4)
 
                     Button {
+                        vm.copyPhotoAssetToClipboard(photo)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(p.textSecondary)
+                            .frame(width: 24, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Copy Image to Clipboard")
+                    .accessibilityLabel("Copy Image to Clipboard")
+
+                    Button {
                         vm.exportPhotoAssetWithPanel(photo)
                     } label: {
                         HStack(spacing: 3) {
@@ -50,6 +63,19 @@ public struct PreviewPaneView: View {
                     .buttonStyle(.plain)
                     .help("Export original photo/video to folder")
                     .accessibilityLabel("Export original photo or video")
+
+                    Button {
+                        vm.deletePhotoAsset(photo)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(p.danger)
+                            .frame(width: 24, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Delete Photo (Move to Recently Deleted)")
+                    .accessibilityLabel("Delete Photo")
                 } else {
                 if isModal || vm.previewTargetURL == nil {
                     Text(isModal ? "QUICK LOOK" : "PREVIEW")
@@ -650,25 +676,29 @@ public struct PreviewPaneView: View {
             }
 
         case .image(_, let cgImage, let w, let h, let fileSize, let exifSummary):
+            let rotDeg = Double(vm.previewRotationQuarterTurns) * 90.0
+            let isOddRot = (vm.previewRotationQuarterTurns % 2) != 0
             VStack(spacing: 8) {
                 GeometryReader { geo in
                     let availW = max(40, geo.size.width - 24)
                     let availH = max(40, geo.size.height - 24)
-                    let imgW = max(1, CGFloat(w))
-                    let imgH = max(1, CGFloat(h))
+                    let imgW = max(1, CGFloat(isOddRot ? h : w))
+                    let imgH = max(1, CGFloat(isOddRot ? w : h))
                     let fitScale = min(availW / imgW, availH / imgH)
-                    let targetW = imgW * fitScale * vm.previewImageZoom
-                    let targetH = imgH * fitScale * vm.previewImageZoom
+                    let targetW = CGFloat(w) * fitScale * vm.previewImageZoom
+                    let targetH = CGFloat(h) * fitScale * vm.previewImageZoom
 
                     if vm.previewAutoFit {
                         Image(decorative: cgImage, scale: 1.0)
                             .resizable()
                             .scaledToFit()
+                            .frame(maxWidth: isOddRot ? availH : availW, maxHeight: isOddRot ? availW : availH)
                             .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
                                     .stroke(p.imageOutline, lineWidth: 1)
                             )
+                            .rotationEffect(.degrees(rotDeg))
                             .padding(12)
                             .frame(width: geo.size.width, height: geo.size.height)
                     } else {
@@ -682,14 +712,18 @@ public struct PreviewPaneView: View {
                                     RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
                                         .stroke(p.imageOutline, lineWidth: 1)
                                 )
+                                .rotationEffect(.degrees(rotDeg))
                                 .padding(12)
-                                .frame(minWidth: geo.size.width, minHeight: geo.size.height)
+                                .frame(
+                                    minWidth: max(geo.size.width, (isOddRot ? targetH : targetW) + 24),
+                                    minHeight: max(geo.size.height, (isOddRot ? targetW : targetH) + 24)
+                                )
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(w) × \(h) px · \(formatSize(fileSize))")
                             .font(AppFonts.mono(11))
@@ -702,6 +736,7 @@ public struct PreviewPaneView: View {
                         }
                     }
                     Spacer()
+                    rotatePill(palette: p)
                     zoomPill(palette: p)
                 }
                 .padding(.horizontal, 12)
@@ -966,6 +1001,7 @@ public struct PreviewPaneView: View {
                 }
                 Spacer()
                 if !photo.isVideo {
+                    rotatePill(palette: p)
                     zoomPill(palette: p)
                 }
             }
@@ -977,20 +1013,25 @@ public struct PreviewPaneView: View {
                 PhotoKitVideoPlayerView(playerItem: playerItem, assetID: photo.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let img = vm.selectedPhotoFullImage {
+                let rotDeg = Double(vm.previewRotationQuarterTurns) * 90.0
+                let isOddRot = (vm.previewRotationQuarterTurns % 2) != 0
                 GeometryReader { geo in
                     let availW = max(40, geo.size.width - 24)
                     let availH = max(40, geo.size.height - 24)
-                    let imgW = max(1, img.size.width)
-                    let imgH = max(1, img.size.height)
+                    let rawW = max(1, img.size.width)
+                    let rawH = max(1, img.size.height)
+                    let imgW = isOddRot ? rawH : rawW
+                    let imgH = isOddRot ? rawW : rawH
                     let fitScale = min(availW / imgW, availH / imgH)
-                    let targetW = imgW * fitScale * vm.previewImageZoom
-                    let targetH = imgH * fitScale * vm.previewImageZoom
+                    let targetW = rawW * fitScale * vm.previewImageZoom
+                    let targetH = rawH * fitScale * vm.previewImageZoom
 
                     if vm.previewAutoFit {
                         Image(nsImage: img)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
-                            .frame(maxWidth: availW, maxHeight: availH)
+                            .frame(maxWidth: isOddRot ? availH : availW, maxHeight: isOddRot ? availW : availH)
+                            .rotationEffect(.degrees(rotDeg))
                             .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
                     } else {
                         ScrollView([.vertical, .horizontal], showsIndicators: true) {
@@ -998,9 +1039,10 @@ public struct PreviewPaneView: View {
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
                                 .frame(width: targetW, height: targetH)
+                                .rotationEffect(.degrees(rotDeg))
                                 .frame(
-                                    minWidth: max(geo.size.width, targetW + 24),
-                                    minHeight: max(geo.size.height, targetH + 24),
+                                    minWidth: max(geo.size.width, (isOddRot ? targetH : targetW) + 24),
+                                    minHeight: max(geo.size.height, (isOddRot ? targetW : targetH) + 24),
                                     alignment: .center
                                 )
                         }
@@ -1028,7 +1070,16 @@ public struct PreviewPaneView: View {
                         .foregroundStyle(p.danger)
                 }
                 Spacer()
-                if vm.selectedPhotoLoading {
+                if let progress = vm.selectedPhotoCloudProgress, progress < 1.0 {
+                    HStack(spacing: 4) {
+                        Image(systemName: "icloud.and.arrow.down")
+                            .font(.system(size: 10))
+                            .foregroundStyle(p.accent)
+                        Text("\(Int((progress * 100).rounded()))%")
+                            .font(AppFonts.mono(10))
+                            .foregroundStyle(p.accent)
+                    }
+                } else if vm.selectedPhotoLoading {
                     ProgressView().controlSize(.mini)
                 }
             }
@@ -1039,6 +1090,40 @@ public struct PreviewPaneView: View {
                 Rectangle().fill(p.border).frame(height: 1)
             }
         }
+    }
+
+    private func rotatePill(palette p: Palette) -> some View {
+        HStack(spacing: 2) {
+            Button {
+                vm.rotatePreviewLeft()
+            } label: {
+                Image(systemName: "rotate.left")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .frame(width: 20, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Rotate Left 90°")
+            .accessibilityLabel("Rotate Left 90 degrees")
+
+            Button {
+                vm.rotatePreviewRight()
+            } label: {
+                Image(systemName: "rotate.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .frame(width: 20, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Rotate Right 90°")
+            .accessibilityLabel("Rotate Right 90 degrees")
+        }
+        .foregroundStyle(p.textPrimary)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(Capsule().fill(p.bgCard))
+        .overlay(Capsule().stroke(p.border, lineWidth: 1))
+        .fixedSize()
     }
 
     private func zoomPill(palette p: Palette) -> some View {

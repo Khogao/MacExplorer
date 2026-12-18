@@ -112,7 +112,11 @@ public struct SidebarView: View {
                         ScrollView(.vertical, showsIndicators: true) {
                             LazyVStack(alignment: .leading, spacing: 1) {
                                 ForEach(nodes) { node in
-                                    folderTreeRow(node: node, matchedShortcut: matchedShortcut, palette: p)
+                                    folderTreeRow(
+                                        node: node,
+                                        suppressPrimaryHighlight: inPhotosLibrary || vm.activeTagView != nil || matchedShortcut,
+                                        palette: p
+                                    )
                                 }
                             }
                         }
@@ -361,12 +365,12 @@ public struct SidebarView: View {
 
     private func folderTreeRow(
         node: ExplorerViewModel.FolderTreeNode,
-        matchedShortcut: Bool,
+        suppressPrimaryHighlight: Bool,
         palette p: Palette
     ) -> some View {
         let indent = CGFloat(min(node.depth, 6)) * 10
-        let primarySelected = node.isCurrent && !matchedShortcut
-        let secondarySelected = node.isCurrent && matchedShortcut
+        let primarySelected = node.isCurrent && !suppressPrimaryHighlight
+        let secondarySelected = node.isCurrent && suppressPrimaryHighlight
         return HStack(spacing: 3) {
             Button {
                 vm.toggleTreeExpanded(node.url)

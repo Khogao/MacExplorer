@@ -60,6 +60,7 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var previewAutoFit: Bool = true
     @Published public var previewImageZoom: CGFloat = 1.0
     @Published public var previewFitToken: Int = 0
+    @Published public var previewRotationQuarterTurns: Int = 0
     @Published public var previewPaneWidth: CGFloat = {
         let saved = UserDefaults.standard.double(forKey: "ui.previewPaneWidth")
         return saved >= 240 ? CGFloat(saved) : 380
@@ -87,16 +88,18 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var indexMode: IndexMode = .indexing
     @Published public var indexedCount: Int = 0
 
-    // Apple Photos Library Browser (native PhotoKit)
+    // Apple Photos Library Browser (native PhotoKit — uncapped virtualized snapshot)
     @Published public var photoAuthState: PhotoLibraryAuthState = PhotoLibraryEngine.shared.currentAuthState()
     @Published public var photoFilter: PhotoSmartFilter = .all
-    @Published public var photoAssets: [PhotoAssetItem] = []
+    @Published public var photoTotalCount: Int = 0
+    @Published public var photoSnapshotVersion: Int = 0
     @Published public var photoAlbums: [PhotoAlbumSummary] = []
     @Published public var photoLoading: Bool = false
     @Published public var selectedPhotoAsset: PhotoAssetItem? = nil
     @Published public var selectedPhotoFullImage: NSImage? = nil
     @Published public var selectedPhotoPlayerItem: AVPlayerItem? = nil
     @Published public var selectedPhotoLoading: Bool = false
+    @Published public var selectedPhotoCloudProgress: Double? = nil
     private var photoPreviewTask: Task<Void, Never>? = nil
 
     // Miller Columns cache
@@ -952,12 +955,13 @@ public final class ExplorerViewModel: ObservableObject {
         photoLoading = true
         let filter = photoFilter
         Task.detached(priority: .userInitiated) {
-            let albums = PhotoLibraryEngine.shared.fetchAlbums()
-            let assets = PhotoLibraryEngine.shared.fetchAssets(filter: filter)
+            let count = PhotoLibraryEngine.shared.loadSnapshot(filter: filter)
+            let albums = PhotoLibraryEngine.shared.fetchAllAlbums()
             await MainActor.run { [weak self] in
                 guard let self else { return }
+                self.photoTotalCount = count
+                self.photoSnapshotVersion &+= 1
                 self.photoAlbums = albums
-                self.photoAssets = assets
                 self.photoLoading = false
             }
         }
@@ -968,29 +972,40 @@ public final class ExplorerViewModel: ObservableObject {
         selectedPhotoFullImage = PhotoLibraryEngine.shared.cachedThumbnail(for: asset.id)
         selectedPhotoPlayerItem = nil
         selectedPhotoLoading = true
+        selectedPhotoCloudProgress = nil
         previewAutoFit = true
         previewImageZoom = 1.0
+        previewRotationQuarterTurns = 0
         showPreviewPane = true
 
         photoPreviewTask?.cancel()
-        photoPreviewTask = Task.detached(priority: .userInitiated) {
+        let assetID = asset.id
+        photoPreviewTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let reportProgress: @Sendable (Double) -> Void = { progress in
+                DispatchQueue.main.async {
+                    guard let self, self.selectedPhotoAsset?.id == assetID else { return }
+                    self.selectedPhotoCloudProgress = progress
+                }
+            }
             if asset.isVideo {
-                let item = await PhotoLibraryEngine.shared.loadVideoPlayerItem(for: asset.id)
-                let poster = await PhotoLibraryEngine.shared.loadFullImage(for: asset.id, maxDimension: 1200)
+                let item = await PhotoLibraryEngine.shared.loadVideoPlayerItem(for: assetID, onProgress: reportProgress)
+                let poster = await PhotoLibraryEngine.shared.loadFullImage(for: assetID, maxDimension: 1200)
                 guard !Task.isCancelled else { return }
-                await MainActor.run { [weak self] in
-                    guard let self, self.selectedPhotoAsset?.id == asset.id else { return }
+                await MainActor.run {
+                    guard let self, self.selectedPhotoAsset?.id == assetID else { return }
                     self.selectedPhotoPlayerItem = item
                     if let poster { self.selectedPhotoFullImage = poster }
                     self.selectedPhotoLoading = false
+                    self.selectedPhotoCloudProgress = nil
                 }
             } else {
-                let full = await PhotoLibraryEngine.shared.loadFullImage(for: asset.id, maxDimension: 2200)
+                let full = await PhotoLibraryEngine.shared.loadFullImage(for: assetID, maxDimension: 2200, onProgress: reportProgress)
                 guard !Task.isCancelled else { return }
-                await MainActor.run { [weak self] in
-                    guard let self, self.selectedPhotoAsset?.id == asset.id else { return }
+                await MainActor.run {
+                    guard let self, self.selectedPhotoAsset?.id == assetID else { return }
                     if let full { self.selectedPhotoFullImage = full }
                     self.selectedPhotoLoading = false
+                    self.selectedPhotoCloudProgress = nil
                 }
             }
         }
@@ -1003,6 +1018,7 @@ public final class ExplorerViewModel: ObservableObject {
         selectedPhotoFullImage = nil
         selectedPhotoPlayerItem = nil
         selectedPhotoLoading = false
+        selectedPhotoCloudProgress = nil
     }
 
     public func exportPhotoAssetWithPanel(_ asset: PhotoAssetItem) {
@@ -1030,6 +1046,74 @@ public final class ExplorerViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    public func copyPhotoAssetToClipboard(_ asset: PhotoAssetItem) {
+        let assetID = asset.id
+        let name = asset.filename
+        Task.detached(priority: .userInitiated) {
+            if let img = await PhotoLibraryEngine.shared.loadFullImage(for: assetID, maxDimension: 3000) {
+                await MainActor.run { [weak self] in
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.writeObjects([img])
+                    self?.showToast("Copied \(name) to clipboard")
+                }
+            } else {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Could not load \(name) to copy", isError: true)
+                }
+            }
+        }
+    }
+
+    public func deletePhotoAsset(_ asset: PhotoAssetItem) {
+        let assetID = asset.id
+        let name = asset.filename
+        Task.detached(priority: .userInitiated) {
+            do {
+                try await PhotoLibraryEngine.shared.deleteAsset(assetID: assetID)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if self.selectedPhotoAsset?.id == assetID {
+                        self.clearSelectedPhoto()
+                    }
+                    self.showToast("Moved \(name) to Recently Deleted")
+                    self.reloadPhotosLibrary()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Delete cancelled or failed: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func toggleFavoritePhotoAsset(_ asset: PhotoAssetItem) {
+        let assetID = asset.id
+        let nextFav = !asset.isFavorite
+        Task.detached(priority: .userInitiated) {
+            do {
+                try await PhotoLibraryEngine.shared.setFavorite(assetID: assetID, isFavorite: nextFav)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.showToast(nextFav ? "Added to Favorites" : "Removed from Favorites")
+                    self.reloadPhotosLibrary()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Could not update Favorite: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func rotatePreviewLeft() {
+        previewRotationQuarterTurns = (previewRotationQuarterTurns + 3) % 4
+    }
+
+    public func rotatePreviewRight() {
+        previewRotationQuarterTurns = (previewRotationQuarterTurns + 1) % 4
     }
 
     // MARK: - File Operations
@@ -1475,6 +1559,7 @@ public final class ExplorerViewModel: ObservableObject {
         previewShowSource = false
         previewAutoFit = true
         previewImageZoom = 1.0
+        previewRotationQuarterTurns = 0
         previewGen &+= 1
         let gen = previewGen
         previewPayload = .loading(std)

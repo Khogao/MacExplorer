@@ -1,9 +1,22 @@
 import SwiftUI
 import AppKit
+import Photos
 
 private final class PhotoThumbBox: ObservableObject {
     @Published var image: NSImage? = nil
     var loadedID: String = ""
+    var activeRequestID: PHImageRequestID? = nil
+
+    func cancelPending() {
+        if let req = activeRequestID {
+            PhotoLibraryEngine.shared.cancelImageRequest(req)
+            activeRequestID = nil
+        }
+    }
+
+    deinit {
+        cancelPending()
+    }
 }
 
 @MainActor
@@ -19,9 +32,13 @@ public struct PhotoLibraryView: View {
         VStack(spacing: 0) {
             filterBar(palette: p)
 
+            if vm.photoAuthState == .limited {
+                limitedAccessBanner(palette: p)
+            }
+
             if !vm.photoAuthState.isAccessible {
                 permissionGate(palette: p)
-            } else if vm.photoLoading && vm.photoAssets.isEmpty {
+            } else if vm.photoLoading && vm.photoTotalCount == 0 {
                 VStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.regular)
@@ -31,7 +48,7 @@ public struct PhotoLibraryView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(p.bgCanvas)
-            } else if vm.photoAssets.isEmpty {
+            } else if vm.photoTotalCount == 0 {
                 VStack(spacing: 10) {
                     Image(systemName: "photo.on.rectangle.angled")
                         .font(.system(size: 32, weight: .light))
@@ -49,15 +66,18 @@ public struct PhotoLibraryView: View {
                 let cols = [GridItem(.adaptive(minimum: 128, maximum: 168), spacing: 8)]
                 ScrollView(.vertical) {
                     LazyVGrid(columns: cols, spacing: 8) {
-                        ForEach(vm.photoAssets) { asset in
-                            PhotoGridCellView(
-                                vm: vm,
-                                asset: asset,
-                                isSelected: vm.selectedPhotoAsset?.id == asset.id,
-                                palette: p
-                            )
+                        ForEach(0..<vm.photoTotalCount, id: \.self) { index in
+                            if let asset = PhotoLibraryEngine.shared.assetItem(at: index) {
+                                PhotoGridCellView(
+                                    vm: vm,
+                                    asset: asset,
+                                    isSelected: vm.selectedPhotoAsset?.id == asset.id,
+                                    palette: p
+                                )
+                            }
                         }
                     }
+                    .id(vm.photoSnapshotVersion)
                     .padding(12)
                 }
                 .background(p.bgCanvas)
@@ -65,8 +85,38 @@ public struct PhotoLibraryView: View {
         }
     }
 
+    private func limitedAccessBanner(palette p: Palette) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(p.warning)
+            Text("Limited Photos Access — macOS is hiding part of your library. Grant Full Access in Privacy Settings to see all photos.")
+                .font(AppFonts.ui(11.5))
+                .foregroundStyle(p.textPrimary)
+                .lineLimit(1)
+            Spacer()
+            Button("Privacy Settings") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(p.warning.opacity(0.14))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(p.border).frame(height: 1)
+        }
+    }
+
     private func filterBar(palette p: Palette) -> some View {
-        HStack(spacing: 6) {
+        let smartAlbums = vm.photoAlbums.filter { $0.group == .smart }
+        let userAlbums = vm.photoAlbums.filter { $0.group == .user }
+        let sharedAlbums = vm.photoAlbums.filter { $0.group == .shared }
+
+        return HStack(spacing: 6) {
             Button {
                 vm.closePhotosLibrary()
             } label: {
@@ -101,11 +151,37 @@ public struct PhotoLibraryView: View {
 
                     if !vm.photoAlbums.isEmpty {
                         Menu {
-                            ForEach(vm.photoAlbums) { album in
-                                Button {
-                                    vm.setPhotoFilter(.album(id: album.id, title: album.title))
-                                } label: {
-                                    Text("\(album.title) (\(album.count))")
+                            if !smartAlbums.isEmpty {
+                                Section("Smart Albums") {
+                                    ForEach(smartAlbums) { album in
+                                        Button {
+                                            vm.setPhotoFilter(.collection(id: album.id, title: album.title, isShared: false))
+                                        } label: {
+                                            Label("\(album.title) (\(album.count.formatted()))", systemImage: album.sfSymbol)
+                                        }
+                                    }
+                                }
+                            }
+                            if !userAlbums.isEmpty {
+                                Section("My Albums") {
+                                    ForEach(userAlbums) { album in
+                                        Button {
+                                            vm.setPhotoFilter(.collection(id: album.id, title: album.title, isShared: false))
+                                        } label: {
+                                            Label("\(album.title) (\(album.count.formatted()))", systemImage: album.sfSymbol)
+                                        }
+                                    }
+                                }
+                            }
+                            if !sharedAlbums.isEmpty {
+                                Section("Shared Albums (iCloud)") {
+                                    ForEach(sharedAlbums) { album in
+                                        Button {
+                                            vm.setPhotoFilter(.collection(id: album.id, title: album.title, isShared: true))
+                                        } label: {
+                                            Label("\(album.title) (\(album.count.formatted()))", systemImage: album.sfSymbol)
+                                        }
+                                    }
                                 }
                             }
                         } label: {
@@ -132,8 +208,8 @@ public struct PhotoLibraryView: View {
                         }
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
-                        .help("Filter by Photos Album")
-                        .accessibilityLabel("Filter by Photos Album")
+                        .help("Browse Smart Albums, My Albums, and iCloud Shared Albums")
+                        .accessibilityLabel("Browse Smart, User, and Shared Albums")
                     }
                 }
             }
@@ -141,7 +217,7 @@ public struct PhotoLibraryView: View {
             Spacer(minLength: 4)
 
             if vm.photoAuthState.isAccessible {
-                Text("\(vm.photoAssets.count.formatted()) items")
+                Text("\(vm.photoTotalCount.formatted()) items")
                     .font(AppFonts.mono(10.5))
                     .foregroundStyle(p.textMuted)
                     .fixedSize()
@@ -188,12 +264,12 @@ public struct PhotoLibraryView: View {
     }
 
     private var isAlbumActive: Bool {
-        if case .album = vm.photoFilter { return true }
+        if case .collection = vm.photoFilter { return true }
         return false
     }
 
     private var albumChipLabel: String {
-        if case .album(_, let title) = vm.photoFilter { return title }
+        if case .collection(_, let title, _) = vm.photoFilter { return title }
         return "Albums"
     }
 
@@ -238,8 +314,8 @@ public struct PhotoLibraryView: View {
 
             Text(
                 vm.photoAuthState == .denied || vm.photoAuthState == .restricted
-                    ? "macOS blocked access to your Photos Library. Enable MacExplorer in System Settings → Privacy & Security → Photos, then click Reload."
-                    : "macOS protects Photos Library.photoslibrary behind Photos privacy permission. Grant one-time access to browse, preview, and export your photos right inside MacExplorer."
+                    ? "macOS blocked access to your Photos Library. Enable MacExplorer in System Settings → Privacy & Security → Photos, then click Re-check Access."
+                    : "macOS protects Photos Library.photoslibrary behind Photos privacy permission. Grant one-time Full Access to browse, preview, and export your entire Photos Library right inside MacExplorer."
             )
             .font(AppFonts.ui(12.5))
             .foregroundStyle(p.textSecondary)
@@ -302,16 +378,23 @@ private struct PhotoGridCellView: View {
                         .foregroundStyle(palette.textMuted)
                 }
 
-                // Badges overlay (favorite heart + video duration)
+                // Badges overlay (Live Photo, Favorite heart, Video duration)
                 VStack {
                     HStack {
+                        if asset.isLivePhoto {
+                            Image(systemName: "livephoto")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(3.5)
+                                .background(Circle().fill(Color.black.opacity(0.45)))
+                        }
                         Spacer()
                         if asset.isFavorite {
                             Image(systemName: "heart.fill")
                                 .font(.system(size: 10))
                                 .foregroundStyle(.white)
                                 .padding(4)
-                                .background(Circle().fill(Color.black.opacity(0.48)))
+                                .background(Circle().fill(Color.black.opacity(0.45)))
                         }
                     }
                     Spacer()
@@ -353,6 +436,9 @@ private struct PhotoGridCellView: View {
             vm.selectPhotoAsset(asset)
         }
         .contextMenu {
+            Button("Copy Image") {
+                vm.copyPhotoAssetToClipboard(asset)
+            }
             Button("Export Original to Folder…") {
                 vm.exportPhotoAssetWithPanel(asset)
             }
@@ -361,22 +447,36 @@ private struct PhotoGridCellView: View {
                 vm.exportPhotoAsset(asset, toFolder: desktop)
             }
             Divider()
+            Button(asset.isFavorite ? "Remove from Favorites" : "Add to Favorites") {
+                vm.toggleFavoritePhotoAsset(asset)
+            }
             Button("Open Apple Photos") {
                 NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Photos.app"))
             }
+            Divider()
+            Button("Delete Photo…", role: .destructive) {
+                vm.deletePhotoAsset(asset)
+            }
         }
-        .task(id: asset.id) {
+        .onAppear {
             if thumb.loadedID == asset.id, thumb.image != nil { return }
+            thumb.cancelPending()
+            thumb.loadedID = asset.id
             if let cached = PhotoLibraryEngine.shared.cachedThumbnail(for: asset.id) {
-                thumb.loadedID = asset.id
                 thumb.image = cached
                 return
             }
-            let img = await PhotoLibraryEngine.shared.loadThumbnail(for: asset.id)
-            if !Task.isCancelled {
-                thumb.loadedID = asset.id
-                thumb.image = img
+            let targetID = asset.id
+            thumb.activeRequestID = PhotoLibraryEngine.shared.requestProgressiveThumbnail(for: targetID) { img in
+                DispatchQueue.main.async {
+                    if thumb.loadedID == targetID {
+                        thumb.image = img
+                    }
+                }
             }
+        }
+        .onDisappear {
+            thumb.cancelPending()
         }
     }
 }
