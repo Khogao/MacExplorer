@@ -130,6 +130,7 @@ public enum AIViewAction: Hashable, Sendable {
     case sort(SortKey, SortOrder)
     case selectMatching(String)
     case previewFile(String)
+    case searchFolder(String)
 }
 
 public struct AIPlannedOp: Identifiable, Hashable, Sendable {
@@ -245,6 +246,7 @@ public enum AIPlanParser {
         let stdBase = baseDir.standardizedFileURL
         let fm = FileManager.default
         var ops: [AIPlannedOp] = []
+        var seenOpKeys = Set<String>()
         for raw in (decoded.operations ?? []) {
             let lowerKind = raw.kind.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             guard let kind = AIOpKind(rawValue: lowerKind) else {
@@ -267,6 +269,8 @@ public enum AIPlanParser {
             if err == "__HALLUCINATED_SOURCE__" {
                 continue
             }
+            let dedupKey = "\(kind.rawValue)|\(src.lowercased())|\(dst.lowercased())|\((raw.tag ?? "").lowercased())"
+            guard seenOpKeys.insert(dedupKey).inserted else { continue }
             ops.append(AIPlannedOp(
                 kind: kind,
                 sourceRel: src,
@@ -522,6 +526,20 @@ public actor AIAssistant {
             }
         }
 
+        // Recursive folder search commands ("find video files", "tìm phim", "list pdf", "search ...")
+        for prefix in ["find ", "search ", "tìm kiếm ", "tim kiem ", "tìm ", "tim ", "liệt kê ", "liet ke ", "list ", "show all "] {
+            if lower.hasPrefix(prefix) {
+                let term = String(lower.dropFirst(prefix.count))
+                    .replacingOccurrences(of: "all ", with: "")
+                    .replacingOccurrences(of: "tất cả ", with: "")
+                    .replacingOccurrences(of: "các ", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !term.isEmpty {
+                    return .searchFolder(term)
+                }
+            }
+        }
+
         // Filter commands
         for prefix in ["lọc ", "loc ", "filter ", "chỉ hiện ", "only show "] {
             if lower.hasPrefix(prefix) {
@@ -568,6 +586,7 @@ public actor AIAssistant {
         case .sort(let key, let order): return "Sorted by \(key.rawValue.capitalized) (\(order == .asc ? "Asc" : "Desc"))"
         case .selectMatching(let term): return "Selected items matching \"\(term)\""
         case .previewFile(let name): return "Opened Preview for \"\(name)\""
+        case .searchFolder(let query): return "Searching folder & subfolders for \"\(query)\""
         }
     }
 

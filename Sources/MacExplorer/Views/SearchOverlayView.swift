@@ -18,6 +18,7 @@ public struct SearchOverlayView: View {
                         .font(AppFonts.ui(10.5, weight: .bold))
                         .tracking(0.8)
                         .foregroundStyle(p.accent)
+                        .fixedSize()
 
                     Picker("", selection: Binding(
                         get: { vm.searchMode },
@@ -28,32 +29,37 @@ public struct SearchOverlayView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 210)
+                    .frame(width: 280)
                     .labelsHidden()
 
                     if vm.searchMode == .filename {
                         Text("\(vm.indexedCount.formatted()) indexed")
                             .font(AppFonts.ui(11.5))
                             .foregroundStyle(p.textMuted)
+                            .lineLimit(1)
                     } else if let folder = vm.currentTab?.title {
                         Text("in \(folder)")
                             .font(AppFonts.ui(11.5))
                             .foregroundStyle(p.textMuted)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
 
                     if !vm.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
-                        let count = vm.searchMode == .filename ? vm.searchResults.count : vm.contentSearchResults.count
-                        Text("·  \(count) hits (\(vm.searchElapsedMs) ms)")
+                        let count = vm.searchMode == .content ? vm.contentSearchResults.count : vm.searchResults.count
+                        Text("· \(count) hits (\(vm.searchElapsedMs) ms)")
                             .font(AppFonts.mono(11))
                             .foregroundStyle(p.success)
+                            .lineLimit(1)
+                            .fixedSize()
                     }
 
-                    Spacer()
+                    Spacer(minLength: 4)
 
                     Text("ESC")
                         .font(AppFonts.mono(10))
                         .foregroundStyle(p.textMuted)
+                        .fixedSize()
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(RoundedRectangle(cornerRadius: 4).fill(p.bgCanvas))
@@ -66,9 +72,11 @@ public struct SearchOverlayView: View {
                         .foregroundStyle(p.accent)
 
                     TextField(
-                        vm.searchMode == .filename
-                            ? "Type filename or path keywords (e.g. package swift, screenshot png)…"
-                            : "Search inside files in current folder (code, markdown, json, csv, html)…",
+                        vm.searchMode == .currentFolder
+                            ? "Search folder & subfolders by name or type (e.g. video files, pdf, ảnh, report)…"
+                            : vm.searchMode == .filename
+                            ? "Search across Mac by filename or type (e.g. video files, package swift)…"
+                            : "Search inside text files in current folder (code, markdown, json, csv, html)…",
                         text: Binding(
                             get: { vm.searchQuery },
                             set: { vm.runGlobalSearch($0) }
@@ -79,7 +87,7 @@ public struct SearchOverlayView: View {
                     .foregroundStyle(p.textPrimary)
                     .focused($inputFocused)
                     .onSubmit {
-                        if vm.searchMode == .filename {
+                        if vm.searchMode != .content {
                             if vm.searchSelectedIndex < vm.searchResults.count {
                                 vm.jumpToSearchResult(vm.searchResults[vm.searchSelectedIndex])
                             }
@@ -110,7 +118,9 @@ public struct SearchOverlayView: View {
                     ScrollView(.vertical) {
                         if vm.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
                             Text(
-                                vm.searchMode == .filename
+                                vm.searchMode == .currentFolder
+                                    ? "Search recursively in this folder & all subfolders. Try \"video files\", \"audio\", \"images\", \"pdf\", or any filename keyword. ↑↓ to navigate, Enter to jump."
+                                    : vm.searchMode == .filename
                                     ? "Start typing to search across your Mac instantly (Fast Index + Spotlight). ↑↓ to navigate, Enter to jump, Esc to close."
                                     : "Type 2+ characters to search inside text/code/markdown/json/csv/html files in the current folder (skips secrets & build dirs)."
                             )
@@ -168,10 +178,21 @@ public struct SearchOverlayView: View {
                             LazyVStack(spacing: 3) {
                                 ForEach(Array(vm.searchResults.enumerated()), id: \.element.id) { idx, item in
                                     let selected = idx == vm.searchSelectedIndex
+                                    let itemKind = classifyFile(isDir: item.isDir, extLower: item.url.pathExtension.lowercased())
+                                    let subtitle: String = {
+                                        let parentPath = item.url.deletingLastPathComponent().path
+                                        if vm.searchMode == .currentFolder,
+                                           let rootPath = vm.currentTab?.currentDir.standardizedFileURL.path,
+                                           parentPath.hasPrefix(rootPath) {
+                                            let rel = String(parentPath.dropFirst(rootPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                                            return rel.isEmpty ? "In current folder" : rel
+                                        }
+                                        return parentPath
+                                    }()
                                     HStack(spacing: 10) {
-                                        Image(systemName: item.isDir ? "folder.fill" : "doc.text")
+                                        Image(systemName: itemKind.sfSymbol)
                                             .font(.system(size: 13))
-                                            .foregroundStyle(item.isDir ? p.folder : p.code)
+                                            .foregroundStyle(p.color(for: itemKind))
                                             .frame(width: 20, alignment: .center)
 
                                         VStack(alignment: .leading, spacing: 2) {
@@ -179,13 +200,19 @@ public struct SearchOverlayView: View {
                                                 .font(AppFonts.ui(13, weight: .semibold))
                                                 .foregroundStyle(p.textPrimary)
                                                 .lineLimit(1)
-                                            Text(item.url.deletingLastPathComponent().path)
+                                            Text(subtitle)
                                                 .font(AppFonts.mono(10.5))
                                                 .foregroundStyle(p.textMuted)
                                                 .lineLimit(1)
                                                 .truncationMode(.head)
                                         }
                                         Spacer()
+                                        if let sz = item.fileSize, !item.isDir {
+                                            Text(formatSize(sz))
+                                                .font(AppFonts.mono(10.5))
+                                                .foregroundStyle(p.textMuted)
+                                                .fixedSize()
+                                        }
                                         if item.fromSpotlight {
                                             Text("Spotlight")
                                                 .font(AppFonts.mono(9.5))
@@ -221,7 +248,7 @@ public struct SearchOverlayView: View {
                 }
             }
             .padding(16)
-            .frame(maxWidth: 680)
+            .frame(maxWidth: 740)
             .liquidGlassRounded(16, interactive: false)
             .shadow(color: .black.opacity(0.28), radius: 28, y: 14)
             .padding(.horizontal, 24)

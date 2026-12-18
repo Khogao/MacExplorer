@@ -15,7 +15,8 @@ public struct RenameState {
 }
 
 public enum GlobalSearchMode: String, CaseIterable, Sendable {
-    case filename = "Filename"
+    case currentFolder = "This Folder"
+    case filename = "This Mac"
     case content = "In-File Content"
 }
 
@@ -122,7 +123,7 @@ public final class ExplorerViewModel: ObservableObject {
 
     // Everything-style global search overlay (Filename + In-File Content)
     @Published public var searchOverlayOpen: Bool = false
-    @Published public var searchMode: GlobalSearchMode = .filename
+    @Published public var searchMode: GlobalSearchMode = .currentFolder
     @Published public var searchQuery: String = ""
     @Published public var searchResults: [SearchResultItem] = []
     @Published public var contentSearchResults: [ContentSearchHit] = []
@@ -2408,7 +2409,26 @@ public final class ExplorerViewModel: ObservableObject {
             return
         }
 
+        // If the user types a pure file-type query (e.g. "video files", "phim", "pdf") while on
+        // In-File Content, route seamlessly to recursive This Folder search so they see matching files.
+        let parsedType = SearchIndexer.parseFileTypeQuery(trimmed)
+        if searchMode == .content, parsedType.kind != nil, parsedType.remainingTokens.isEmpty {
+            searchMode = .currentFolder
+        }
+
         switch searchMode {
+        case .currentFolder:
+            guard let dir = currentTab?.currentDir else { return }
+            searchTask = Task.detached(priority: .userInitiated) {
+                let (results, elapsed) = SearchIndexer.searchInDirectory(dir, query: trimmed, limit: 200)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.searchQuery == query, self.searchMode == .currentFolder else { return }
+                    self.searchResults = results
+                    self.searchElapsedMs = elapsed
+                    self.searchSelectedIndex = 0
+                }
+            }
         case .filename:
             let indexer = searchIndexer
             searchTask = Task.detached(priority: .userInitiated) {
@@ -2568,6 +2588,10 @@ public final class ExplorerViewModel: ObservableObject {
                 syncPreviewWithFocus()
                 showToast("Previewing \"\(name)\"")
             }
+        case .searchFolder(let query):
+            searchOverlayOpen = true
+            searchMode = .currentFolder
+            runGlobalSearch(query)
         }
     }
 

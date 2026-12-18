@@ -258,7 +258,7 @@ final class KeyboardRouter {
 
         // Up/Down navigation inside Instant Search Overlay
         if vm.searchOverlayOpen {
-            let resultCount = vm.searchMode == .filename ? vm.searchResults.count : vm.contentSearchResults.count
+            let resultCount = vm.searchMode == .content ? vm.contentSearchResults.count : vm.searchResults.count
             if keyCode == 125 { // Down
                 if resultCount > 0 {
                     vm.searchSelectedIndex = min(resultCount - 1, vm.searchSelectedIndex + 1)

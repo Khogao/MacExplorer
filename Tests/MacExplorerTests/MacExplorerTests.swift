@@ -290,6 +290,8 @@ import Testing
     #expect(assistant.parseInstantViewAction("lọc file pdf", entries: []) == .filter("pdf"))
     #expect(assistant.parseInstantViewAction("sắp xếp theo dung lượng giảm dần", entries: []) == .sort(.size, .desc))
     #expect(assistant.parseInstantViewAction("select all swift", entries: []) == .selectMatching("swift"))
+    #expect(assistant.parseInstantViewAction("find video files", entries: []) == .searchFolder("video files"))
+    #expect(assistant.parseInstantViewAction("tìm file video", entries: []) == .searchFolder("file video"))
     #expect(assistant.parseInstantViewAction("file này chứa gì?", entries: []) == nil)
 }
 
@@ -381,6 +383,40 @@ import Testing
     #expect(FileSystemWorker.parseICloudPlaceholder(rawName: ".gitignore", url: nil) == nil)
     #expect(FileSystemWorker.parseICloudPlaceholder(rawName: ".icloud", url: nil) == nil)
     #expect(FileSystemWorker.parseICloudPlaceholder(rawName: "notes.icloud", url: nil) == nil)
+}
+
+@Test func searchIndexerFileTypeAndRecursiveFolderSearch() throws {
+    let q1 = SearchIndexer.parseFileTypeQuery("video files")
+    #expect(q1.kind == .video)
+    #expect(q1.remainingTokens.isEmpty)
+
+    let q2 = SearchIndexer.parseFileTypeQuery("video 2024")
+    #expect(q2.kind == .video)
+    #expect(q2.remainingTokens == ["2024"])
+
+    let q3 = SearchIndexer.parseFileTypeQuery("phim")
+    #expect(q3.kind == .video)
+
+    let q4 = SearchIndexer.parseFileTypeQuery("ảnh")
+    #expect(q4.kind == .image)
+
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("MacExplorerVideoSearch-\(UUID().uuidString)")
+    let sub = tmp.appendingPathComponent("Subfolder/Deep")
+    try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    try Data([0x00, 0x01]).write(to: tmp.appendingPathComponent("clip1.mp4"))
+    try Data([0x00, 0x02]).write(to: sub.appendingPathComponent("movie_2024.mkv"))
+    try "hello".write(to: tmp.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+    try "img".write(to: sub.appendingPathComponent("cover.jpg"), atomically: true, encoding: .utf8)
+
+    let (allVideos, _) = SearchIndexer.searchInDirectory(tmp, query: "video files", limit: 50)
+    #expect(allVideos.count == 2)
+    #expect(Set(allVideos.map(\.name)) == Set(["clip1.mp4", "movie_2024.mkv"]))
+
+    let (filteredVideos, _) = SearchIndexer.searchInDirectory(tmp, query: "video 2024", limit: 50)
+    #expect(filteredVideos.count == 1)
+    #expect(filteredVideos.first?.name == "movie_2024.mkv")
 }
 
 @Test func archiveEngineZipSlipAndTarExtraction() async throws {

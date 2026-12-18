@@ -14,6 +14,21 @@ public struct SearchResultItem: Identifiable, Hashable, Sendable {
     public let url: URL
     public let isDir: Bool
     public let fromSpotlight: Bool
+    public let fileSize: UInt64?
+
+    public init(
+        name: String,
+        url: URL,
+        isDir: Bool,
+        fromSpotlight: Bool,
+        fileSize: UInt64? = nil
+    ) {
+        self.name = name
+        self.url = url
+        self.isDir = isDir
+        self.fromSpotlight = fromSpotlight
+        self.fileSize = fileSize
+    }
 }
 
 public enum IndexMode: String, Sendable {
@@ -81,8 +96,10 @@ public actor SearchIndexer {
             return ([], 0)
         }
 
-        let tokens = trimmed.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        guard !tokens.isEmpty else {
+        let parsed = Self.parseFileTypeQuery(trimmed)
+        let kindFilter = parsed.kind
+        let tokens = parsed.remainingTokens
+        guard kindFilter != nil || !tokens.isEmpty else {
             return ([], 0)
         }
 
@@ -92,6 +109,11 @@ public actor SearchIndexer {
 
         // 1. Sub-5ms in-memory scan
         for entry in items {
+            if let kindFilter {
+                guard !entry.isDir else { continue }
+                let ext = entry.url.pathExtension.lowercased()
+                guard classifyFile(isDir: false, extLower: ext) == kindFilter else { continue }
+            }
             var matchedAll = true
             var nameHits = 0
             for tok in tokens {
@@ -105,8 +127,8 @@ public actor SearchIndexer {
                 }
             }
             if matchedAll {
-                var score = nameHits * 10
-                if entry.nameLower.hasPrefix(tokens[0]) { score += 15 }
+                var score = nameHits * 10 + (kindFilter != nil ? 20 : 0)
+                if let firstTok = tokens.first, entry.nameLower.hasPrefix(firstTok) { score += 15 }
                 if entry.nameLower == trimmed.lowercased() { score += 50 }
                 if entry.isDir { score += 2 }
                 if seenPaths.insert(entry.url.path).inserted {
@@ -288,5 +310,148 @@ public actor SearchIndexer {
                 continuation.resume(returning: results)
             }
         }
+    }
+
+    /// Parses natural English / Vietnamese file-type queries such as `"video files"`, `"phim"`,
+    /// `"video 2024"`, `"audio"`, `"images"`, `"ảnh"`, `"pdf"`, `"kind:video"`.
+    public nonisolated static func parseFileTypeQuery(_ raw: String) -> (kind: FileKind?, remainingTokens: [String]) {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rawTokens = lower.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !rawTokens.isEmpty else { return (nil, []) }
+
+        let noiseWords: Set<String> = ["file", "files", "tệp", "tep", "loại", "loai", "all", "tất", "cả"]
+        let kindMap: [String: FileKind] = [
+            "video": .video, "videos": .video, "phim": .video, "movie": .video, "movies": .video,
+            "clip": .video, "clips": .video, "kind:video": .video, "kind:movie": .video,
+            "audio": .audio, "music": .audio, "nhạc": .audio, "nhac": .audio,
+            "song": .audio, "songs": .audio, "kind:audio": .audio, "kind:music": .audio,
+            "image": .image, "images": .image, "photo": .image, "photos": .image,
+            "picture": .image, "pictures": .image, "ảnh": .image, "anh": .image,
+            "hình": .image, "hinh": .image, "kind:image": .image, "kind:photo": .image,
+            "pdf": .document, "pdfs": .document, "kind:pdf": .document,
+            "doc": .document, "docs": .document, "document": .document, "documents": .document,
+            "word": .document, "office": .document, "kind:doc": .document, "kind:document": .document,
+            "excel": .document, "spreadsheet": .document, "spreadsheets": .document,
+            "sheet": .document, "sheets": .document, "kind:excel": .document,
+            "markdown": .markdown, "md": .markdown, "kind:markdown": .markdown,
+            "archive": .archive, "archives": .archive, "zip": .archive, "nén": .archive, "kind:archive": .archive,
+            "code": .code, "source": .code, "script": .code, "scripts": .code, "kind:code": .code,
+        ]
+
+        var detectedKind: FileKind? = nil
+        var remaining: [String] = []
+        for tok in rawTokens {
+            if detectedKind == nil, let mapped = kindMap[tok] {
+                detectedKind = mapped
+            } else if detectedKind != nil, noiseWords.contains(tok) {
+                continue
+            } else {
+                remaining.append(tok)
+            }
+        }
+
+        // Handle "file video" / "tệp phim" where noise word came before the kind keyword
+        if detectedKind != nil {
+            remaining.removeAll { noiseWords.contains($0) }
+        }
+        return (detectedKind, remaining)
+    }
+
+    /// Recursively searches a directory and all its subdirectories (including external NTFS/SMB volumes)
+    /// by filename keywords and/or natural file-type queries (e.g. `"video files"`).
+    public nonisolated static func searchInDirectory(
+        _ rootDir: URL,
+        query: String,
+        limit: Int = 200
+    ) -> (results: [SearchResultItem], elapsedMs: Int) {
+        let start = CFAbsoluteTimeGetCurrent()
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return ([], 0) }
+
+        let parsed = parseFileTypeQuery(trimmed)
+        let kindFilter = parsed.kind
+        let tokens = parsed.remainingTokens
+        guard kindFilter != nil || !tokens.isEmpty else { return ([], 0) }
+
+        let skipDirs: Set<String> = [
+            ".git", "node_modules", ".build", "target", ".venv", "venv",
+            "__pycache__", ".Trash", "System Volume Information", "$RECYCLE.BIN"
+        ]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .fileSizeKey]
+        let rootStd = rootDir.standardizedFileURL
+        let rootPath = rootStd.path
+        let fm = FileManager.default
+
+        guard let enumerator = fm.enumerator(
+            at: rootStd,
+            includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        ) else {
+            return ([], 0)
+        }
+
+        var matches: [(depth: Int, nameLower: String, item: SearchResultItem)] = []
+        matches.reserveCapacity(min(limit, 128))
+        var visited = 0
+        let maxVisited = 60_000
+
+        for case let fileURL as URL in enumerator {
+            visited += 1
+            if visited > maxVisited { break }
+
+            let name = fileURL.lastPathComponent
+            let values = try? fileURL.resourceValues(forKeys: Set(keys))
+            let isPackage = values?.isPackage ?? false
+            let isDir = (values?.isDirectory ?? false) && !isPackage
+
+            if isDir && skipDirs.contains(name) {
+                enumerator.skipDescendants()
+                continue
+            }
+
+            if let kindFilter {
+                guard !isDir else { continue }
+                let ext = fileURL.pathExtension.lowercased()
+                guard classifyFile(isDir: false, extLower: ext) == kindFilter else { continue }
+            }
+
+            let nameLower = name.lowercased()
+            let relPath = fileURL.path.hasPrefix(rootPath)
+                ? String(fileURL.path.dropFirst(rootPath.count)).lowercased()
+                : fileURL.path.lowercased()
+
+            var allMatched = true
+            for tok in tokens {
+                if !nameLower.contains(tok) && !relPath.contains(tok) {
+                    allMatched = false
+                    break
+                }
+            }
+            guard allMatched else { continue }
+
+            let depth = relPath.split(separator: "/").count
+            let size = isDir ? nil : UInt64(max(0, values?.fileSize ?? 0))
+            matches.append((
+                depth: depth,
+                nameLower: nameLower,
+                item: SearchResultItem(
+                    name: name,
+                    url: fileURL.standardizedFileURL,
+                    isDir: isDir,
+                    fromSpotlight: false,
+                    fileSize: size
+                )
+            ))
+            if matches.count >= limit * 2 { break }
+        }
+
+        matches.sort { lhs, rhs in
+            if lhs.depth != rhs.depth { return lhs.depth < rhs.depth }
+            return lhs.nameLower.localizedStandardCompare(rhs.nameLower) == .orderedAscending
+        }
+
+        let finalItems = Array(matches.prefix(limit).map(\.item))
+        let elapsed = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
+        return (finalItems, elapsed)
     }
 }
