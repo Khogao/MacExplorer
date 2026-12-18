@@ -32,6 +32,9 @@ public struct SidebarView: View {
                             vm.dropMove(urls: urls, into: item.path)
                             return true
                         }
+                        .contextMenu {
+                            favoriteContextMenu(url: item.path, label: item.label, isPinnedItem: false)
+                        }
                     }
 
                     sidebarRow(
@@ -43,13 +46,34 @@ public struct SidebarView: View {
                     ) {
                         vm.openPhotosLibrary()
                     }
+                    .contextMenu {
+                        Button { vm.openPhotosLibrary() } label: {
+                            Label("Open Photos Library", systemImage: "photo.on.rectangle.angled")
+                        }
+                        Button {
+                            NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Photos.app"))
+                        } label: {
+                            Label("Open in Apple Photos", systemImage: "arrow.up.forward.app")
+                        }
+                        Divider()
+                        Button {
+                            let libURL = FileManager.default.homeDirectoryForCurrentUser
+                                .appendingPathComponent("Pictures/Photos Library.photoslibrary")
+                            MacSystemActions.revealInFinder([libURL])
+                        } label: {
+                            Label("Reveal Library in Finder", systemImage: "magnifyingglass")
+                        }
+                        Button { vm.reloadPhotosLibrary() } label: {
+                            Label("Refresh Photos Library", systemImage: "arrow.clockwise")
+                        }
+                    }
 
                     ForEach(vm.pinnedFolders, id: \.self) { pinnedURL in
                         sidebarRow(
                             icon: "pin.fill",
                             iconColor: p.folder,
                             title: pinnedURL.lastPathComponent,
-                            isActive: vm.activeTagView == nil && currentDir == pinnedURL.standardizedFileURL,
+                            isActive: !inPhotosLibrary && vm.activeTagView == nil && currentDir == pinnedURL.standardizedFileURL,
                             palette: p
                         ) {
                             vm.navigate(to: pinnedURL)
@@ -59,8 +83,7 @@ public struct SidebarView: View {
                             return true
                         }
                         .contextMenu {
-                            Button("Open in New Tab") { vm.openNewTab(dir: pinnedURL) }
-                            Button("Unpin from Favorites") { vm.togglePin(pinnedURL) }
+                            favoriteContextMenu(url: pinnedURL, label: pinnedURL.lastPathComponent, isPinnedItem: true)
                         }
                     }
                 }
@@ -297,6 +320,40 @@ public struct SidebarView: View {
                             return true
                         }
                         .contextMenu {
+                            Button { vm.navigate(to: drive.root) } label: {
+                                Label("Open", systemImage: "folder")
+                            }
+                            Button { vm.openNewTab(dir: drive.root) } label: {
+                                Label("Open in New Tab", systemImage: "plus.rectangle.on.folder")
+                            }
+                            Divider()
+                            Button { vm.openTerminalHere(dir: drive.root) } label: {
+                                Label("Open in Terminal", systemImage: "terminal")
+                            }
+                            Button { MacSystemActions.revealInFinder([drive.root]) } label: {
+                                Label("Reveal in Finder", systemImage: "magnifyingglass")
+                            }
+                            Button { vm.copyPath(drive.root) } label: {
+                                Label("Copy as Path", systemImage: "link")
+                            }
+                            if vm.clipboard != nil && !drive.isReadOnly {
+                                Divider()
+                                Button { vm.pasteInto(drive.root) } label: {
+                                    Label("Paste into \(drive.name)", systemImage: "doc.on.clipboard")
+                                }
+                            }
+                            if drive.root.path != "/" {
+                                Divider()
+                                Button { vm.ejectDrive(drive) } label: {
+                                    Label("Eject \"\(drive.name)\"", systemImage: "eject")
+                                }
+                            }
+                            Divider()
+                            Button { vm.showProperties(for: drive.root) } label: {
+                                Label("Get Info / Properties", systemImage: "info.circle")
+                            }
+                        }
+                        .contextMenu {
                             Button("Open in New Tab") { vm.openNewTab(dir: drive.root) }
                             if drive.isNTFS && drive.isReadOnly {
                                 Divider()
@@ -527,6 +584,62 @@ public struct SidebarView: View {
                     Label("Move to Trash", systemImage: "trash")
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func favoriteContextMenu(url: URL, label: String, isPinnedItem: Bool) -> some View {
+        let currentTag = vm.tag(for: url)
+        Button { vm.navigate(to: url) } label: {
+            Label("Open", systemImage: "folder")
+        }
+        Button { vm.openNewTab(dir: url) } label: {
+            Label("Open in New Tab", systemImage: "plus.rectangle.on.folder")
+        }
+        if isPinnedItem {
+            Button { vm.togglePin(url) } label: {
+                Label("Unpin from Quick Access", systemImage: "pin.slash")
+            }
+        }
+        Divider()
+        Button { vm.openTerminalHere(dir: url) } label: {
+            Label("Open in Terminal", systemImage: "terminal")
+        }
+        Button { MacSystemActions.revealInFinder([url]) } label: {
+            Label("Reveal in Finder", systemImage: "magnifyingglass")
+        }
+        Button { vm.copyPath(url) } label: {
+            Label("Copy as Path", systemImage: "link")
+        }
+        if vm.clipboard != nil {
+            Divider()
+            Button { vm.pasteInto(url) } label: {
+                Label("Paste into \(label)", systemImage: "doc.on.clipboard")
+            }
+        }
+        Divider()
+        Menu {
+            ForEach(FinderTag.allCases, id: \.self) { tag in
+                Button {
+                    vm.setTag(tag, for: [url])
+                } label: {
+                    Label {
+                        Text(tag.label)
+                    } icon: {
+                        Image(nsImage: tag.menuDotImage(selected: currentTag == tag))
+                    }
+                }
+            }
+            Divider()
+            Button { vm.setTag(nil, for: [url]) } label: {
+                Label("Clear Tag", systemImage: "xmark.circle")
+            }
+        } label: {
+            Label("Tags", systemImage: "tag")
+        }
+        Divider()
+        Button { vm.showProperties(for: url) } label: {
+            Label("Get Info / Properties", systemImage: "info.circle")
         }
     }
 

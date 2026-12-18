@@ -1433,7 +1433,12 @@ public final class ExplorerViewModel: ObservableObject {
     }
 
     public func pasteHere() {
-        guard let clip = clipboard, let dest = currentTab?.currentDir else { return }
+        guard let dest = currentTab?.currentDir else { return }
+        pasteInto(dest)
+    }
+
+    public func pasteInto(_ dest: URL) {
+        guard let clip = clipboard else { return }
         let worker = fsWorker
         Task.detached {
             do {
@@ -1448,7 +1453,7 @@ public final class ExplorerViewModel: ObservableObject {
                         self.pushUndoBatch(AIUndoBatch(summary: "Move \(movedPairs.count) item(s)", steps: steps))
                     }
                     let verb = clip.mode == .copy ? "Copied" : "Moved"
-                    self.showToast("\(verb) \(count) item(s)" + (movedPairs.isEmpty ? "" : " (⌘Z to undo)"))
+                    self.showToast("\(verb) \(count) item(s) to \(dest.lastPathComponent)" + (movedPairs.isEmpty ? "" : " (⌘Z to undo)"))
                     self.reload()
                 }
             } catch {
