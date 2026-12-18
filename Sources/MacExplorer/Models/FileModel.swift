@@ -134,11 +134,45 @@ public struct DriveInfo: Identifiable, Hashable, Sendable {
     public let freeBytes: UInt64
     public let isNetwork: Bool
     public let isRemovable: Bool
+    public let isNTFS: Bool
+    public let isReadOnly: Bool
+    public let deviceNode: String?
+
+    public init(
+        name: String,
+        root: URL,
+        formatName: String,
+        totalBytes: UInt64,
+        freeBytes: UInt64,
+        isNetwork: Bool,
+        isRemovable: Bool,
+        isNTFS: Bool = false,
+        isReadOnly: Bool = false,
+        deviceNode: String? = nil
+    ) {
+        self.name = name
+        self.root = root
+        self.formatName = formatName
+        self.totalBytes = totalBytes
+        self.freeBytes = freeBytes
+        self.isNetwork = isNetwork
+        self.isRemovable = isRemovable
+        self.isNTFS = isNTFS
+        self.isReadOnly = isReadOnly
+        self.deviceNode = deviceNode
+    }
 
     public var usedFraction: Double {
         guard totalBytes > 0 else { return 0 }
         let used = totalBytes >= freeBytes ? (totalBytes - freeBytes) : 0
         return Double(used) / Double(totalBytes)
+    }
+
+    public var badgeLabel: String {
+        if isNTFS {
+            return isReadOnly ? "NTFS · RO" : "NTFS · R/W"
+        }
+        return formatName
     }
 }
 

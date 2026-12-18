@@ -134,14 +134,22 @@ public actor FileSystemWorker {
             }
             let isLocal = values?.volumeIsLocal ?? true
             let isRemovable = (values?.volumeIsRemovable ?? false) || (values?.volumeIsEjectable ?? false)
+            let stat = NTFSManager.statVolume(at: url)
+            let isNTFS = formatShort == "NTFS"
+                || (stat.fsType?.localizedCaseInsensitiveContains("ntfs") ?? false)
+                || (stat.fsType?.localizedCaseInsensitiveContains("fuse") ?? false && rawFormat.localizedCaseInsensitiveContains("ntfs"))
+            let isReadOnly = stat.isReadOnly
             drives.append(DriveInfo(
                 name: name.isEmpty ? url.path : name,
                 root: url.standardizedFileURL,
-                formatName: formatShort,
+                formatName: isNTFS ? "NTFS" : formatShort,
                 totalBytes: total,
                 freeBytes: free,
                 isNetwork: !isLocal,
-                isRemovable: isRemovable
+                isRemovable: isRemovable,
+                isNTFS: isNTFS,
+                isReadOnly: isReadOnly,
+                deviceNode: stat.deviceNode
             ))
         }
         return drives

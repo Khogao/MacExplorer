@@ -240,3 +240,16 @@ import Testing
     #expect(assistant.parseInstantViewAction("select all swift", entries: []) == .selectMatching("swift"))
     #expect(assistant.parseInstantViewAction("file này chứa gì?", entries: []) == nil)
 }
+
+@Test func ntfsManagerDeviceValidationAndBadges() {
+    #expect(NTFSManager.isValidBSDDeviceNode("/dev/disk4s1"))
+    #expect(NTFSManager.isValidBSDDeviceNode("/dev/disk12s2"))
+    #expect(!NTFSManager.isValidBSDDeviceNode("/dev/disk4s1; rm -rf /"))
+    #expect(!NTFSManager.isValidBSDDeviceNode("/Volumes/500"))
+    #expect(!NTFSManager.isValidBSDDeviceNode(""))
+
+    let roDrive = DriveInfo(name: "500", root: URL(fileURLWithPath: "/Volumes/500"), formatName: "NTFS", totalBytes: 500, freeBytes: 300, isNetwork: false, isRemovable: true, isNTFS: true, isReadOnly: true, deviceNode: "/dev/disk4s1")
+    #expect(roDrive.badgeLabel == "NTFS · RO")
+    let rwDrive = DriveInfo(name: "500", root: URL(fileURLWithPath: "/Volumes/500"), formatName: "NTFS", totalBytes: 500, freeBytes: 300, isNetwork: false, isRemovable: true, isNTFS: true, isReadOnly: false, deviceNode: "/dev/disk4s1")
+    #expect(rwDrive.badgeLabel == "NTFS · R/W")
+}

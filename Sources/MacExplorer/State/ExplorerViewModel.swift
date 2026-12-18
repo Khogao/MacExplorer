@@ -69,6 +69,11 @@ public final class ExplorerViewModel: ObservableObject {
 
     @Published public var toast: ToastMessage? = nil
 
+    // NTFS Read/Write Manager
+    @Published public var ntfsDriverStatus: NTFSDriverStatus? = nil
+    @Published public var ntfsSetupModalDrive: DriveInfo? = nil
+    @Published public var ntfsBusy: Bool = false
+
     // AI Assistant (Apple Intelligence / Gemini / Local LLM)
     @Published public var aiConfig: AIConfig = AIConfigStore.load()
     @Published public var aiGeminiKeyDraft: String = AIKeychain.loadGeminiAPIKey()
@@ -85,6 +90,7 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var detectingLocalAI: Bool = false
 
     private let fsWorker = FileSystemWorker()
+    private let ntfsManager = NTFSManager()
     private let searchIndexer = SearchIndexer()
     private let contentSearch = ContentSearchEngine()
     private let previewEngine = PreviewEngine()
@@ -350,10 +356,75 @@ public final class ExplorerViewModel: ObservableObject {
 
     public func refreshVolumes() {
         let worker = fsWorker
+        let ntfs = ntfsManager
         Task.detached(priority: .utility) {
             let volumes = await worker.listVolumes()
+            let driverStatus = await ntfs.detectDriverStatus()
             await MainActor.run { [weak self] in
                 self?.drives = volumes
+                self?.ntfsDriverStatus = driverStatus
+            }
+        }
+    }
+
+    public var activeReadOnlyNTFSDrive: DriveInfo? {
+        guard let dir = currentTab?.currentDir.standardizedFileURL else { return nil }
+        return drives.first { drive in
+            guard drive.isNTFS && drive.isReadOnly else { return false }
+            let rootPath = drive.root.path
+            return dir.path == rootPath || dir.path.hasPrefix(rootPath + "/")
+        }
+    }
+
+    public func requestEnableNTFSReadWrite(for drive: DriveInfo) {
+        let ntfs = ntfsManager
+        ntfsBusy = true
+        Task.detached(priority: .userInitiated) {
+            let status = await ntfs.detectDriverStatus()
+            if !status.canRemountRW {
+                await MainActor.run { [weak self] in
+                    self?.ntfsDriverStatus = status
+                    self?.ntfsBusy = false
+                    self?.ntfsSetupModalDrive = drive
+                }
+                return
+            }
+            do {
+                let newMount = try await ntfs.remountReadWrite(drive: drive)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.ntfsBusy = false
+                    self.ntfsSetupModalDrive = nil
+                    self.showToast("Mounted '\(drive.name)' as NTFS Read-Write!")
+                    self.refreshVolumes()
+                    self.navigate(to: newMount)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.ntfsBusy = false
+                    self?.showToast(error.localizedDescription, isError: true)
+                }
+            }
+        }
+    }
+
+    public func ejectDrive(_ drive: DriveInfo) {
+        let ntfs = ntfsManager
+        let isViewingDrive = currentTab?.currentDir.path.hasPrefix(drive.root.path) ?? false
+        if isViewingDrive {
+            navigate(to: FileManager.default.homeDirectoryForCurrentUser)
+        }
+        Task.detached(priority: .userInitiated) {
+            do {
+                try await ntfs.ejectVolume(drive: drive)
+                await MainActor.run { [weak self] in
+                    self?.showToast("Safely ejected '\(drive.name)'")
+                    self?.refreshVolumes()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast(error.localizedDescription, isError: true)
+                }
             }
         }
     }

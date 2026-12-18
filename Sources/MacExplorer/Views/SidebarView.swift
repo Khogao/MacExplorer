@@ -101,13 +101,13 @@ public struct SidebarView: View {
                                         .foregroundStyle(p.textPrimary)
                                         .lineLimit(1)
                                     Spacer()
-                                    Text(drive.formatName)
+                                    Text(drive.badgeLabel)
                                         .font(AppFonts.mono(9.5, weight: .semibold))
-                                        .foregroundStyle(p.textMuted)
+                                        .foregroundStyle(drive.isNTFS ? (drive.isReadOnly ? p.warning : p.success) : p.textMuted)
                                         .padding(.horizontal, 4)
                                         .padding(.vertical, 1)
                                         .background(
-                                            RoundedRectangle(cornerRadius: 3)
+                                            RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous)
                                                 .fill(p.bgCard)
                                         )
                                 }
@@ -131,11 +131,26 @@ public struct SidebarView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
                             .background(
-                                RoundedRectangle(cornerRadius: 7)
+                                RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
                                     .fill(isActive ? p.bgSelected : Color.clear)
                             )
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Open in New Tab") { vm.openNewTab(dir: drive.root) }
+                            if drive.isNTFS && drive.isReadOnly {
+                                Divider()
+                                Button("Enable NTFS Read-Write…") {
+                                    vm.requestEnableNTFSReadWrite(for: drive)
+                                }
+                            }
+                            if drive.root.path != "/" {
+                                Divider()
+                                Button("Safe Eject \(drive.name)") {
+                                    vm.ejectDrive(drive)
+                                }
+                            }
+                        }
                     }
                 }
 

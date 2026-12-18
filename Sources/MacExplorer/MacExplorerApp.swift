@@ -172,6 +172,10 @@ final class KeyboardRouter {
                 vm.propertiesModal = nil
                 return nil
             }
+            if vm.ntfsSetupModalDrive != nil {
+                vm.ntfsSetupModalDrive = nil
+                return nil
+            }
             return event
         }
 

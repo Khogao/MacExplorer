@@ -22,8 +22,13 @@ public struct MainWindowView: View {
                             .frame(minWidth: 190, idealWidth: 215, maxWidth: 290)
                     }
 
-                    FileTableView(vm: vm)
-                        .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                    VStack(spacing: 0) {
+                        if let roDrive = vm.activeReadOnlyNTFSDrive {
+                            ntfsReadOnlyBanner(drive: roDrive, palette: p)
+                        }
+                        FileTableView(vm: vm)
+                    }
+                    .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
 
                     if vm.showPreviewPane {
                         PreviewPaneView(vm: vm, isModal: false)
@@ -70,6 +75,10 @@ public struct MainWindowView: View {
 
             if let props = vm.propertiesModal {
                 propertiesModalView(props: props, palette: p)
+            }
+
+            if let ntfsDrive = vm.ntfsSetupModalDrive {
+                ntfsSetupModal(drive: ntfsDrive, palette: p)
             }
 
             // Toast notification
@@ -481,6 +490,110 @@ public struct MainWindowView: View {
     }
 
     // MARK: - Modals
+
+    private func ntfsReadOnlyBanner(drive: DriveInfo, palette p: Palette) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "externaldrive.badge.exclamationmark")
+                .font(.system(size: 13))
+                .foregroundStyle(p.warning)
+            Text("NTFS Volume \"\(drive.name)\" is mounted Read-Only by macOS")
+                .font(AppFonts.ui(12, weight: .medium))
+                .foregroundStyle(p.textPrimary)
+                .lineLimit(1)
+            Spacer()
+            Button {
+                vm.requestEnableNTFSReadWrite(for: drive)
+            } label: {
+                Label(vm.ntfsBusy ? "Mounting…" : "Enable Read/Write", systemImage: "pencil.and.outline")
+                    .font(AppFonts.ui(11, weight: .semibold))
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(p.accent)
+            .controlSize(.small)
+            .disabled(vm.ntfsBusy)
+
+            Button {
+                vm.ejectDrive(drive)
+            } label: {
+                Image(systemName: "eject.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(p.textSecondary)
+                    .padding(4)
+            }
+            .buttonStyle(.plain)
+            .help("Safe Eject \(drive.name)")
+            .accessibilityLabel("Safe Eject \(drive.name)")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(p.bgCard)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(p.border).frame(height: 1)
+        }
+    }
+
+    private func ntfsSetupModal(drive: DriveInfo, palette p: Palette) -> some View {
+        let status = vm.ntfsDriverStatus
+        return modalBackdrop(palette: p, onDismiss: { vm.ntfsSetupModalDrive = nil }) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "externaldrive.fill.badge.plus")
+                        .foregroundStyle(p.accent)
+                    Text("Enable NTFS Read/Write on macOS 27")
+                        .font(AppFonts.ui(15, weight: .bold))
+                        .foregroundStyle(p.textPrimary)
+                    Spacer()
+                    Button { vm.ntfsSetupModalDrive = nil } label: {
+                        Image(systemName: "xmark").foregroundStyle(p.textMuted)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close NTFS Setup")
+                }
+
+                Divider().overlay(p.border)
+
+                Text("macOS mounts NTFS drives (like \"\(drive.name)\") as Read-Only via FSKit. To write safely without disabling SIP or installing kernel extensions, install kextless FUSE-T + ntfs-3g:")
+                    .font(AppFonts.ui(12))
+                    .foregroundStyle(p.textSecondary)
+
+                if let status {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Driver Status: \(status.summary)")
+                            .font(AppFonts.mono(11, weight: .semibold))
+                            .foregroundStyle(status.canRemountRW ? p.success : p.warning)
+                        Text(status.installCommand)
+                            .font(AppFonts.mono(10.5))
+                            .foregroundStyle(p.textPrimary)
+                            .textSelection(.enabled)
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).fill(p.bgCanvas))
+                    }
+                }
+
+                HStack {
+                    Button("Copy Install Command") {
+                        if let cmd = status?.installCommand {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(cmd, forType: .string)
+                            vm.showToast("Copied NTFS install command")
+                        }
+                    }
+                    Button("Open Terminal") {
+                        vm.openTerminalHere()
+                    }
+                    Spacer()
+                    Button("Re-check") {
+                        vm.refreshVolumes()
+                        vm.ntfsSetupModalDrive = nil
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(p.accent)
+                }
+            }
+            .frame(width: 480)
+        }
+    }
 
     private func newFolderModal(palette p: Palette) -> some View {
         modalBackdrop(palette: p, onDismiss: { vm.newFolderModalOpen = false }) {
