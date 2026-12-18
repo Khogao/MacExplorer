@@ -90,13 +90,16 @@ public struct NativePDFPreviewView: NSViewRepresentable {
         if autoFit {
             if !view.autoScales || coord.lastFitToken != fitToken || !coord.lastAutoFit {
                 view.autoScales = true
+                if view.document != nil {
+                    view.scaleFactor = view.scaleFactorForSizeToFit
+                }
             }
             coord.lastAutoFit = true
             coord.lastFitToken = fitToken
             coord.lastZoom = 1.0
         } else if coord.lastAutoFit || abs(coord.lastZoom - zoomFactor) > 0.01 {
             if coord.lastAutoFit {
-                coord.baseFitScale = max(0.25, view.scaleFactor)
+                coord.baseFitScale = max(0.25, view.scaleFactorForSizeToFit)
             }
             coord.lastAutoFit = false
             coord.lastZoom = zoomFactor
@@ -109,12 +112,17 @@ public struct NativePDFPreviewView: NSViewRepresentable {
         let std = url.standardizedFileURL
         guard coordinator.loadedURL != std else { return }
         coordinator.loadedURL = std
+        let shouldAutoFit = autoFit
         // Load PDFDocument off the main thread to avoid UI hitch on huge PDFs
         Task.detached(priority: .userInitiated) {
             let doc = PDFDocument(url: std)
             await MainActor.run {
                 if coordinator.loadedURL == std {
                     view.document = doc
+                    if shouldAutoFit {
+                        view.autoScales = true
+                        view.scaleFactor = view.scaleFactorForSizeToFit
+                    }
                 }
             }
         }

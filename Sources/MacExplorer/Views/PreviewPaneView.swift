@@ -452,14 +452,35 @@ public struct PreviewPaneView: View {
 
         case .animatedImage(let url, let w, let h, let fileSize):
             VStack(spacing: 8) {
-                AnimatedImagePreviewView(url: url)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(12)
+                GeometryReader { geo in
+                    let availW = max(40, geo.size.width - 24)
+                    let availH = max(40, geo.size.height - 24)
+                    let imgW = max(1, CGFloat(w))
+                    let imgH = max(1, CGFloat(h))
+                    let fitScale = min(availW / imgW, availH / imgH)
+                    let targetW = imgW * fitScale * vm.previewImageZoom
+                    let targetH = imgH * fitScale * vm.previewImageZoom
+
+                    if vm.previewAutoFit {
+                        AnimatedImagePreviewView(url: url)
+                            .padding(12)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                    } else {
+                        ScrollView([.horizontal, .vertical]) {
+                            AnimatedImagePreviewView(url: url)
+                                .frame(width: targetW, height: targetH)
+                                .padding(12)
+                                .frame(minWidth: geo.size.width, minHeight: geo.size.height)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 HStack(spacing: 8) {
                     Text("Animated GIF · \(w) × \(h) px · \(formatSize(fileSize))")
                         .font(AppFonts.mono(11))
                         .foregroundStyle(p.textMuted)
                     Spacer()
+                    zoomPill(palette: p)
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)
@@ -475,19 +496,38 @@ public struct PreviewPaneView: View {
                         .font(AppFonts.mono(10.5))
                         .foregroundStyle(p.textMuted)
                     Spacer()
+                    zoomPill(palette: p)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(p.bgCard.opacity(0.6))
 
-                EmbeddedQuickLookView(url: url)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                GeometryReader { geo in
+                    if vm.previewAutoFit {
+                        EmbeddedQuickLookView(url: url)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                    } else {
+                        let z = vm.previewImageZoom
+                        ScrollView([.horizontal, .vertical]) {
+                            EmbeddedQuickLookView(url: url)
+                                .frame(
+                                    width: max(220, geo.size.width * z),
+                                    height: max(geo.size.height, geo.size.height * z)
+                                )
+                                .frame(minWidth: geo.size.width, minHeight: geo.size.height)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
         case .csv(_, let headers, let rows, let rawLines, let truncated, let fileSize):
             if vm.previewShowSource {
                 codeScrollView(language: "CSV", lines: rawLines, truncated: truncated, fileSize: fileSize, palette: p)
             } else {
+                let z = vm.previewImageZoom
+                let cellFont = max(9.0, min(20.0, 11.0 * z))
+                let colW = max(90.0, min(320.0, 130.0 * z))
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 8) {
                         Text("Table Preview")
@@ -497,6 +537,7 @@ public struct PreviewPaneView: View {
                             .font(AppFonts.mono(10.5))
                             .foregroundStyle(p.textMuted)
                         Spacer()
+                        zoomPill(palette: p)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -508,9 +549,9 @@ public struct PreviewPaneView: View {
                                 HStack(spacing: 1) {
                                     ForEach(Array(headers.enumerated()), id: \.offset) { _, h in
                                         Text(h)
-                                            .font(AppFonts.ui(11, weight: .semibold))
+                                            .font(.system(size: cellFont, weight: .semibold))
                                             .foregroundStyle(p.textPrimary)
-                                            .frame(width: 130, alignment: .leading)
+                                            .frame(width: colW, alignment: .leading)
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 5)
                                             .background(p.bgToolbar)
@@ -521,10 +562,10 @@ public struct PreviewPaneView: View {
                                 HStack(spacing: 1) {
                                     ForEach(0..<max(headers.count, cols.count), id: \.self) { cIdx in
                                         Text(cIdx < cols.count ? cols[cIdx] : "")
-                                            .font(AppFonts.mono(11))
+                                            .font(.system(size: cellFont, design: .monospaced))
                                             .foregroundStyle(p.textSecondary)
                                             .lineLimit(1)
-                                            .frame(width: 130, alignment: .leading)
+                                            .frame(width: colW, alignment: .leading)
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 4)
                                             .background(rIdx % 2 == 0 ? p.bgCanvas : p.bgCard.opacity(0.4))
@@ -541,6 +582,7 @@ public struct PreviewPaneView: View {
             if vm.previewShowSource {
                 codeScrollView(language: "JSON", lines: rawLines, truncated: truncated, fileSize: fileSize, palette: p)
             } else {
+                let treeFont = max(9.0, min(20.0, 11.0 * vm.previewImageZoom))
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 8) {
                         Text("JSON Tree")
@@ -550,6 +592,7 @@ public struct PreviewPaneView: View {
                             .font(AppFonts.mono(10.5))
                             .foregroundStyle(p.textMuted)
                         Spacer()
+                        zoomPill(palette: p)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -558,10 +601,10 @@ public struct PreviewPaneView: View {
                     List(nodes, children: \.children) { node in
                         HStack(spacing: 6) {
                             Text(node.key)
-                                .font(AppFonts.mono(11, weight: .semibold))
+                                .font(.system(size: treeFont, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(p.textPrimary)
                             Text(node.valueSummary)
-                                .font(AppFonts.mono(11))
+                                .font(.system(size: treeFont, design: .monospaced))
                                 .foregroundStyle(jsonColor(node.leafKind, palette: p))
                                 .lineLimit(1)
                                 .textSelection(.enabled)
@@ -650,6 +693,7 @@ public struct PreviewPaneView: View {
                                 .foregroundStyle(p.warning)
                         }
                         Spacer()
+                        zoomPill(palette: p)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -658,7 +702,7 @@ public struct PreviewPaneView: View {
                     ScrollView(.vertical) {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(Array(raw.components(separatedBy: .newlines).prefix(1500).enumerated()), id: \.offset) { _, line in
-                                markdownLineView(line, palette: p)
+                                markdownLineView(line, zoom: vm.previewImageZoom, palette: p)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -917,38 +961,39 @@ public struct PreviewPaneView: View {
     }
 
     @ViewBuilder
-    private func markdownLineView(_ line: String, palette p: Palette) -> some View {
+    private func markdownLineView(_ line: String, zoom: CGFloat, palette p: Palette) -> some View {
+        let z = max(0.7, min(2.2, zoom))
         if line.hasPrefix("### ") {
             Text(line.dropFirst(4))
-                .font(AppFonts.ui(13.5, weight: .bold))
+                .font(.system(size: 13.5 * z, weight: .bold))
                 .foregroundStyle(p.textPrimary)
                 .padding(.top, 4)
         } else if line.hasPrefix("## ") {
             Text(line.dropFirst(3))
-                .font(AppFonts.ui(15, weight: .bold))
+                .font(.system(size: 15.0 * z, weight: .bold))
                 .foregroundStyle(p.accent)
                 .padding(.top, 6)
         } else if line.hasPrefix("# ") {
             Text(line.dropFirst(2))
-                .font(AppFonts.ui(17, weight: .bold))
+                .font(.system(size: 17.0 * z, weight: .bold))
                 .foregroundStyle(p.textPrimary)
                 .padding(.top, 6)
         } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
             HStack(alignment: .top, spacing: 6) {
                 Text("•").foregroundStyle(p.accent)
                 Text(inlineMarkdown(String(line.dropFirst(2))))
-                    .font(AppFonts.ui(12.5))
+                    .font(.system(size: 12.5 * z))
                     .foregroundStyle(p.textPrimary)
             }
         } else if line.hasPrefix("```") {
             Text(line)
-                .font(AppFonts.mono(11))
+                .font(.system(size: 11.0 * z, design: .monospaced))
                 .foregroundStyle(p.textMuted)
         } else if line.trimmingCharacters(in: .whitespaces).isEmpty {
             Spacer().frame(height: 4)
         } else {
             Text(inlineMarkdown(line))
-                .font(AppFonts.ui(12.5))
+                .font(.system(size: 12.5 * z))
                 .foregroundStyle(p.textPrimary)
         }
     }

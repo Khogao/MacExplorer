@@ -152,7 +152,11 @@ public actor PreviewEngine {
 
         // 4. Office / iWork / RTF / 3D / Fonts / PSD via embedded native QLPreviewView
         let qlDocExts: Set<String> = [
-            "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "key", "rtf", "odt",
+            "doc", "docx", "docm", "dotx",
+            "xls", "xlsx", "xlsm", "xlsb",
+            "ppt", "pptx", "pptm",
+            "pages", "numbers", "key",
+            "rtf", "rtfd", "odt", "ods", "odp",
             "usdz", "obj", "dae", "stl",
             "ttf", "otf", "woff", "woff2", "psd"
         ]

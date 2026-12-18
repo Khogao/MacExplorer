@@ -30,10 +30,26 @@ public enum ThemeMode: String, CaseIterable, Sendable {
         }
     }
 
+    public var shortLabel: String {
+        switch self {
+        case .system: return "Auto"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    public var nsAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+
     public var sfSymbol: String {
         switch self {
         case .system: return "circle.lefthalf.filled"
-        case .light: return "sun.max"
+        case .light: return "sun.max.fill"
         case .dark: return "moon.fill"
         }
     }

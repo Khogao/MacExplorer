@@ -227,14 +227,27 @@ public struct MainWindowView: View {
                         }
                     }
 
-                    iconToggleButton(
-                        symbol: vm.themeMode.sfSymbol,
-                        active: vm.themeMode != .system,
-                        palette: p,
-                        help: "Appearance: \(vm.themeMode.label) (⌘⇧D)"
-                    ) {
+                    Button {
                         vm.toggleTheme()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: vm.themeMode.sfSymbol)
+                                .font(.system(size: 11.5, weight: .medium))
+                            Text(vm.themeMode.shortLabel)
+                                .font(AppFonts.ui(11, weight: .medium))
+                        }
+                        .foregroundStyle(vm.themeMode != .system ? p.accent : p.textSecondary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                        .liquidGlassCapsule(
+                            interactive: true,
+                            tint: vm.themeMode != .system ? p.accent.opacity(0.22) : nil
+                        )
+                        .fixedSize()
                     }
+                    .buttonStyle(.plain)
+                    .help("Switch Appearance: Auto / Dark / Light (⌘⇧D)")
+                    .accessibilityLabel("Appearance: \(vm.themeMode.label)")
 
                     iconToggleButton(
                         symbol: "sidebar.right",

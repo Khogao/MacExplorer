@@ -131,6 +131,11 @@ public final class ExplorerViewModel: ObservableObject {
         self.quickAccess = defaultQuickAccess()
         self.pinnedFolders = userStore.pinnedFolders
         self.networkLocations = userStore.networkLocations
+        if let savedTheme = UserDefaults.standard.string(forKey: "ui.themeMode"),
+           let mode = ThemeMode(rawValue: savedTheme) {
+            self.themeMode = mode
+        }
+        applySystemAppearance()
 
         loadDirectory(forTabID: first.id, genID: first.loadGen, url: first.currentDir)
         refreshVolumes()
@@ -171,8 +176,18 @@ public final class ExplorerViewModel: ObservableObject {
     // MARK: - Theme & Toggles
 
     public func toggleTheme() {
-        themeMode = themeMode.next
-        showToast("Appearance: \(themeMode.label)")
+        setTheme(themeMode.next)
+    }
+
+    public func setTheme(_ mode: ThemeMode) {
+        themeMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "ui.themeMode")
+        applySystemAppearance()
+        showToast("Appearance: \(mode.label)")
+    }
+
+    private func applySystemAppearance() {
+        NSApp?.appearance = themeMode.nsAppearance
     }
 
     public func toggleSidebar() {
