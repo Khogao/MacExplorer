@@ -102,11 +102,26 @@ public actor FileSystemWorker {
             .volumeIsRemovableKey,
             .volumeIsEjectableKey,
         ]
-        guard let urls = FileManager.default.mountedVolumeURLs(
+        guard let rawURLs = FileManager.default.mountedVolumeURLs(
             includingResourceValuesForKeys: keys,
-            options: [.skipHiddenVolumes]
+            options: []
         ) else {
             return []
+        }
+
+        let skipSystemVolumeNames: Set<String> = ["Recovery", "Preboot", "Update", "VM", "xarts", "iSCPreboot", "Hardware"]
+        var seenPaths = Set<String>()
+        let urls = rawURLs.filter { url in
+            let path = url.standardizedFileURL.path
+            if path == "/" {
+                return seenPaths.insert(path).inserted
+            }
+            guard path.hasPrefix("/Volumes/") else { return false }
+            let name = url.lastPathComponent
+            if skipSystemVolumeNames.contains(name) || name.hasPrefix(".") {
+                return false
+            }
+            return seenPaths.insert(path).inserted
         }
 
         var drives: [DriveInfo] = []

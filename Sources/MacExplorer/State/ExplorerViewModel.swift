@@ -106,6 +106,7 @@ public final class ExplorerViewModel: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var aiTask: Task<Void, Never>?
     private var aiSummaryTask: Task<Void, Never>?
+    private var volumeObservers: [NSObjectProtocol] = []
 
     public var palette: Palette {
         Palette.forMode(themeMode)
@@ -127,7 +128,25 @@ public final class ExplorerViewModel: ObservableObject {
 
         loadDirectory(forTabID: first.id, genID: first.loadGen, url: first.currentDir)
         refreshVolumes()
+        startVolumeMountObserver()
         startBackgroundIndexer()
+    }
+
+    private func startVolumeMountObserver() {
+        let nc = NSWorkspace.shared.notificationCenter
+        let names: [Notification.Name] = [
+            NSWorkspace.didMountNotification,
+            NSWorkspace.didUnmountNotification,
+            NSWorkspace.didRenameVolumeNotification,
+        ]
+        for name in names {
+            let token = nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    self?.refreshVolumes()
+                }
+            }
+            volumeObservers.append(token)
+        }
     }
 
     // MARK: - Toast
