@@ -376,7 +376,8 @@ public enum TransferQueueEngine {
 
             // Instant Copy-on-Write APFS clone when copying on the exact same APFS volume
             if allowAPFSClone && mode == .copy && Self.isSameVolume(src, itemDestDir) {
-                if clonefile(src.path, writeDest.path, 0) == 0 {
+                // CLONE_NOFOLLOW: a symlink is cloned as a link, like the streaming path, never its target tree.
+                if clonefile(src.path, writeDest.path, UInt32(CLONE_NOFOLLOW)) == 0 {
                     do {
                         if replacingExisting {
                             _ = try fm.replaceItemAt(target, withItemAt: writeDest)
@@ -391,7 +392,9 @@ public enum TransferQueueEngine {
                         try? fm.removeItem(at: writeDest)
                         // Fall through to streaming copy if atomic replace failed
                     }
-                } else {
+                } else if errno != EEXIST {
+                    // Clear any partial clone before streaming. On EEXIST `writeDest` belongs to someone
+                    // else (created after the conflict check), so it must never be removed.
                     try? fm.removeItem(at: writeDest)
                 }
             }

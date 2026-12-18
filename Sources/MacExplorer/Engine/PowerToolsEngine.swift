@@ -314,7 +314,7 @@ public enum PowerToolsEngine {
     /// Evicted `.icloud` placeholder stubs are skipped because media players cannot open them directly.
     public static func generateM3U8Playlist(items: [SearchResultItem]) -> String {
         var lines: [String] = ["#EXTM3U"]
-        for item in items where !item.isDir && !item.url.lastPathComponent.hasSuffix(".icloud") {
+        for item in items where !item.isDir && !isICloudPlaceholder(item.url) {
             let safeTitle = item.name
                 .replacingOccurrences(of: "\r", with: " ")
                 .replacingOccurrences(of: "\n", with: " ")
@@ -324,24 +324,26 @@ public enum PowerToolsEngine {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// An evicted iCloud file: Finder keeps a hidden `.Name.ext.icloud` stub in its place.
+    public static func isICloudPlaceholder(_ url: URL) -> Bool {
+        url.lastPathComponent.hasSuffix(".icloud")
+    }
+
     public enum CopyListStyle: Sendable {
         case filenames
         case fullPaths
         case markdownLinks
     }
 
-    /// Formats a list of file URLs into plain filenames, full POSIX paths, or Markdown `file://` links.
+    /// Formats a list of file URLs, in the order given, into plain filenames, full POSIX paths, or Markdown `file://` links.
     public static func formatCopyList(urls: [URL], style: CopyListStyle) -> String {
-        let sorted = urls.sorted {
-            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
-        }
         switch style {
         case .filenames:
-            return sorted.map(\.lastPathComponent).joined(separator: "\n")
+            return urls.map(\.lastPathComponent).joined(separator: "\n")
         case .fullPaths:
-            return sorted.map { $0.standardizedFileURL.path }.joined(separator: "\n")
+            return urls.map { $0.standardizedFileURL.path }.joined(separator: "\n")
         case .markdownLinks:
-            return sorted.map { url in
+            return urls.map { url in
                 let name = url.lastPathComponent
                     .replacingOccurrences(of: "[", with: "\\[")
                     .replacingOccurrences(of: "]", with: "\\]")

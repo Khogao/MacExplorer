@@ -87,6 +87,8 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var showSplitPane: Bool = false
     @Published public var showDualPaneDiff: Bool = false
     @Published public var dualPaneDiffOnlyChanges: Bool = false
+    /// Last Folder Diff result and the listings it came from; every row reads the diff, so it is computed once per listing change.
+    var dualPaneDiffCache: (left: [FileEntry], right: [FileEntry], summary: PowerToolsEngine.FolderDiffSummary)?
     @Published public var secondaryDir: URL = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
     @Published public var secondaryEntries: [FileEntry] = []
     @Published public var secondaryLoading: Bool = false
@@ -109,6 +111,11 @@ public final class ExplorerViewModel: ObservableObject {
     }
     @Published public var previewAutoFit: Bool = true
     @Published public var previewImageZoom: CGFloat = 1.0
+    /// Text size for text-like previews (txt/code, Markdown, CSV, JSON, HTML, Office, PDF, e-book).
+    /// Unlike image zoom it is kept across files and app launches.
+    @Published public var previewTextScale: CGFloat = ExplorerViewModel.storedPreviewTextScale() {
+        didSet { UserDefaults.standard.set(Double(previewTextScale), forKey: "preview.textScale") }
+    }
     @Published public var previewFitToken: Int = 0
     @Published public var previewRotationQuarterTurns: Int = 0
     @Published public var previewPaneWidth: CGFloat = {

@@ -56,17 +56,51 @@ extension ExplorerViewModel {
         showToast("Reset columns to default")
     }
 
+    public static let previewTextScaleRange: ClosedRange<CGFloat> = 0.7...3.0
+
+    static func storedPreviewTextScale() -> CGFloat {
+        let raw = UserDefaults.standard.double(forKey: "preview.textScale")
+        guard raw > 0 else { return 1.0 }
+        return min(previewTextScaleRange.upperBound, max(previewTextScaleRange.lowerBound, CGFloat(raw)))
+    }
+
+    /// Next text-size step (10% per step), clamped to `previewTextScaleRange`.
+    public static func steppedPreviewTextScale(_ current: CGFloat, by steps: Int) -> CGFloat {
+        let next = ((current * 10).rounded() + CGFloat(steps)) / 10
+        return min(previewTextScaleRange.upperBound, max(previewTextScaleRange.lowerBound, next))
+    }
+
+    /// True when the current preview shows mostly text, so +/− change the text size instead of zoom.
+    public var previewIsTextKind: Bool {
+        switch previewPayload {
+        case .code, .markdown, .csv, .jsonTree, .ebook, .web, .quickLookDoc, .pdf: return true
+        default: return false
+        }
+    }
+
     public func zoomInPreview() {
+        if previewIsTextKind {
+            previewTextScale = Self.steppedPreviewTextScale(previewTextScale, by: 1)
+            return
+        }
         previewAutoFit = false
         previewImageZoom = min(4.0, ((previewImageZoom + 0.25) * 100).rounded() / 100)
     }
 
     public func zoomOutPreview() {
+        if previewIsTextKind {
+            previewTextScale = Self.steppedPreviewTextScale(previewTextScale, by: -1)
+            return
+        }
         previewAutoFit = false
         previewImageZoom = max(0.5, ((previewImageZoom - 0.25) * 100).rounded() / 100)
     }
 
     public func zoomFitPreview() {
+        if previewIsTextKind {
+            previewTextScale = 1.0
+            return
+        }
         previewAutoFit = true
         previewImageZoom = 1.0
         previewFitToken &+= 1

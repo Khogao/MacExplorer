@@ -8,9 +8,9 @@ extension PreviewPaneView {
         if vm.previewShowSource {
             codeScrollView(language: "CSV", lines: rawLines, truncated: truncated, fileSize: fileSize, palette: p)
         } else {
-            let z = vm.previewImageZoom
-            let cellFont = max(9.0, min(20.0, 11.0 * z))
-            let colW = max(90.0, min(320.0, 130.0 * z))
+            let z = vm.previewTextScale
+            let cellFont = max(8.0, min(33.0, 11.0 * z))
+            let colW = max(90.0, min(420.0, 130.0 * z))
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Text("Table Preview")
@@ -70,7 +70,7 @@ extension PreviewPaneView {
         if vm.previewShowSource {
             codeScrollView(language: "JSON", lines: rawLines, truncated: truncated, fileSize: fileSize, palette: p)
         } else {
-            let treeFont = max(9.0, min(20.0, 11.0 * vm.previewImageZoom))
+            let treeFont = max(8.0, min(33.0, 11.0 * vm.previewTextScale))
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Text("JSON Tree")
@@ -131,7 +131,7 @@ extension PreviewPaneView {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(raw.components(separatedBy: .newlines).prefix(1500).enumerated()), id: \.offset) { _, line in
-                            markdownLineView(line, zoom: vm.previewImageZoom, palette: p)
+                            markdownLineView(line, zoom: vm.previewTextScale, palette: p)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -173,7 +173,7 @@ extension PreviewPaneView {
             .padding(.vertical, 6)
             .background(p.bgCard.opacity(0.6))
 
-            let scaledCodeSize = max(9.0, min(22.0, 11.5 * vm.previewImageZoom))
+            let scaledCodeSize = max(8.0, min(35.0, 11.5 * vm.previewTextScale))
             let gutterW = max(36.0, ceil(scaledCodeSize * 3.2))
             let visibleLines = Array(lines.prefix(2000).enumerated())
             GeometryReader { geo in
@@ -220,7 +220,7 @@ extension PreviewPaneView {
 
     @ViewBuilder
     func markdownLineView(_ line: String, zoom: CGFloat, palette p: Palette) -> some View {
-        let z = max(0.7, min(2.2, zoom))
+        let z = max(0.7, min(3.0, zoom))
         if line.hasPrefix("### ") {
             Text(line.dropFirst(4))
                 .font(.system(size: 13.5 * z, weight: .bold))

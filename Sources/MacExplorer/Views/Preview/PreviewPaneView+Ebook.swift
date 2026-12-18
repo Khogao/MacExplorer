@@ -8,6 +8,24 @@ extension PreviewPaneView {
         let details = [book.format, book.language.isEmpty ? nil : book.language, formatSize(fileSize)]
             .compactMap { $0 }
             .joined(separator: " · ")
+        let z = vm.previewTextScale
+        // Same base size the app font scale gives body text, multiplied by the preview text size.
+        let bodyPt = max(9.0, AppFonts.bodySize + AppFonts.fontSizeOffset) * z
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("E-book")
+                    .font(AppFonts.mono(10.5, weight: .semibold))
+                    .foregroundStyle(p.document)
+                Text("· \(book.format)")
+                    .font(AppFonts.mono(10.5))
+                    .foregroundStyle(p.textMuted)
+                Spacer()
+                zoomPill(palette: p)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(p.bgCard.opacity(0.6))
+
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 14) {
@@ -60,7 +78,7 @@ extension PreviewPaneView {
 
                 if !book.description.isEmpty {
                     Text(book.description)
-                        .font(AppFonts.ui(12))
+                        .font(.system(size: bodyPt))
                         .italic()
                         .foregroundStyle(p.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -73,9 +91,9 @@ extension PreviewPaneView {
 
                 ForEach(book.blocks) { block in
                     Text(block.text)
-                        .font(block.isHeading ? AppFonts.ui(13.5, weight: .semibold) : AppFonts.ui(12.5))
+                        .font(.system(size: bodyPt, weight: block.isHeading ? .semibold : .regular))
                         .foregroundStyle(block.isHeading ? p.textPrimary : p.textSecondary)
-                        .lineSpacing(block.isHeading ? 0 : 3)
+                        .lineSpacing(block.isHeading ? 0 : 3 * z)
                         .padding(.top, block.isHeading ? 8 : 0)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
@@ -91,6 +109,7 @@ extension PreviewPaneView {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
         }
     }
 }

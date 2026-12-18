@@ -222,12 +222,15 @@ extension ExplorerViewModel {
 
         let content = PowerToolsEngine.generateM3U8Playlist(items: items)
         let savedInCurrentDir = dest.deletingLastPathComponent().standardizedFileURL == currentTab?.currentDir.standardizedFileURL
-        let count = items.count
+        let files = items.filter { !$0.isDir }
+        let skippedCloud = files.filter { PowerToolsEngine.isICloudPlaceholder($0.url) }.count
+        let count = files.count - skippedCloud
+        let cloudNote = skippedCloud == 0 ? "" : " · skipped \(skippedCloud) not downloaded from iCloud"
         Task.detached(priority: .userInitiated) {
             do {
                 try content.write(to: dest, atomically: true, encoding: .utf8)
                 await MainActor.run { [weak self] in
-                    self?.showToast("Saved playlist (\(count) files) → \(dest.lastPathComponent)")
+                    self?.showToast("Saved playlist (\(count) files) → \(dest.lastPathComponent)\(cloudNote)")
                     if savedInCurrentDir { self?.reload() }
                 }
             } catch {

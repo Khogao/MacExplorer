@@ -26,7 +26,7 @@ extension PreviewPaneView {
                 .padding(.vertical, 6)
                 .background(p.bgCard.opacity(0.6))
 
-                HTMLWebPreviewView(url: url, zoomFactor: vm.previewImageZoom)
+                HTMLWebPreviewView(url: url, zoomFactor: vm.previewTextScale)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -51,8 +51,8 @@ extension PreviewPaneView {
 
             NativePDFPreviewView(
                 url: url,
-                zoomFactor: vm.previewImageZoom,
-                autoFit: vm.previewAutoFit,
+                zoomFactor: vm.previewTextScale,
+                autoFit: abs(vm.previewTextScale - 1.0) < 0.01,
                 fitToken: vm.previewFitToken
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -78,7 +78,7 @@ extension PreviewPaneView {
 
             EmbeddedQuickLookView(
                 url: url,
-                zoomFactor: vm.previewAutoFit ? 1.0 : vm.previewImageZoom
+                zoomFactor: vm.previewTextScale
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

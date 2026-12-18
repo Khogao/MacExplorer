@@ -732,12 +732,13 @@ private final class MergeResponder: @unchecked Sendable {
     #expect(!m3u8.contains(".icloud"))
     #expect(!m3u8.contains("Subfolder"))
 
+    // Order is kept as given (the caller passes the on-screen order).
     let urls = [
         URL(fileURLWithPath: "/tmp/b [draft].md"),
         URL(fileURLWithPath: "/tmp/a.txt"),
     ]
-    #expect(PowerToolsEngine.formatCopyList(urls: urls, style: .filenames) == "a.txt\nb [draft].md")
-    #expect(PowerToolsEngine.formatCopyList(urls: urls, style: .fullPaths) == "/tmp/a.txt\n/tmp/b [draft].md")
+    #expect(PowerToolsEngine.formatCopyList(urls: urls, style: .filenames) == "b [draft].md\na.txt")
+    #expect(PowerToolsEngine.formatCopyList(urls: urls, style: .fullPaths) == "/tmp/b [draft].md\n/tmp/a.txt")
     let md = PowerToolsEngine.formatCopyList(urls: urls, style: .markdownLinks)
     #expect(md.contains("[a.txt](file:///tmp/a.txt)"))
     #expect(md.contains("[b \\[draft\\].md](file:///tmp/b%20%5Bdraft%5D.md)"))

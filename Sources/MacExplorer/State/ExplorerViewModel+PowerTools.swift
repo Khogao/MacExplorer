@@ -233,18 +233,28 @@ extension ExplorerViewModel {
         } else {
             showDualPaneDiff = false
             dualPaneDiffOnlyChanges = false
+            dualPaneDiffCache = nil
         }
     }
 
     public var dualPaneDiffSummary: PowerToolsEngine.FolderDiffSummary? {
         guard showSplitPane && showDualPaneDiff else { return nil }
-        return PowerToolsEngine.compareFolders(left: currentTab?.entries ?? [], right: secondaryEntries)
+        let left = currentTab?.entries ?? []
+        let right = secondaryEntries
+        // Unchanged listings share their array storage, so this equality check is O(1) in the common case.
+        if let cache = dualPaneDiffCache, cache.left == left, cache.right == right {
+            return cache.summary
+        }
+        let summary = PowerToolsEngine.compareFolders(left: left, right: right)
+        dualPaneDiffCache = (left: left, right: right, summary: summary)
+        return summary
     }
 
     public func toggleDualPaneDiff() {
         showDualPaneDiff.toggle()
         if !showDualPaneDiff {
             dualPaneDiffOnlyChanges = false
+            dualPaneDiffCache = nil
         } else if currentTab?.currentDir.standardizedFileURL == secondaryDir.standardizedFileURL {
             showToast("Same folder in both panes — navigate one pane to compare")
         }
@@ -370,7 +380,13 @@ extension ExplorerViewModel {
 
     public func copyList(_ urls: [URL], style: PowerToolsEngine.CopyListStyle) {
         guard !urls.isEmpty else { return }
-        let text = PowerToolsEngine.formatCopyList(urls: urls, style: style)
+        // Same order as the file list on screen; the selection itself is an unordered set.
+        let shown = currentTab?.filteredEntries.map(\.path) ?? []
+        let rank = Dictionary(shown.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = urls.enumerated()
+            .sorted { (rank[$0.element] ?? Int.max, $0.offset) < (rank[$1.element] ?? Int.max, $1.offset) }
+            .map(\.element)
+        let text = PowerToolsEngine.formatCopyList(urls: ordered, style: style)
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(text, forType: .string)
