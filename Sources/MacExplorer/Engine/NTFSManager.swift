@@ -1,36 +1,74 @@
 import Foundation
 import Darwin
 
+public enum NTFSBackend: String, Sendable {
+    case anylinuxfs = "anylinuxfs (Linux ntfs3)"
+    case fuseT = "FUSE-T + ntfs-3g"
+    case macFUSE = "macFUSE + ntfs-3g"
+    case none = "Not Installed"
+}
+
 public struct NTFSDriverStatus: Sendable {
+    public let anylinuxfsPath: String?
     public let ntfs3gPath: String?
     public let hasFuseT: Bool
     public let hasMacFUSE: Bool
     public let hasHomebrew: Bool
 
+    public init(
+        anylinuxfsPath: String?,
+        ntfs3gPath: String?,
+        hasFuseT: Bool,
+        hasMacFUSE: Bool,
+        hasHomebrew: Bool
+    ) {
+        self.anylinuxfsPath = anylinuxfsPath
+        self.ntfs3gPath = ntfs3gPath
+        self.hasFuseT = hasFuseT
+        self.hasMacFUSE = hasMacFUSE
+        self.hasHomebrew = hasHomebrew
+    }
+
+    public var preferredBackend: NTFSBackend {
+        if anylinuxfsPath != nil { return .anylinuxfs }
+        if ntfs3gPath != nil && hasFuseT { return .fuseT }
+        if ntfs3gPath != nil && hasMacFUSE { return .macFUSE }
+        return .none
+    }
+
     public var canRemountRW: Bool {
-        ntfs3gPath != nil && (hasFuseT || hasMacFUSE)
+        preferredBackend != .none
     }
 
     public var summary: String {
-        if canRemountRW {
-            let fuseLabel = hasFuseT ? "FUSE-T (kextless)" : "macFUSE"
-            return "Ready (\(fuseLabel) + ntfs-3g)"
+        switch preferredBackend {
+        case .anylinuxfs:
+            return "Ready — anylinuxfs (Fast Linux ntfs3, kextless)"
+        case .fuseT:
+            return "Ready — FUSE-T + ntfs-3g (kextless)"
+        case .macFUSE:
+            return "Ready — macFUSE + ntfs-3g"
+        case .none:
+            return "Not installed (Recommended: anylinuxfs)"
         }
-        var missing: [String] = []
-        if !hasFuseT && !hasMacFUSE { missing.append("FUSE-T") }
-        if ntfs3gPath == nil { missing.append("ntfs-3g") }
-        return "Missing: " + missing.joined(separator: ", ")
     }
 
+    /// Recommended fastest free install command (anylinuxfs — Linux kernel ntfs3, zero kext, zero SIP change).
     public var installCommand: String {
         if hasHomebrew {
-            return "brew install --cask fuse-t && brew tap gromgit/homebrew-fuse && brew install ntfs-3g-mac"
+            return "brew tap nohajc/anylinuxfs && brew install anylinuxfs"
         }
-        return #"/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" && brew install --cask fuse-t && brew tap gromgit/homebrew-fuse && brew install ntfs-3g-mac"#
+        return #"/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" && eval "$(/opt/homebrew/bin/brew shellenv)" && brew tap nohajc/anylinuxfs && brew install anylinuxfs"#
+    }
+
+    /// Lightweight fallback install command (FUSE-T + ntfs-3g).
+    public var fallbackInstallCommand: String {
+        "brew install --cask fuse-t && brew tap gromgit/homebrew-fuse && brew install ntfs-3g-mac"
     }
 }
 
-/// Pure user-space NTFS volume detector, remount helper (FUSE-T / macFUSE + ntfs-3g), and safe ejector.
+/// Pure user-space NTFS volume detector, remount helper (prioritizing `anylinuxfs` Linux `ntfs3`,
+/// with fallback to `FUSE-T / macFUSE + ntfs-3g`), and safe ejector.
 public actor NTFSManager {
     public init() {}
 
@@ -60,6 +98,12 @@ public actor NTFSManager {
 
     public func detectDriverStatus() -> NTFSDriverStatus {
         let fm = FileManager.default
+        let anylinuxfsCandidates = [
+            "/opt/homebrew/bin/anylinuxfs",
+            "/usr/local/bin/anylinuxfs",
+        ]
+        let anylinuxfsPath = anylinuxfsCandidates.first { fm.isExecutableFile(atPath: $0) }
+
         let ntfsCandidates = [
             "/opt/homebrew/bin/ntfs-3g",
             "/usr/local/bin/ntfs-3g",
@@ -76,6 +120,7 @@ public actor NTFSManager {
             || fm.isExecutableFile(atPath: "/usr/local/bin/brew")
 
         return NTFSDriverStatus(
+            anylinuxfsPath: anylinuxfsPath,
             ntfs3gPath: ntfsPath,
             hasFuseT: hasFuseT,
             hasMacFUSE: hasMacFUSE,
@@ -83,17 +128,18 @@ public actor NTFSManager {
         )
     }
 
-    /// Remounts a read-only NTFS volume in Read-Write mode via `ntfs-3g` using macOS native admin auth dialog.
+    /// Remounts a read-only NTFS volume in Read-Write mode:
+    /// 1) Prefers `anylinuxfs` (Linux kernel `ntfs3`, fastest, kextless)
+    /// 2) Falls back to `FUSE-T / macFUSE + ntfs-3g`
     public func remountReadWrite(drive: DriveInfo) async throws -> URL {
         let status = detectDriverStatus()
-        guard let ntfs3g = status.ntfs3gPath, status.canRemountRW else {
+        guard status.canRemountRW else {
             throw "NTFS Read-Write driver not installed (\(status.summary))."
         }
         guard let deviceNode = drive.deviceNode, Self.isValidBSDDeviceNode(deviceNode) else {
             throw "Invalid BSD device node for volume '\(drive.name)'."
         }
 
-        // Sanitize volume name for mount point under /Volumes/
         let safeVolName = drive.name
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: "'", with: "")
@@ -103,12 +149,24 @@ public actor NTFSManager {
         let mountName = safeVolName.isEmpty ? "NTFS_Volume" : safeVolName
         let mountPoint = "/Volumes/\(mountName)"
 
-        // Build strictly quoted shell command executed via macOS native admin prompt (Touch ID / password)
-        let sh = """
-        /usr/sbin/diskutil unmount '\(deviceNode)' && \
-        /bin/mkdir -p '\(mountPoint)' && \
-        '\(ntfs3g)' '\(deviceNode)' '\(mountPoint)' -o local,allow_other,auto_xattr,volname='\(mountName)'
-        """
+        let sh: String
+        if let anylinuxfs = status.anylinuxfsPath {
+            // Unmount read-only macOS FSKit mount, then mount via anylinuxfs (Linux kernel ntfs3)
+            sh = """
+            /usr/sbin/diskutil unmount '\(deviceNode)' && \
+            /usr/bin/nohup '\(anylinuxfs)' '\(deviceNode)' >/dev/null 2>&1 </dev/null & \
+            sleep 2
+            """
+        } else if let ntfs3g = status.ntfs3gPath {
+            sh = """
+            /usr/sbin/diskutil unmount '\(deviceNode)' && \
+            /bin/mkdir -p '\(mountPoint)' && \
+            '\(ntfs3g)' '\(deviceNode)' '\(mountPoint)' -o local,allow_other,auto_xattr,volname='\(mountName)'
+            """
+        } else {
+            throw "No supported NTFS write driver found."
+        }
+
         let escapedForAppleScript = sh
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
@@ -124,11 +182,29 @@ public actor NTFSManager {
             }
             throw "NTFS remount failed: \(stderr.isEmpty ? "exit \(exitCode)" : stderr)"
         }
-        return URL(fileURLWithPath: mountPoint).standardizedFileURL
+
+        // Wait briefly if anylinuxfs mounted under /Volumes/<name> or /Volumes/<diskNsM>
+        let fm = FileManager.default
+        if fm.fileExists(atPath: mountPoint) {
+            return URL(fileURLWithPath: mountPoint).standardizedFileURL
+        }
+        let diskShort = URL(fileURLWithPath: deviceNode).lastPathComponent
+        let altMount = "/Volumes/\(diskShort)"
+        if fm.fileExists(atPath: altMount) {
+            return URL(fileURLWithPath: altMount).standardizedFileURL
+        }
+        return URL(fileURLWithPath: "/Volumes").standardizedFileURL
     }
 
-    /// Safely flushes and ejects an external/NTFS volume.
+    /// Safely flushes and ejects an external/NTFS volume (handles both standard disks and anylinuxfs mounts).
     public func ejectVolume(drive: DriveInfo) async throws {
+        let status = detectDriverStatus()
+        if drive.isNetwork, let anylinuxfs = status.anylinuxfsPath {
+            let (code, _) = try runProcess(executable: "/sbin/umount", arguments: [drive.root.path])
+            if code == 0 { return }
+            _ = try? runProcess(executable: anylinuxfs, arguments: ["stop"])
+        }
+
         let target: String
         if let dev = drive.deviceNode, Self.isValidBSDDeviceNode(dev) {
             target = dev

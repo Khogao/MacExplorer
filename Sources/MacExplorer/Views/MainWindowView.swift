@@ -552,12 +552,12 @@ public struct MainWindowView: View {
 
                 Divider().overlay(p.border)
 
-                Text("macOS mounts NTFS drives (like \"\(drive.name)\") as Read-Only via FSKit. To write safely without disabling SIP or installing kernel extensions, install kextless FUSE-T + ntfs-3g:")
+                Text("macOS mounts NTFS drives (like \"\(drive.name)\") as Read-Only via FSKit. For the fastest free Read/Write on Apple Silicon without disabling SIP or kexts, install anylinuxfs (Linux kernel ntfs3):")
                     .font(AppFonts.ui(12))
                     .foregroundStyle(p.textSecondary)
 
                 if let status {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text("Driver Status: \(status.summary)")
                             .font(AppFonts.mono(11, weight: .semibold))
                             .foregroundStyle(status.canRemountRW ? p.success : p.warning)
@@ -568,6 +568,10 @@ public struct MainWindowView: View {
                             .padding(8)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).fill(p.bgCanvas))
+                        Text("Fallback option (FUSE-T + ntfs-3g): \(status.fallbackInstallCommand)")
+                            .font(AppFonts.mono(10))
+                            .foregroundStyle(p.textMuted)
+                            .textSelection(.enabled)
                     }
                 }
 

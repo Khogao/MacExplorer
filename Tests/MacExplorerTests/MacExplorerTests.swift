@@ -252,4 +252,11 @@ import Testing
     #expect(roDrive.badgeLabel == "NTFS · RO")
     let rwDrive = DriveInfo(name: "500", root: URL(fileURLWithPath: "/Volumes/500"), formatName: "NTFS", totalBytes: 500, freeBytes: 300, isNetwork: false, isRemovable: true, isNTFS: true, isReadOnly: false, deviceNode: "/dev/disk4s1")
     #expect(rwDrive.badgeLabel == "NTFS · R/W")
+
+    let anylinux = NTFSDriverStatus(anylinuxfsPath: "/opt/homebrew/bin/anylinuxfs", ntfs3gPath: "/opt/homebrew/bin/ntfs-3g", hasFuseT: true, hasMacFUSE: false, hasHomebrew: true)
+    #expect(anylinux.preferredBackend == .anylinuxfs)
+    let fuseOnly = NTFSDriverStatus(anylinuxfsPath: nil, ntfs3gPath: "/opt/homebrew/bin/ntfs-3g", hasFuseT: true, hasMacFUSE: false, hasHomebrew: true)
+    #expect(fuseOnly.preferredBackend == .fuseT)
+    let missing = NTFSDriverStatus(anylinuxfsPath: nil, ntfs3gPath: nil, hasFuseT: false, hasMacFUSE: false, hasHomebrew: false)
+    #expect(missing.preferredBackend == .none)
 }
