@@ -522,6 +522,11 @@ private struct FileRowView: View {
                                 .fill(tag.color)
                                 .frame(width: 7, height: 7)
                         }
+                        if vm.showSplitPane, vm.showDualPaneDiff,
+                           let status = vm.dualPaneDiffSummary?.leftStatuses[entry.path],
+                           status != .identical {
+                            DualPaneDiffBadge(status: status, isLeftPane: true, palette: palette)
+                        }
                     }
                 }
             }
@@ -691,6 +696,19 @@ public struct FileContextMenu: View {
         }
         Button { vm.copyPath(entry.path) } label: {
             Label("Copy as Path", systemImage: "link")
+        }
+        Menu {
+            Button { vm.copyList(targets, style: .filenames) } label: {
+                Label("Copy Filenames", systemImage: "doc.text")
+            }
+            Button { vm.copyList(targets, style: .fullPaths) } label: {
+                Label("Copy Full Paths", systemImage: "link")
+            }
+            Button { vm.copyList(targets, style: .markdownLinks) } label: {
+                Label("Copy Markdown Links", systemImage: "chevron.left.forwardslash.chevron.right")
+            }
+        } label: {
+            Label(isMulti ? "Copy List (\(targets.count) Items)" : "Copy As…", systemImage: "list.bullet.clipboard")
         }
         if vm.clipboard != nil {
             Button { vm.pasteHere() } label: {

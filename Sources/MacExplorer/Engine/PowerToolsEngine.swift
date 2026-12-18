@@ -311,9 +311,10 @@ public enum PowerToolsEngine {
     // MARK: - 7. Search Results Export (M3U8 Playlist & Interactive HTML Catalog)
 
     /// Generates a UTF-8 M3U8 playlist (compatible with VLC, IINA, QuickTime, Infuse) from file search results.
+    /// Evicted `.icloud` placeholder stubs are skipped because media players cannot open them directly.
     public static func generateM3U8Playlist(items: [SearchResultItem]) -> String {
         var lines: [String] = ["#EXTM3U"]
-        for item in items where !item.isDir {
+        for item in items where !item.isDir && !item.url.lastPathComponent.hasSuffix(".icloud") {
             let safeTitle = item.name
                 .replacingOccurrences(of: "\r", with: " ")
                 .replacingOccurrences(of: "\n", with: " ")
@@ -321,6 +322,123 @@ public enum PowerToolsEngine {
             lines.append(item.url.standardizedFileURL.path)
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    public enum CopyListStyle: Sendable {
+        case filenames
+        case fullPaths
+        case markdownLinks
+    }
+
+    /// Formats a list of file URLs into plain filenames, full POSIX paths, or Markdown `file://` links.
+    public static func formatCopyList(urls: [URL], style: CopyListStyle) -> String {
+        let sorted = urls.sorted {
+            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        }
+        switch style {
+        case .filenames:
+            return sorted.map(\.lastPathComponent).joined(separator: "\n")
+        case .fullPaths:
+            return sorted.map { $0.standardizedFileURL.path }.joined(separator: "\n")
+        case .markdownLinks:
+            return sorted.map { url in
+                let name = url.lastPathComponent
+                    .replacingOccurrences(of: "[", with: "\\[")
+                    .replacingOccurrences(of: "]", with: "\\]")
+                return "[\(name)](\(url.standardizedFileURL.absoluteString))"
+            }.joined(separator: "\n")
+        }
+    }
+
+    // MARK: - 8. Dual-Pane Folder Diff
+
+    public enum FolderDiffStatus: String, Sendable, Equatable {
+        case leftOnly
+        case rightOnly
+        case newerLeft
+        case newerRight
+        case sizeDiff
+        case identical
+    }
+
+    public struct FolderDiffSummary: Sendable, Equatable {
+        public let leftStatuses: [URL: FolderDiffStatus]
+        public let rightStatuses: [URL: FolderDiffStatus]
+        public let leftOnlyCount: Int
+        public let rightOnlyCount: Int
+        public let changedCount: Int
+        public let identicalCount: Int
+    }
+
+    /// Compares two directory listings by NFC-normalized case-insensitive name, size, and modification time (2s tolerance).
+    public static func compareFolders(left: [FileEntry], right: [FileEntry]) -> FolderDiffSummary {
+        func key(_ entry: FileEntry) -> String {
+            entry.name.precomposedStringWithCanonicalMapping.lowercased()
+        }
+
+        var leftMap: [String: FileEntry] = [:]
+        leftMap.reserveCapacity(left.count)
+        for item in left { leftMap[key(item)] = item }
+
+        var rightMap: [String: FileEntry] = [:]
+        rightMap.reserveCapacity(right.count)
+        for item in right { rightMap[key(item)] = item }
+
+        var leftStatuses: [URL: FolderDiffStatus] = [:]
+        var rightStatuses: [URL: FolderDiffStatus] = [:]
+        var leftOnlyCount = 0
+        var rightOnlyCount = 0
+        var changedCount = 0
+        var identicalCount = 0
+
+        for (k, l) in leftMap {
+            guard let r = rightMap[k] else {
+                leftStatuses[l.path] = .leftOnly
+                leftOnlyCount += 1
+                continue
+            }
+            if l.isDir && r.isDir {
+                leftStatuses[l.path] = .identical
+                rightStatuses[r.path] = .identical
+                identicalCount += 1
+                continue
+            }
+            if l.isDir != r.isDir {
+                leftStatuses[l.path] = .sizeDiff
+                rightStatuses[r.path] = .sizeDiff
+                changedCount += 1
+                continue
+            }
+            let dt = (l.modified?.timeIntervalSince1970 ?? 0) - (r.modified?.timeIntervalSince1970 ?? 0)
+            if abs(dt) > 2.0 {
+                let status: FolderDiffStatus = dt > 0 ? .newerLeft : .newerRight
+                leftStatuses[l.path] = status
+                rightStatuses[r.path] = status
+                changedCount += 1
+            } else if l.size != r.size {
+                leftStatuses[l.path] = .sizeDiff
+                rightStatuses[r.path] = .sizeDiff
+                changedCount += 1
+            } else {
+                leftStatuses[l.path] = .identical
+                rightStatuses[r.path] = .identical
+                identicalCount += 1
+            }
+        }
+
+        for (k, r) in rightMap where leftMap[k] == nil {
+            rightStatuses[r.path] = .rightOnly
+            rightOnlyCount += 1
+        }
+
+        return FolderDiffSummary(
+            leftStatuses: leftStatuses,
+            rightStatuses: rightStatuses,
+            leftOnlyCount: leftOnlyCount,
+            rightOnlyCount: rightOnlyCount,
+            changedCount: changedCount,
+            identicalCount: identicalCount
+        )
     }
 
     /// Generates a self-contained HTML5 file catalog with clickable `file://` links, folder paths,

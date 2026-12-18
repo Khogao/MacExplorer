@@ -230,7 +230,66 @@ extension ExplorerViewModel {
         if showSplitPane {
             let startDir = currentTab?.currentDir ?? FileManager.default.homeDirectoryForCurrentUser
             loadSecondaryDirectory(startDir)
+        } else {
+            showDualPaneDiff = false
+            dualPaneDiffOnlyChanges = false
         }
+    }
+
+    public var dualPaneDiffSummary: PowerToolsEngine.FolderDiffSummary? {
+        guard showSplitPane && showDualPaneDiff else { return nil }
+        return PowerToolsEngine.compareFolders(left: currentTab?.entries ?? [], right: secondaryEntries)
+    }
+
+    public func toggleDualPaneDiff() {
+        showDualPaneDiff.toggle()
+        if !showDualPaneDiff {
+            dualPaneDiffOnlyChanges = false
+        } else if currentTab?.currentDir.standardizedFileURL == secondaryDir.standardizedFileURL {
+            showToast("Same folder in both panes — navigate one pane to compare")
+        }
+    }
+
+    public func syncMissingToRightPane() {
+        guard let summary = dualPaneDiffSummary, let leftEntries = currentTab?.entries else { return }
+        let sources = leftEntries
+            .filter {
+                let st = summary.leftStatuses[$0.path]
+                return st == .leftOnly || st == .newerLeft
+            }
+            .map(\.path)
+        guard !sources.isEmpty else {
+            showToast("Right pane already has all newer/missing files")
+            return
+        }
+        enqueueTransfer(
+            mode: .copy,
+            sources: sources,
+            destDir: secondaryDir,
+            clearClipboardOnSuccess: false,
+            reloadSecondary: true
+        )
+    }
+
+    public func syncMissingToLeftPane() {
+        guard let summary = dualPaneDiffSummary, let leftDir = currentTab?.currentDir else { return }
+        let sources = secondaryEntries
+            .filter {
+                let st = summary.rightStatuses[$0.path]
+                return st == .rightOnly || st == .newerRight
+            }
+            .map(\.path)
+        guard !sources.isEmpty else {
+            showToast("Left pane already has all newer/missing files")
+            return
+        }
+        enqueueTransfer(
+            mode: .copy,
+            sources: sources,
+            destDir: leftDir,
+            clearClipboardOnSuccess: false,
+            reloadSecondary: false
+        )
     }
 
     public func navigateSecondary(to url: URL) {
@@ -307,6 +366,21 @@ extension ExplorerViewModel {
         pb.clearContents()
         pb.setString(url.path, forType: .string)
         showToast("Copied path to clipboard")
+    }
+
+    public func copyList(_ urls: [URL], style: PowerToolsEngine.CopyListStyle) {
+        guard !urls.isEmpty else { return }
+        let text = PowerToolsEngine.formatCopyList(urls: urls, style: style)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        let unit: String
+        switch style {
+        case .filenames: unit = urls.count == 1 ? "filename" : "filenames"
+        case .fullPaths: unit = urls.count == 1 ? "path" : "paths"
+        case .markdownLinks: unit = urls.count == 1 ? "Markdown link" : "Markdown links"
+        }
+        showToast("Copied \(urls.count) \(unit)")
     }
 
     public func openTerminalHere(dir: URL? = nil) {

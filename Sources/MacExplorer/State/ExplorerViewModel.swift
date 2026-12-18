@@ -85,6 +85,8 @@ public final class ExplorerViewModel: ObservableObject {
 
     // Dual-Pane Split View (⌘M)
     @Published public var showSplitPane: Bool = false
+    @Published public var showDualPaneDiff: Bool = false
+    @Published public var dualPaneDiffOnlyChanges: Bool = false
     @Published public var secondaryDir: URL = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
     @Published public var secondaryEntries: [FileEntry] = []
     @Published public var secondaryLoading: Bool = false

@@ -602,6 +602,30 @@ public struct DualPaneSecondaryView: View {
 
                 Spacer(minLength: 4)
 
+                Button {
+                    vm.toggleDualPaneDiff()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.left.arrow.right.square")
+                            .font(.system(size: 10.5))
+                        Text("Diff")
+                            .font(AppFonts.ui(10.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(vm.showDualPaneDiff ? Color.white : p.textPrimary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous)
+                            .fill(vm.showDualPaneDiff ? p.accent : p.bgSelected)
+                    )
+                    .fixedSize()
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Compare left and right folders side-by-side")
+                .accessibilityLabel("Toggle Folder Diff")
+
                 let hasLeftSelection = !(vm.currentTab?.selectedPaths.isEmpty ?? true)
                 Button {
                     vm.copySelectedToSecondaryPane()
@@ -659,6 +683,18 @@ public struct DualPaneSecondaryView: View {
                 Rectangle().fill(p.border).frame(height: 1)
             }
 
+            let diffSummary = vm.dualPaneDiffSummary
+            if let diff = diffSummary {
+                dualPaneDiffBar(diff: diff, palette: p)
+            }
+
+            let displayedEntries: [FileEntry] = {
+                guard let diff = diffSummary, vm.dualPaneDiffOnlyChanges else {
+                    return vm.secondaryEntries
+                }
+                return vm.secondaryEntries.filter { diff.rightStatuses[$0.path] != .identical }
+            }()
+
             // Secondary pane file list
             if vm.secondaryLoading && vm.secondaryEntries.isEmpty {
                 VStack(spacing: 6) {
@@ -667,12 +703,12 @@ public struct DualPaneSecondaryView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(p.bgCanvas)
-            } else if vm.secondaryEntries.isEmpty {
+            } else if displayedEntries.isEmpty {
                 VStack(spacing: 6) {
-                    Image(systemName: "folder")
+                    Image(systemName: vm.dualPaneDiffOnlyChanges ? "checkmark.circle" : "folder")
                         .font(.system(size: 22, weight: .light))
                         .foregroundStyle(p.textMuted)
-                    Text("Empty folder — drop files here")
+                    Text(vm.dualPaneDiffOnlyChanges ? "No differences in right pane" : "Empty folder — drop files here")
                         .font(AppFonts.ui(12))
                         .foregroundStyle(p.textMuted)
                 }
@@ -685,8 +721,9 @@ public struct DualPaneSecondaryView: View {
             } else {
                 ScrollView(.vertical) {
                     LazyVStack(spacing: 1) {
-                        ForEach(vm.secondaryEntries) { entry in
+                        ForEach(displayedEntries) { entry in
                             let isSelected = vm.secondarySelectedPath == entry.path
+                            let rowDiff = diffSummary?.rightStatuses[entry.path]
                             HStack(spacing: 8) {
                                 Image(systemName: entry.kind.sfSymbol)
                                     .font(.system(size: 13))
@@ -698,6 +735,9 @@ public struct DualPaneSecondaryView: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 Spacer()
+                                if let rowDiff, rowDiff != .identical {
+                                    DualPaneDiffBadge(status: rowDiff, isLeftPane: false, palette: p)
+                                }
                                 Text(entry.isDir ? "Folder" : formatSize(entry.size))
                                     .font(AppFonts.mono(10.5))
                                     .foregroundStyle(p.textMuted)
@@ -708,7 +748,7 @@ public struct DualPaneSecondaryView: View {
                             .padding(.vertical, 5)
                             .background(
                                 RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
-                                    .fill(isSelected ? p.bgSelected : Color.clear)
+                                    .fill(isSelected ? p.bgSelected : diffRowTint(rowDiff, palette: p))
                             )
                             .contentShape(Rectangle())
                             .onTapGesture(count: 2) {
@@ -762,5 +802,136 @@ public struct DualPaneSecondaryView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func dualPaneDiffBar(diff: PowerToolsEngine.FolderDiffSummary, palette p: Palette) -> some View {
+        let canPushRight = diff.leftStatuses.values.contains { $0 == .leftOnly || $0 == .newerLeft }
+        let canPullLeft = diff.rightStatuses.values.contains { $0 == .rightOnly || $0 == .newerRight }
+
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text("L only: \(diff.leftOnlyCount)")
+                    .font(AppFonts.mono(10.5, weight: .semibold))
+                    .foregroundStyle(p.success)
+                Text("R only: \(diff.rightOnlyCount)")
+                    .font(AppFonts.mono(10.5, weight: .semibold))
+                    .foregroundStyle(p.accent)
+                Text("Diff: \(diff.changedCount)")
+                    .font(AppFonts.mono(10.5, weight: .semibold))
+                    .foregroundStyle(p.warning)
+                Text("Same: \(diff.identicalCount)")
+                    .font(AppFonts.mono(10.5))
+                    .foregroundStyle(p.textMuted)
+                Spacer(minLength: 4)
+            }
+            HStack(spacing: 6) {
+                Button {
+                    vm.dualPaneDiffOnlyChanges.toggle()
+                } label: {
+                    Text(vm.dualPaneDiffOnlyChanges ? "Diffs Only" : "Show All")
+                        .font(AppFonts.ui(10.5, weight: .medium))
+                        .foregroundStyle(vm.dualPaneDiffOnlyChanges ? Color.white : p.textPrimary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous)
+                                .fill(vm.dualPaneDiffOnlyChanges ? p.accent : p.bgCard)
+                        )
+                        .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .help("Hide identical items in the right pane")
+                .accessibilityLabel("Toggle show differences only")
+
+                Spacer(minLength: 4)
+
+                Button {
+                    vm.syncMissingToRightPane()
+                } label: {
+                    Text("Sync →")
+                        .font(AppFonts.ui(10.5, weight: .semibold))
+                        .foregroundStyle(p.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
+                        .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .disabled(!canPushRight)
+                .opacity(canPushRight ? 1.0 : 0.45)
+                .help("Copy items that are missing or newer in the left pane into this folder")
+                .accessibilityLabel("Copy missing or newer items to right pane")
+
+                Button {
+                    vm.syncMissingToLeftPane()
+                } label: {
+                    Text("← Sync")
+                        .font(AppFonts.ui(10.5, weight: .semibold))
+                        .foregroundStyle(p.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
+                        .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .disabled(!canPullLeft)
+                .opacity(canPullLeft ? 1.0 : 0.45)
+                .help("Copy items that are missing or newer in the right pane into the left folder")
+                .accessibilityLabel("Copy missing or newer items to left pane")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(p.bgCard.opacity(0.65))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(p.border).frame(height: 1)
+        }
+    }
+
+    private func diffRowTint(_ status: PowerToolsEngine.FolderDiffStatus?, palette p: Palette) -> Color {
+        guard let status else { return .clear }
+        switch status {
+        case .rightOnly: return p.accent.opacity(0.08)
+        case .newerRight, .newerLeft, .sizeDiff: return p.warning.opacity(0.09)
+        case .leftOnly, .identical: return .clear
+        }
+    }
+}
+
+@MainActor
+public struct DualPaneDiffBadge: View {
+    let status: PowerToolsEngine.FolderDiffStatus
+    let isLeftPane: Bool
+    let palette: Palette
+
+    public var body: some View {
+        let (label, tint): (String, Color) = {
+            switch status {
+            case .leftOnly:
+                return ("Only Left", palette.success)
+            case .rightOnly:
+                return ("Only Right", palette.accent)
+            case .newerLeft:
+                return isLeftPane ? ("Newer", palette.success) : ("Older", palette.warning)
+            case .newerRight:
+                return isLeftPane ? ("Older", palette.warning) : ("Newer", palette.success)
+            case .sizeDiff:
+                return ("Size Diff", palette.warning)
+            case .identical:
+                return ("Same", palette.textMuted)
+            }
+        }()
+
+        Text(label)
+            .font(AppFonts.mono(9.5, weight: .semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(tint.opacity(0.14))
+            )
+            .fixedSize()
     }
 }
