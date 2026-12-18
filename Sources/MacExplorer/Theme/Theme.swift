@@ -133,12 +133,12 @@ public enum AppFonts {
         // Native macOS SF Pro & SF Mono are system-provided and optically tuned for Retina displays & SF Symbols.
     }
 
-    /// 5-step UI scale: 10 (caption), 11 (footnote), 13 (body), 15 (headline), 17 (title)
-    public static let captionSize: CGFloat = 10
-    public static let footnoteSize: CGFloat = 11
-    public static let bodySize: CGFloat = 13
-    public static let headlineSize: CGFloat = 15
-    public static let titleSize: CGFloat = 17
+    /// 5-step UI scale (+1.5pt comfortable readability): 11.5 (caption), 12.5 (footnote), 14.5 (body), 16.5 (headline), 18.5 (title)
+    public static let captionSize: CGFloat = 11.5
+    public static let footnoteSize: CGFloat = 12.5
+    public static let bodySize: CGFloat = 14.5
+    public static let headlineSize: CGFloat = 16.5
+    public static let titleSize: CGFloat = 18.5
 
     public static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         let snapped: CGFloat
