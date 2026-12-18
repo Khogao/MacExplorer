@@ -582,23 +582,67 @@ public struct FileContextMenu: View {
             }
             return [entry.path]
         }()
+        let isMulti = targets.count > 1
+        let openWithApps: [URL] = entry.isDir
+            ? []
+            : Array(NSWorkspace.shared.urlsForApplications(toOpen: entry.path).prefix(10))
+        let currentTag = vm.tag(for: entry.path)
 
-        Button(entry.isDir ? "Open Folder" : "Open") {
+        // 1. Open & Open With (macOS Finder + Windows Explorer)
+        Button(entry.isDir ? "Open" : "Open") {
             vm.activateEntry(entry)
+        }
+        if !entry.isDir && !openWithApps.isEmpty {
+            Menu("Open With") {
+                ForEach(openWithApps, id: \.self) { appURL in
+                    Button(appURL.deletingPathExtension().lastPathComponent) {
+                        vm.openFile(entry.path, withApplication: appURL)
+                    }
+                }
+            }
         }
         if entry.isDir {
             Button("Open in New Tab") { vm.openNewTab(dir: entry.path) }
-            Button(vm.isPinned(entry.path) ? "Unpin from Favorites" : "Pin to Favorites") {
+            Button(vm.isPinned(entry.path) ? "Unpin from Quick Access" : "Pin to Quick Access") {
                 vm.togglePin(entry.path)
             }
-            Button("Open Terminal Here") { vm.openTerminalHere(dir: entry.path) }
+            Button("Open in Terminal") { vm.openTerminalHere(dir: entry.path) }
         }
-        Button("Quick Look (Space)") {
+        Button("Quick Look") {
             vm.requestPreview(for: entry.path)
             vm.quickLookOpen = true
         }
         Button("Native macOS Quick Look") {
             NativeQuickLookController.shared.toggle(for: targets)
+        }
+
+        Divider()
+
+        // 2. Core Clipboard & Edit (Windows Explorer + Finder)
+        Button(isMulti ? "Cut \(targets.count) Items" : "Cut") { vm.cutSelection(paths: targets) }
+        Button(isMulti ? "Copy \(targets.count) Items" : "Copy") { vm.copySelection(paths: targets) }
+        if !isMulti && entry.kind == .image {
+            Button("Copy Image") { vm.copyImageFileToClipboard(entry.path) }
+        }
+        Button("Copy as Path") { vm.copyPath(entry.path) }
+        if vm.clipboard != nil {
+            Button("Paste") { vm.pasteHere() }
+        }
+        if !isMulti {
+            Button("Rename") { vm.startRename(for: entry.path) }
+        }
+
+        Divider()
+
+        // 3. Finder File Actions (Duplicate, Compress, Share, Reveal)
+        Button(isMulti ? "Duplicate \(targets.count) Items" : "Duplicate") {
+            vm.duplicateItems(targets)
+        }
+        Button(isMulti ? "Compress \(targets.count) Items" : "Compress \"\(entry.name)\"") {
+            vm.compressItems(targets)
+        }
+        Button("Share…") {
+            vm.shareItems(targets)
         }
         Button("Reveal in Finder") {
             MacSystemActions.revealInFinder(targets)
@@ -606,33 +650,35 @@ public struct FileContextMenu: View {
 
         Divider()
 
-        Button("Copy") { vm.copySelection(paths: targets) }
-        if entry.kind == .image {
-            Button("Copy Image") { vm.copyImageFileToClipboard(entry.path) }
-        }
-        Button("Cut") { vm.cutSelection(paths: targets) }
-        if vm.clipboard != nil {
-            Button("Paste Here") { vm.pasteHere() }
-        }
-        Button("Rename") { vm.startRename(for: entry.path) }
-        Button("Copy Path") { vm.copyPath(entry.path) }
-
-        Divider()
-
-        Menu("Finder Tag") {
+        // 4. Finder Color Tags
+        Menu("Tags") {
             ForEach(FinderTag.allCases, id: \.self) { tag in
-                Button(tag.label) { vm.setTag(tag, for: targets) }
+                Button {
+                    vm.setTag(tag, for: targets)
+                } label: {
+                    if currentTag == tag {
+                        Label(tag.label, systemImage: "checkmark")
+                    } else {
+                        Text(tag.label)
+                    }
+                }
             }
             Divider()
             Button("Clear Tag") { vm.setTag(nil, for: targets) }
         }
 
-        Button("Get Info / Properties") { vm.showProperties(for: entry.path) }
-
+        // 5. Delete (Trash + Permanent)
         Divider()
+        Button(isMulti ? "Move \(targets.count) Items to Trash" : "Move to Trash", role: .destructive) {
+            vm.trashSelection(paths: targets)
+        }
+        Button("Delete Immediately…", role: .destructive) {
+            vm.requestPermanentDelete(paths: targets)
+        }
 
-        Button("Move to Trash", role: .destructive) { vm.trashSelection(paths: targets) }
-        Button("Delete Permanently…", role: .destructive) { vm.requestPermanentDelete(paths: targets) }
+        // 6. Get Info / Properties (always anchored at bottom like Finder & Windows Explorer)
+        Divider()
+        Button("Get Info / Properties") { vm.showProperties(for: entry.path) }
     }
 }
 
@@ -640,16 +686,67 @@ public struct EmptyCanvasContextMenu: View {
     @ObservedObject var vm: ExplorerViewModel
 
     public var body: some View {
-        Button("New Folder") { vm.openNewFolderModal() }
-        if vm.clipboard != nil {
-            Button("Paste Here") { vm.pasteHere() }
+        let tab = vm.currentTab
+
+        // 1. New ▶ (Windows Explorer + Finder)
+        Menu("New") {
+            Button("Folder") { vm.openNewFolderModal() }
+            Divider()
+            Button("Text Document (.txt)") { vm.createNewFile(stem: "Untitled", ext: "txt") }
+            Button("Markdown Document (.md)") { vm.createNewFile(stem: "Untitled", ext: "md") }
         }
-        Button("Open Terminal Here") { vm.openTerminalHere() }
+        if vm.clipboard != nil {
+            Button("Paste") { vm.pasteHere() }
+        }
+
         Divider()
-        Button("Toggle Hidden Files") { vm.toggleHiddenFiles() }
-        Button("Reload Folder") { vm.reload() }
+
+        // 2. View ▶ & Sort By ▶ (Windows Explorer + Finder)
+        Menu("View") {
+            ForEach(ViewMode.allCases, id: \.self) { mode in
+                Button {
+                    vm.setViewMode(mode)
+                } label: {
+                    if tab?.viewMode == mode {
+                        Label(mode.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(mode.rawValue)
+                    }
+                }
+            }
+        }
+        Menu("Sort By") {
+            ForEach([SortKey.name, .modified, .kind, .size], id: \.self) { key in
+                Button {
+                    vm.setSort(key)
+                } label: {
+                    if tab?.sortKey == key {
+                        Label(key.rawValue.capitalized, systemImage: tab?.sortOrder == .asc ? "chevron.up" : "chevron.down")
+                    } else {
+                        Text(key.rawValue.capitalized)
+                    }
+                }
+            }
+        }
+        Button(tab?.showHidden == true ? "Hide Hidden Files" : "Show Hidden Files") {
+            vm.toggleHiddenFiles()
+        }
+        Button("Refresh") { vm.reload() }
+
         Divider()
+
+        // 3. Tools & Folder Properties
+        Button("Open in Terminal") { vm.openTerminalHere() }
+        if let dir = tab?.currentDir {
+            Button("Reveal in Finder") { MacSystemActions.revealInFinder([dir]) }
+            Button("Copy Folder Path") { vm.copyPath(dir) }
+        }
         Button("AI File Assistant…") { vm.openAIModal() }
+
+        if let dir = tab?.currentDir {
+            Divider()
+            Button("Get Info / Properties") { vm.showProperties(for: dir) }
+        }
     }
 }
 

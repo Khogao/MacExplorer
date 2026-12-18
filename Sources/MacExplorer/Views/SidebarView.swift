@@ -421,7 +421,7 @@ public struct SidebarView: View {
             .accessibilityLabel(node.isExpanded ? "Collapse \(node.name)" : "Expand \(node.name)")
 
             Button {
-                vm.navigate(to: node.url)
+                vm.navigateFromFolderTree(to: node.url)
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: node.icon)
@@ -451,16 +451,37 @@ public struct SidebarView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
-                .stroke(primarySelected ? p.accent.opacity(0.6) : Color.clear, lineWidth: 1)
+                .stroke(
+                    primarySelected ? p.accent.opacity(vm.folderTreeFocused ? 0.9 : 0.55) : Color.clear,
+                    lineWidth: (primarySelected && vm.folderTreeFocused) ? 1.5 : 1
+                )
         )
         .dropDestination(for: URL.self) { urls, _ in
             vm.dropMove(urls: urls, into: node.url)
             return true
         }
         .contextMenu {
+            Button("Open") { vm.navigateFromFolderTree(to: node.url) }
             Button("Open in New Tab") { vm.openNewTab(dir: node.url) }
-            Button(vm.isPinned(node.url) ? "Unpin from Favorites" : "Pin to Favorites") {
+            Button(node.isExpanded ? "Collapse Folder" : "Expand Folder") {
+                vm.toggleTreeExpanded(node.url)
+            }
+            Divider()
+            Button(vm.isPinned(node.url) ? "Unpin from Quick Access" : "Pin to Quick Access") {
                 vm.togglePin(node.url)
+            }
+            Button("Open in Terminal") { vm.openTerminalHere(dir: node.url) }
+            Button("Reveal in Finder") { MacSystemActions.revealInFinder([node.url]) }
+            Divider()
+            Button("Copy") { vm.copySelection(paths: [node.url]) }
+            Button("Copy as Path") { vm.copyPath(node.url) }
+            Button("Compress \"\(node.name)\"") { vm.compressItems([node.url]) }
+            Button("Duplicate") { vm.duplicateItems([node.url]) }
+            Divider()
+            Button("Get Info / Properties") { vm.showProperties(for: node.url) }
+            if !node.isRoot {
+                Divider()
+                Button("Move to Trash", role: .destructive) { vm.trashSelection(paths: [node.url]) }
             }
         }
     }

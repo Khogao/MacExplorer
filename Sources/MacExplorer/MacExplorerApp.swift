@@ -266,6 +266,32 @@ final class KeyboardRouter {
             return event
         }
 
+        // Folder Tree keyboard navigation (Up/Down move, Right expand/step in, Left collapse/up 1 level)
+        if vm.folderTreeFocused && vm.showSidebar && vm.showFolderTree && !vm.quickLookOpen && mods.isEmpty {
+            switch keyCode {
+            case 126: // Up arrow -> previous folder in tree
+                vm.moveFolderTreeSelection(delta: -1)
+                return nil
+            case 125: // Down arrow -> next folder in tree
+                vm.moveFolderTreeSelection(delta: 1)
+                return nil
+            case 124: // Right arrow -> expand folder or step into first child
+                vm.expandOrStepIntoFolderTree()
+                return nil
+            case 123: // Left arrow -> collapse folder or go up 1 level
+                vm.collapseOrUpFolderTree()
+                return nil
+            case 36: // Return -> shift focus to file list
+                vm.folderTreeFocused = false
+                if vm.currentTab?.focusedIndex == nil, !(vm.currentTab?.filteredEntries.isEmpty ?? true) {
+                    vm.selectRow(0)
+                }
+                return nil
+            default:
+                break
+            }
+        }
+
         switch keyCode {
         case 49: // Space -> Quick Look
             vm.toggleQuickLook()
