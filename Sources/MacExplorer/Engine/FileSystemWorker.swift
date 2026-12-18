@@ -11,6 +11,7 @@ public actor FileSystemWorker {
             .isPackageKey,
             .fileSizeKey,
             .contentModificationDateKey,
+            .creationDateKey,
             .isHiddenKey,
             .tagNamesKey,
             .nameKey,
@@ -33,6 +34,7 @@ public actor FileSystemWorker {
             let kind: FileKind = isPackage ? .executable : classifyFile(isDir: isDir, extLower: extLower)
             let size = isDir ? 0 : UInt64(max(0, values?.fileSize ?? 0))
             let modified = values?.contentModificationDate
+            let created = values?.creationDate
             let isHidden = (values?.isHidden ?? false) || name.hasPrefix(".") || name.hasPrefix("$")
             let nativeTag = values?.tagNames.flatMap { FinderTag.fromNativeTagNames($0) }
 
@@ -42,6 +44,7 @@ public actor FileSystemWorker {
                 isDir: isDir,
                 size: size,
                 modified: modified,
+                created: created,
                 extensionLower: extLower,
                 kind: kind,
                 isHidden: isHidden,
@@ -57,6 +60,7 @@ public actor FileSystemWorker {
             .isPackageKey,
             .fileSizeKey,
             .contentModificationDateKey,
+            .creationDateKey,
             .isHiddenKey,
             .tagNamesKey,
             .nameKey,
@@ -73,6 +77,7 @@ public actor FileSystemWorker {
             let kind: FileKind = isPackage ? .executable : classifyFile(isDir: isDir, extLower: extLower)
             let size = isDir ? 0 : UInt64(max(0, values?.fileSize ?? 0))
             let modified = values?.contentModificationDate
+            let created = values?.creationDate
             let isHidden = (values?.isHidden ?? false) || name.hasPrefix(".") || name.hasPrefix("$")
             let nativeTag = values?.tagNames.flatMap { FinderTag.fromNativeTagNames($0) }
 
@@ -82,6 +87,7 @@ public actor FileSystemWorker {
                 isDir: isDir,
                 size: size,
                 modified: modified,
+                created: created,
                 extensionLower: extLower,
                 kind: kind,
                 isHidden: isHidden,

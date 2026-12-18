@@ -75,60 +75,207 @@ public struct FileTableView: View {
     }
 
     private func detailsList(tab: TabState, palette p: Palette) -> some View {
-        VStack(spacing: 0) {
-            // Sortable column header bar
-            HStack(spacing: 8) {
-                sortHeader("Name", key: .name, tab: tab, palette: p)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                sortHeader("Modified", key: .modified, tab: tab, palette: p)
-                    .frame(width: 132, alignment: .leading)
-                sortHeader("Kind", key: .kind, tab: tab, palette: p)
-                    .frame(width: 96, alignment: .leading)
-                sortHeader("Size", key: .size, tab: tab, palette: p)
-                    .frame(width: 84, alignment: .trailing)
+        let columns = vm.detailsColumns.order
+        return GeometryReader { geo in
+            let nonNameSum: CGFloat = columns.reduce(0) { acc, col in
+                acc + (col == .name ? 0 : vm.detailsColumns.width(for: col))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(p.bgToolbar)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(p.border).frame(height: 1)
-            }
+            let chromeOverhead: CGFloat = CGFloat(columns.count) * 8 + 44
+            let baseNameW = vm.detailsColumns.width(for: .name)
+            let nameW = max(baseNameW, geo.size.width - nonNameSum - chromeOverhead)
 
-            // Virtualized rows
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 1) {
-                        let _ = vm.tagVersion
-                        ForEach(Array(tab.filteredEntries.enumerated()), id: \.element.id) { index, entry in
-                            FileRowView(
-                                vm: vm,
-                                entry: entry,
-                                index: index,
-                                isSelected: tab.selectedPaths.contains(entry.path),
-                                isFocused: tab.focusedIndex == index,
-                                tag: vm.tag(for: entry.path),
-                                palette: p
-                            )
-                            .id(entry.id)
+            let resolvedWidth: (DetailsColumnID) -> CGFloat = { col in
+                col == .name ? nameW : vm.detailsColumns.width(for: col)
+            }
+            let totalRowWidth = max(
+                geo.size.width,
+                columns.reduce(0) { $0 + resolvedWidth($1) + 8 } + 44
+            )
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                VStack(spacing: 0) {
+                    // Sortable, Reorderable, Resizable column header bar
+                    HStack(spacing: 0) {
+                        ForEach(Array(columns.enumerated()), id: \.element) { idx, col in
+                            let colW = resolvedWidth(col)
+                            HStack(spacing: 0) {
+                                detailsColumnHeaderButton(col: col, index: idx, total: columns.count, tab: tab, palette: p)
+                                    .frame(width: colW, alignment: col.isTrailingAligned ? .trailing : .leading)
+
+                                ColumnResizeHandle(
+                                    column: col,
+                                    currentWidth: colW,
+                                    palette: p,
+                                    onResize: { newW in
+                                        vm.setDetailsColumnWidth(col, width: newW)
+                                    },
+                                    onReset: {
+                                        vm.resetDetailsColumnWidth(col)
+                                    }
+                                )
+                            }
+                            .draggable("col:\(col.rawValue)")
+                            .dropDestination(for: String.self) { items, _ in
+                                guard let payload = items.first,
+                                      payload.hasPrefix("col:"),
+                                      let src = DetailsColumnID(rawValue: String(payload.dropFirst(4))) else {
+                                    return false
+                                }
+                                vm.moveDetailsColumn(from: src, to: col)
+                                return true
+                            }
+                            .contextMenu {
+                                detailsColumnContextMenu(col: col, index: idx, total: columns.count)
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+
+                        // 1-click Column Picker menu (+ / show / hide columns)
+                        Menu {
+                            ForEach(DetailsColumnID.allCases.filter { $0 != .name }) { col in
+                                let visible = vm.detailsColumns.order.contains(col)
+                                Button {
+                                    vm.toggleDetailsColumn(col)
+                                } label: {
+                                    Label(col.title, systemImage: visible ? "checkmark" : "")
+                                }
+                            }
+                            Divider()
+                            Button("Reset Columns to Default") {
+                                vm.resetDetailsColumns()
+                            }
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(p.textMuted)
+                                .frame(width: 22, height: 20)
+                                .contentShape(Rectangle())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .frame(width: 24)
+                        .help("Customize Columns (Add / Hide / Reset)")
+                        .accessibilityLabel("Customize Columns")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .frame(width: totalRowWidth, alignment: .leading)
+                    .background(p.bgToolbar)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(p.border).frame(height: 1)
+                    }
+
+                    // Virtualized rows
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical) {
+                            LazyVStack(spacing: 1) {
+                                let _ = vm.tagVersion
+                                ForEach(Array(tab.filteredEntries.enumerated()), id: \.element.id) { index, entry in
+                                    FileRowView(
+                                        vm: vm,
+                                        entry: entry,
+                                        index: index,
+                                        columns: columns,
+                                        nameWidth: nameW,
+                                        isSelected: tab.selectedPaths.contains(entry.path),
+                                        isFocused: tab.focusedIndex == index,
+                                        tag: vm.tag(for: entry.path),
+                                        palette: p
+                                    )
+                                    .id(entry.id)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                            .padding(.horizontal, 6)
+                            .frame(width: totalRowWidth, alignment: .leading)
+                        }
+                        .background(p.bgCanvas)
+                        .contextMenu {
+                            EmptyCanvasContextMenu(vm: vm)
+                        }
+                        .dropDestination(for: URL.self) { urls, _ in
+                            vm.dropMove(urls: urls, into: tab.currentDir)
+                            return true
+                        }
+                        .onChange(of: tab.focusedIndex) { _, newFocus in
+                            if let idx = newFocus, idx >= 0, idx < tab.filteredEntries.count {
+                                proxy.scrollTo(tab.filteredEntries[idx].id, anchor: nil)
+                            }
                         }
                     }
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 6)
                 }
-                .background(p.bgCanvas)
-                .contextMenu {
-                    EmptyCanvasContextMenu(vm: vm)
+                .frame(width: totalRowWidth, alignment: .leading)
+            }
+        }
+    }
+
+    private func detailsColumnHeaderButton(
+        col: DetailsColumnID,
+        index: Int,
+        total: Int,
+        tab: TabState,
+        palette p: Palette
+    ) -> some View {
+        let isSorted = (col.sortKey != nil && tab.sortKey == col.sortKey)
+        return Button {
+            if let key = col.sortKey {
+                vm.setSort(key)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if col.isTrailingAligned {
+                    Spacer(minLength: 0)
                 }
-                .dropDestination(for: URL.self) { urls, _ in
-                    vm.dropMove(urls: urls, into: tab.currentDir)
-                    return true
+                Text(col.title)
+                    .font(AppFonts.ui(11.5, weight: .semibold))
+                    .foregroundStyle(isSorted ? p.accent : p.textSecondary)
+                    .lineLimit(1)
+                if isSorted {
+                    Image(systemName: tab.sortOrder == .asc ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(p.accent)
                 }
-                .onChange(of: tab.focusedIndex) { _, newFocus in
-                    if let idx = newFocus, idx >= 0, idx < tab.filteredEntries.count {
-                        proxy.scrollTo(tab.filteredEntries[idx].id, anchor: nil)
-                    }
+                if !col.isTrailingAligned {
+                    Spacer(minLength: 0)
                 }
             }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(col.title) — Click to sort, drag header to reorder, right-click to add/hide columns")
+        .accessibilityLabel("\(col.title) column header")
+    }
+
+    @ViewBuilder
+    private func detailsColumnContextMenu(col: DetailsColumnID, index: Int, total: Int) -> some View {
+        if index > 0 {
+            Button("Move '\(col.title)' Left") {
+                vm.moveDetailsColumnByOffset(col, delta: -1)
+            }
+        }
+        if index < total - 1 {
+            Button("Move '\(col.title)' Right") {
+                vm.moveDetailsColumnByOffset(col, delta: 1)
+            }
+        }
+        if col != .name {
+            Button("Hide '\(col.title)' Column") {
+                vm.toggleDetailsColumn(col)
+            }
+        }
+        Divider()
+        ForEach(DetailsColumnID.allCases.filter { $0 != .name }) { option in
+            let visible = vm.detailsColumns.order.contains(option)
+            Button {
+                vm.toggleDetailsColumn(option)
+            } label: {
+                Label(option.title, systemImage: visible ? "checkmark" : "")
+            }
+        }
+        Divider()
+        Button("Reset Columns to Default") {
+            vm.resetDetailsColumns()
         }
     }
 
@@ -227,10 +374,84 @@ private final class RowHoverBox: ObservableObject {
     @Published var isHovered = false
 }
 
+@MainActor
+private final class ColumnResizeBox: ObservableObject {
+    @Published var isHovering = false
+    @Published var isDragging = false
+    var dragStartWidth: CGFloat?
+    private var cursorPushed = false
+
+    func setHovering(_ hovering: Bool) {
+        isHovering = hovering
+        if hovering {
+            if !cursorPushed {
+                NSCursor.resizeLeftRight.push()
+                cursorPushed = true
+            }
+        } else if !isDragging {
+            resetCursor()
+        }
+    }
+
+    func resetCursor() {
+        if cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
+    }
+}
+
+private struct ColumnResizeHandle: View {
+    let column: DetailsColumnID
+    let currentWidth: CGFloat
+    let palette: Palette
+    let onResize: (CGFloat) -> Void
+    let onReset: () -> Void
+
+    @StateObject private var box = ColumnResizeBox()
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(box.isDragging ? palette.accent : (box.isHovering ? palette.textMuted.opacity(0.65) : palette.border.opacity(0.65)))
+                .frame(width: box.isDragging ? 2 : 1, height: 14)
+        }
+        .frame(width: 8, height: 20)
+        .contentShape(Rectangle())
+        .onHover { box.setHovering($0) }
+        .onDisappear { box.resetCursor() }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if box.dragStartWidth == nil {
+                        box.dragStartWidth = currentWidth
+                        box.isDragging = true
+                    }
+                    let start = box.dragStartWidth ?? currentWidth
+                    onResize(start + value.translation.width)
+                }
+                .onEnded { _ in
+                    box.dragStartWidth = nil
+                    box.isDragging = false
+                    if !box.isHovering {
+                        box.resetCursor()
+                    }
+                }
+        )
+        .onTapGesture(count: 2) {
+            onReset()
+        }
+        .help("Drag to resize '\(column.title)' column (Double-click to reset)")
+        .accessibilityLabel("Resize \(column.title) column")
+    }
+}
+
 private struct FileRowView: View {
     @ObservedObject var vm: ExplorerViewModel
     let entry: FileEntry
     let index: Int
+    let columns: [DetailsColumnID]
+    let nameWidth: CGFloat
     let isSelected: Bool
     let isFocused: Bool
     let tag: FinderTag?
@@ -241,54 +462,16 @@ private struct FileRowView: View {
     var body: some View {
         let isHovered = hover.isHovered
         let isRenaming = vm.renameState?.target == entry.path
-        HStack(spacing: 8) {
-            Image(systemName: entry.kind.sfSymbol)
-                .font(.system(size: 13.5))
-                .foregroundStyle(palette.color(for: entry.kind))
-                .frame(width: 18)
-
-            if isRenaming {
-                TextField("", text: Binding(
-                    get: { vm.renameState?.draft ?? entry.name },
-                    set: { vm.renameState?.draft = $0 }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .font(AppFonts.ui(12.5))
-                .onSubmit { vm.commitRename() }
-                .onExitCommand { vm.cancelRename() }
-            } else {
-                HStack(spacing: 6) {
-                    Text(entry.name)
-                        .font(AppFonts.ui(12.5, weight: isSelected ? .medium : .regular))
-                        .foregroundStyle(entry.isHidden ? palette.textMuted : palette.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if let tag {
-                        Circle()
-                            .fill(tag.color)
-                            .frame(width: 7, height: 7)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 0) {
+            ForEach(columns) { col in
+                let colW = (col == .name) ? nameWidth : vm.detailsColumns.width(for: col)
+                cellView(for: col, isRenaming: isRenaming)
+                    .frame(width: colW, alignment: col.isTrailingAligned ? .trailing : .leading)
+                    .padding(.trailing, 8)
             }
-
-            Text(formatDate(entry.modified))
-                .font(AppFonts.mono(11))
-                .foregroundStyle(palette.textMuted)
-                .frame(width: 132, alignment: .leading)
-
-            Text(entry.isDir ? "Folder" : (entry.extensionLower.isEmpty ? entry.kind.label : entry.extensionLower.uppercased()))
-                .font(AppFonts.ui(11.5))
-                .foregroundStyle(palette.textSecondary)
-                .lineLimit(1)
-                .frame(width: 96, alignment: .leading)
-
-            Text(entry.isDir ? "—" : formatSize(entry.size))
-                .font(AppFonts.mono(11.5))
-                .foregroundStyle(palette.textSecondary)
-                .frame(width: 84, alignment: .trailing)
+            Spacer(minLength: 24)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 6)
         .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 6)
@@ -317,6 +500,97 @@ private struct FileRowView: View {
             guard entry.isDir else { return false }
             vm.dropMove(urls: urls, into: entry.path)
             return true
+        }
+    }
+
+    @ViewBuilder
+    private func cellView(for col: DetailsColumnID, isRenaming: Bool) -> some View {
+        switch col {
+        case .name:
+            HStack(spacing: 8) {
+                Image(systemName: entry.kind.sfSymbol)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(palette.color(for: entry.kind))
+                    .frame(width: 18)
+
+                if isRenaming {
+                    TextField("", text: Binding(
+                        get: { vm.renameState?.draft ?? entry.name },
+                        set: { vm.renameState?.draft = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .font(AppFonts.ui(12.5))
+                    .onSubmit { vm.commitRename() }
+                    .onExitCommand { vm.cancelRename() }
+                } else {
+                    HStack(spacing: 6) {
+                        Text(entry.name)
+                            .font(AppFonts.ui(12.5, weight: isSelected ? .medium : .regular))
+                            .foregroundStyle(entry.isHidden ? palette.textMuted : palette.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let tag, !columns.contains(.tags) {
+                            Circle()
+                                .fill(tag.color)
+                                .frame(width: 7, height: 7)
+                        }
+                    }
+                }
+            }
+
+        case .modified:
+            Text(formatDate(entry.modified))
+                .font(AppFonts.mono(11))
+                .foregroundStyle(palette.textMuted)
+                .lineLimit(1)
+
+        case .created:
+            Text(formatDate(entry.created))
+                .font(AppFonts.mono(11))
+                .foregroundStyle(palette.textMuted)
+                .lineLimit(1)
+
+        case .kind:
+            Text(entry.isDir ? "Folder" : (entry.extensionLower.isEmpty ? entry.kind.label : entry.extensionLower.uppercased()))
+                .font(AppFonts.ui(11.5))
+                .foregroundStyle(palette.textSecondary)
+                .lineLimit(1)
+
+        case .fileExtension:
+            Text(entry.isDir || entry.extensionLower.isEmpty ? "—" : ".\(entry.extensionLower)")
+                .font(AppFonts.mono(11))
+                .foregroundStyle(palette.textMuted)
+                .lineLimit(1)
+
+        case .size:
+            Text(entry.isDir ? "—" : formatSize(entry.size))
+                .font(AppFonts.mono(11.5))
+                .foregroundStyle(palette.textSecondary)
+                .lineLimit(1)
+
+        case .tags:
+            if let tag {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(tag.color)
+                        .frame(width: 7, height: 7)
+                    Text(tag.label)
+                        .font(AppFonts.ui(11))
+                        .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
+                }
+            } else {
+                Text("—")
+                    .font(AppFonts.mono(11))
+                    .foregroundStyle(palette.textMuted.opacity(0.6))
+            }
+
+        case .folder:
+            Text(entry.path.deletingLastPathComponent().lastPathComponent)
+                .font(AppFonts.ui(11.5))
+                .foregroundStyle(palette.textMuted)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
     }
 }

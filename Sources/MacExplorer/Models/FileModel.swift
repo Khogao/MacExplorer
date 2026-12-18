@@ -66,6 +66,7 @@ public struct FileEntry: Identifiable, Hashable, Sendable {
     public let isDir: Bool
     public let size: UInt64
     public let modified: Date?
+    public let created: Date?
     public let extensionLower: String
     public let kind: FileKind
     public let isHidden: Bool
@@ -77,6 +78,7 @@ public struct FileEntry: Identifiable, Hashable, Sendable {
         isDir: Bool,
         size: UInt64,
         modified: Date?,
+        created: Date? = nil,
         extensionLower: String,
         kind: FileKind,
         isHidden: Bool,
@@ -88,10 +90,112 @@ public struct FileEntry: Identifiable, Hashable, Sendable {
         self.isDir = isDir
         self.size = size
         self.modified = modified
+        self.created = created
         self.extensionLower = extensionLower
         self.kind = kind
         self.isHidden = isHidden
         self.nativeTag = nativeTag
+    }
+}
+
+public enum DetailsColumnID: String, CaseIterable, Codable, Identifiable, Sendable {
+    case name
+    case modified
+    case created
+    case kind
+    case fileExtension
+    case size
+    case tags
+    case folder
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .name: return "Name"
+        case .modified: return "Modified"
+        case .created: return "Created"
+        case .kind: return "Kind"
+        case .fileExtension: return "Ext"
+        case .size: return "Size"
+        case .tags: return "Tags"
+        case .folder: return "Folder"
+        }
+    }
+
+    public var sortKey: SortKey? {
+        switch self {
+        case .name: return .name
+        case .modified: return .modified
+        case .kind: return .kind
+        case .size: return .size
+        case .created, .fileExtension, .tags, .folder: return nil
+        }
+    }
+
+    public var defaultWidth: Double {
+        switch self {
+        case .name: return 260
+        case .modified: return 136
+        case .created: return 136
+        case .kind: return 96
+        case .fileExtension: return 68
+        case .size: return 88
+        case .tags: return 86
+        case .folder: return 170
+        }
+    }
+
+    public var minWidth: Double {
+        switch self {
+        case .name: return 150
+        case .modified, .created: return 92
+        case .kind: return 64
+        case .fileExtension: return 48
+        case .size: return 64
+        case .tags: return 58
+        case .folder: return 100
+        }
+    }
+
+    public var maxWidth: Double {
+        switch self {
+        case .name: return 680
+        case .modified, .created: return 240
+        case .kind: return 200
+        case .fileExtension: return 140
+        case .size: return 180
+        case .tags: return 160
+        case .folder: return 420
+        }
+    }
+
+    public var isTrailingAligned: Bool {
+        self == .size
+    }
+}
+
+public struct DetailsColumnConfig: Codable, Equatable, Sendable {
+    public var order: [DetailsColumnID]
+    public var widths: [String: Double]
+
+    public static let defaultConfig = DetailsColumnConfig(
+        order: [.name, .modified, .kind, .size],
+        widths: [:]
+    )
+
+    public init(order: [DetailsColumnID], widths: [String: Double] = [:]) {
+        var sanitized = order.isEmpty ? Self.defaultConfig.order : order
+        if !sanitized.contains(.name) {
+            sanitized.insert(.name, at: 0)
+        }
+        self.order = sanitized
+        self.widths = widths
+    }
+
+    public func width(for col: DetailsColumnID) -> CGFloat {
+        let raw = widths[col.rawValue] ?? col.defaultWidth
+        return CGFloat(min(max(raw, col.minWidth), col.maxWidth))
     }
 }
 
