@@ -25,6 +25,9 @@ unsafe fn from_c_str(ptr: *const c_char) -> Option<String> {
 }
 
 /// Frees a C string previously returned by any `explorer_core_*` FFI function.
+///
+/// # Safety
+/// `ptr` must be NULL or a string returned by an `explorer_core_*` function, freed only once.
 #[no_mangle]
 pub unsafe extern "C" fn explorer_core_free_string(ptr: *mut c_char) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -35,6 +38,11 @@ pub unsafe extern "C" fn explorer_core_free_string(ptr: *mut c_char) {
 }
 
 /// Multi-threaded storage breakdown scanner (returns JSON array of `StorageItem`).
+///
+/// # Safety
+/// Each pointer argument must be NULL or a valid NUL-terminated UTF-8 C string;
+/// `cancel_token` must be NULL or a live token from `explorer_core_cancel_token_new`.
+/// Free the returned string with `explorer_core_free_string`.
 #[no_mangle]
 pub unsafe extern "C" fn explorer_core_scan_storage(
     root_path: *const c_char,
@@ -48,10 +56,15 @@ pub unsafe extern "C" fn explorer_core_scan_storage(
         let items = storage::scan_storage(Path::new(&root), cancel);
         to_c_json(&items)
     }))
-    .unwrap_or_else(|_| std::ptr::null_mut())
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// 3-stage BLAKE3 duplicate finder (returns JSON array of `DuplicateGroup`).
+///
+/// # Safety
+/// Each pointer argument must be NULL or a valid NUL-terminated UTF-8 C string;
+/// `cancel_token` must be NULL or a live token from `explorer_core_cancel_token_new`.
+/// Free the returned string with `explorer_core_free_string`.
 #[no_mangle]
 pub unsafe extern "C" fn explorer_core_find_duplicates(
     root_path: *const c_char,
@@ -67,10 +80,15 @@ pub unsafe extern "C" fn explorer_core_find_duplicates(
         let groups = storage::find_duplicates(Path::new(&root), min_bytes, max_groups as usize, cancel);
         to_c_json(&groups)
     }))
-    .unwrap_or_else(|_| std::ptr::null_mut())
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// Parallel ripgrep-style content search (returns JSON array of `ContentSearchHit`).
+///
+/// # Safety
+/// Each pointer argument must be NULL or a valid NUL-terminated UTF-8 C string;
+/// `cancel_token` must be NULL or a live token from `explorer_core_cancel_token_new`.
+/// Free the returned string with `explorer_core_free_string`.
 #[no_mangle]
 pub unsafe extern "C" fn explorer_core_content_search(
     root_path: *const c_char,
@@ -86,7 +104,7 @@ pub unsafe extern "C" fn explorer_core_content_search(
         let hits = search::fast_content_search(Path::new(&root), &q, max_hits as usize, cancel);
         to_c_json(&hits)
     }))
-    .unwrap_or_else(|_| std::ptr::null_mut())
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// Creates a cancellation token for long-running searches. Free with `explorer_core_cancel_token_free`.
@@ -96,6 +114,9 @@ pub extern "C" fn explorer_core_cancel_token_new() -> *mut c_void {
 }
 
 /// Signals cancellation. Safe to call from any thread while a search is using the token.
+///
+/// # Safety
+/// `token` must be NULL or a live token from `explorer_core_cancel_token_new`.
 #[no_mangle]
 pub unsafe extern "C" fn explorer_core_cancel_token_cancel(token: *mut c_void) {
     if !token.is_null() {
@@ -104,6 +125,9 @@ pub unsafe extern "C" fn explorer_core_cancel_token_cancel(token: *mut c_void) {
 }
 
 /// Releases a token created by `explorer_core_cancel_token_new`.
+///
+/// # Safety
+/// `token` must be NULL or a token from `explorer_core_cancel_token_new`, freed only once.
 #[no_mangle]
 pub unsafe extern "C" fn explorer_core_cancel_token_free(token: *mut c_void) {
     if !token.is_null() {
@@ -123,6 +147,11 @@ unsafe fn borrow_cancel_token(token: *const c_void) -> Option<Arc<AtomicBool>> {
 
 /// Multi-threaded directory & file-type search using `jwalk` (returns JSON `[DirSearchHit]`).
 /// `cancel_token` may be NULL; when cancelled the walk stops early and returns `[]`.
+///
+/// # Safety
+/// Each pointer argument must be NULL or a valid NUL-terminated UTF-8 C string;
+/// `cancel_token` must be NULL or a live token from `explorer_core_cancel_token_new`.
+/// Free the returned string with `explorer_core_free_string`.
 #[no_mangle]
 pub unsafe extern "C" fn explorer_core_search_dir(
     root_path: *const c_char,
@@ -141,10 +170,15 @@ pub unsafe extern "C" fn explorer_core_search_dir(
         let hits = search::fast_dir_search(Path::new(&root), &toks, &exts, max_results as usize, cancel);
         to_c_json(&hits)
     }))
-    .unwrap_or_else(|_| std::ptr::null_mut())
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// Clean, Zip-Slip-safe archive extraction (returns JSON `ArchiveExtractResult`).
+///
+/// # Safety
+/// Each pointer argument must be NULL or a valid NUL-terminated UTF-8 C string;
+/// `cancel_token` must be NULL or a live token from `explorer_core_cancel_token_new`.
+/// Free the returned string with `explorer_core_free_string`.
 #[no_mangle]
 pub unsafe extern "C" fn explorer_core_extract_clean(
     archive_path: *const c_char,
@@ -164,7 +198,7 @@ pub unsafe extern "C" fn explorer_core_extract_clean(
         let res = archive::extract_clean(Path::new(&arc), Path::new(&dst));
         to_c_json(&res)
     }))
-    .unwrap_or_else(|_| std::ptr::null_mut())
+    .unwrap_or(std::ptr::null_mut())
 }
 
 #[cfg(test)]

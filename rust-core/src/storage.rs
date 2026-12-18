@@ -196,7 +196,7 @@ pub fn find_duplicates(
         })
         .collect();
 
-    groups.sort_by(|a, b| b.wasted_bytes.cmp(&a.wasted_bytes));
+    groups.sort_by_key(|g| std::cmp::Reverse(g.wasted_bytes));
     if max_groups > 0 && groups.len() > max_groups {
         groups.truncate(max_groups);
     }

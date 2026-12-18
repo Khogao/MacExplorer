@@ -210,17 +210,15 @@ pub fn fast_dir_search(
                 children.clear();
                 return;
             }
-            for entry_res in children.iter_mut() {
-                if let Ok(entry) = entry_res {
-                    if entry.file_type().is_dir() {
-                        if let Some(name) = entry.file_name().to_str() {
-                            let lower = name.to_lowercase();
-                            if lower.ends_with(".app")
-                                || lower.ends_with(".photoslibrary")
-                                || lower.ends_with(".migratedphotolibrary")
-                            {
-                                entry.read_children_path = None;
-                            }
+            for entry in children.iter_mut().flatten() {
+                if entry.file_type().is_dir() {
+                    if let Some(name) = entry.file_name().to_str() {
+                        let lower = name.to_lowercase();
+                        if lower.ends_with(".app")
+                            || lower.ends_with(".photoslibrary")
+                            || lower.ends_with(".migratedphotolibrary")
+                        {
+                            entry.read_children_path = None;
                         }
                     }
                 }

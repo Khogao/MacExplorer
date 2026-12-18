@@ -19,6 +19,8 @@ export MACOSX_DEPLOYMENT_TARGET=14.0
 if [ "$SKIP_GATES" -eq 0 ]; then
     echo "==> [Gate 1/4] Running Rust Core tests (RUSTFLAGS=-D warnings)..."
     (cd "$ROOT_DIR/rust-core" && RUSTFLAGS="-D warnings" cargo test --quiet)
+    # Shared with Rustplorer (Windows): its gates require clippy-clean core.
+    (cd "$ROOT_DIR/rust-core" && cargo clippy --all-targets --quiet -- -D warnings)
 
     echo "==> [Gate 2/4] Running Swift unit & FFI tests..."
     # Swift links rust-core/target/release; rebuild it first so FFI tests never run against a stale library.
