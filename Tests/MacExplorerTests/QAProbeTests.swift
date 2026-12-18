@@ -133,3 +133,61 @@ func qaCrossVolumeMoveFolderWithTagsToFSKitVolume() async throws {
     #expect(vn?.displayName == "Ảnh cưới.HEIC")
     #expect(vn?.extensionLower == "heic")
 }
+
+/// Read-only probe of a real NTFS volume (set MX_QA_NTFS to its mount point). Writes nothing.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MX_QA_NTFS"] != nil))
+func qaRealNTFSVolumeDetectionCapacityAndSearch() async throws {
+    let root = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["MX_QA_NTFS"]))
+    let drives = await FileSystemWorker().listVolumes()
+    let drive = try #require(drives.first { $0.root.standardizedFileURL.path == root.standardizedFileURL.path })
+    print("QA-NTFS drive:", drive.name, drive.formatName, "isNTFS=\(drive.isNTFS)", "ro=\(drive.isReadOnly)",
+          "total=\(drive.totalBytes)", "free=\(drive.freeBytes)", "dev=\(drive.deviceNode ?? "-")")
+    #expect(drive.isNTFS)
+    #expect(drive.isRemovable, "external USB drive must show the external-drive icon")
+    #expect(drive.totalBytes > 0 && drive.freeBytes > 0 && drive.freeBytes <= drive.totalBytes)
+
+    // Capacity must agree with the kernel's statfs (what `df` shows) within 1%.
+    let stat = NTFSManager.statVolume(at: root)
+    let diff = Double(max(drive.freeBytes, stat.freeBytes) - min(drive.freeBytes, stat.freeBytes))
+    #expect(diff <= Double(stat.freeBytes) * 0.01, "app free \(drive.freeBytes) vs statfs \(stat.freeBytes)")
+
+    // Listing hides NTFS system files ($MFT, $Bitmap…) and the Rust walk finds files.
+    let entries = try await FileSystemWorker().listDirectory(at: root)
+    let visibleSystem = entries.filter { !$0.isHidden && $0.name.hasPrefix("$") }
+    #expect(visibleSystem.isEmpty, "visible NTFS system entries: \(visibleSystem.map(\.name))")
+    let (hits, ms) = SearchIndexer.searchInDirectory(root, query: "video files", limit: 50)
+    print("QA-NTFS video search:", hits.count, "hits in", ms, "ms")
+}
+
+/// Cut-paste into a volume that claims to be writable but rejects writes (EROFS) must keep the source intact.
+/// Set MX_QA_ROFS to such a mount point; the item name is unique and removed if a write ever succeeds.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MX_QA_ROFS"] != nil))
+func qaCutIntoSilentlyReadOnlyVolumeKeepsSource() async throws {
+    let fm = FileManager.default
+    let volume = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["MX_QA_ROFS"]))
+    let src = try makeTempDir("rofs")
+    defer { try? fm.removeItem(at: src) }
+    let name = "qa-\(UUID().uuidString)"
+    let folder = src.appendingPathComponent(name)
+    try fm.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
+    try "a".write(to: folder.appendingPathComponent("Ảnh a.txt"), atomically: true, encoding: .utf8)
+    try "b".write(to: folder.appendingPathComponent("sub/b.txt"), atomically: true, encoding: .utf8)
+    let file = src.appendingPathComponent("\(name).txt")
+    try "f".write(to: file, atomically: true, encoding: .utf8)
+    defer {
+        try? fm.removeItem(at: volume.appendingPathComponent(name))
+        try? fm.removeItem(at: volume.appendingPathComponent("\(name).txt"))
+    }
+
+    let summary = await TransferQueueEngine.execute(
+        jobID: UUID(), mode: .cut, sources: [folder, file], destDir: volume,
+        controller: TransferJobController(), onProgress: { _ in }, onConflict: { _ in }
+    )
+    print("QA-ROFS error:", summary.errorMessage ?? "nil", "moved:", summary.movedPairs.count)
+    #expect(summary.errorMessage != nil)
+    #expect(summary.movedPairs.isEmpty)
+    #expect(try String(contentsOf: folder.appendingPathComponent("sub/b.txt"), encoding: .utf8) == "b")
+    #expect(try String(contentsOf: folder.appendingPathComponent("Ảnh a.txt"), encoding: .utf8) == "a")
+    #expect(try String(contentsOf: file, encoding: .utf8) == "f")
+    #expect(!fm.fileExists(atPath: volume.appendingPathComponent(name).path))
+}

@@ -113,6 +113,7 @@ public actor FileSystemWorker {
             .volumeIsLocalKey,
             .volumeIsRemovableKey,
             .volumeIsEjectableKey,
+            .volumeIsInternalKey,
         ]
         guard let rawURLs = FileManager.default.mountedVolumeURLs(
             includingResourceValuesForKeys: keys,
@@ -166,7 +167,9 @@ public actor FileSystemWorker {
                 formatShort = String(rawFormat.prefix(8))
             }
             let isLocal = values?.volumeIsLocal ?? true
+            // Fixed USB/Thunderbolt disks report removable = ejectable = false; only isInternal tells them apart.
             let isRemovable = (values?.volumeIsRemovable ?? false) || (values?.volumeIsEjectable ?? false)
+                || values?.volumeIsInternal == false
             let isNTFS = formatShort == "NTFS"
                 || (stat.fsType?.localizedCaseInsensitiveContains("ntfs") ?? false)
                 || (stat.fsType?.localizedCaseInsensitiveContains("fuse") ?? false && rawFormat.localizedCaseInsensitiveContains("ntfs"))
