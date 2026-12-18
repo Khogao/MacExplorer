@@ -505,6 +505,18 @@ private struct FileRowView: View {
                             .foregroundStyle(entry.isHidden ? palette.textMuted : palette.textPrimary)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                        if entry.isCloudOnly {
+                            Button {
+                                vm.downloadCloudItem(at: entry.path, displayName: entry.name)
+                            } label: {
+                                Image(systemName: "icloud.and.arrow.down")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(palette.accent)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Stored in iCloud — click to download")
+                            .accessibilityLabel("Download \(entry.name) from iCloud")
+                        }
                         if let tag, !columns.contains(.tags) {
                             Circle()
                                 .fill(tag.color)
@@ -624,6 +636,12 @@ public struct FileContextMenu: View {
             Button { vm.openTerminalHere(dir: entry.path) } label: {
                 Label("Open in Terminal", systemImage: "terminal")
             }
+        }
+        if !isMulti && entry.isCloudOnly {
+            Button { vm.downloadCloudItem(at: entry.path, displayName: entry.name) } label: {
+                Label("Download from iCloud", systemImage: "icloud.and.arrow.down")
+            }
+            Divider()
         }
         Button {
             vm.requestPreview(for: entry.path)
@@ -935,9 +953,17 @@ private struct GridItemCardView: View {
                     .frame(height: 32, alignment: .top)
             }
 
-            Text(entry.isDir ? "Folder" : formatSize(entry.size))
-                .font(AppFonts.mono(10))
-                .foregroundStyle(palette.textMuted)
+            HStack(spacing: 4) {
+                if entry.isCloudOnly {
+                    Image(systemName: "icloud.and.arrow.down")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(palette.accent)
+                }
+                Text(entry.isDir ? "Folder" : (entry.isCloudOnly && entry.size == 0 ? "iCloud" : formatSize(entry.size)))
+                    .font(AppFonts.mono(10))
+                    .foregroundStyle(palette.textMuted)
+                    .lineLimit(1)
+            }
         }
         .padding(8)
         .frame(maxWidth: .infinity)

@@ -26,17 +26,20 @@ public actor FileSystemWorker {
 
         for itemURL in urls {
             let values = try? itemURL.resourceValues(forKeys: Set(keys))
-            let name = values?.name ?? itemURL.lastPathComponent
+            let rawName = values?.name ?? itemURL.lastPathComponent
             let isPackage = values?.isPackage ?? false
             let rawIsDir = values?.isDirectory ?? false
             let isDir = rawIsDir && !isPackage
-            let extLower = isDir ? "" : itemURL.pathExtension.lowercased()
+            let cloudMeta = isDir ? nil : Self.parseICloudPlaceholder(rawName: rawName, url: itemURL)
+            let name = cloudMeta?.displayName ?? rawName
+            let extLower = isDir ? "" : (cloudMeta?.extensionLower ?? itemURL.pathExtension.lowercased())
             let isPhotosLib = isPackage && (extLower == "photoslibrary" || extLower == "migratedphotolibrary")
             let kind: FileKind = isPhotosLib ? .image : (isPackage ? .executable : classifyFile(isDir: isDir, extLower: extLower))
-            let size = isDir ? 0 : UInt64(max(0, values?.fileSize ?? 0))
+            let size = isDir ? 0 : (cloudMeta?.fileSize ?? UInt64(max(0, values?.fileSize ?? 0)))
             let modified = values?.contentModificationDate
             let created = values?.creationDate
-            let isHidden = (values?.isHidden ?? false) || name.hasPrefix(".") || name.hasPrefix("$")
+            let isCloudOnly = cloudMeta != nil
+            let isHidden = isCloudOnly ? false : ((values?.isHidden ?? false) || name.hasPrefix(".") || name.hasPrefix("$"))
             let nativeTag = values?.tagNames.flatMap { FinderTag.fromNativeTagNames($0) }
 
             results.append(FileEntry(
@@ -49,7 +52,8 @@ public actor FileSystemWorker {
                 extensionLower: extLower,
                 kind: kind,
                 isHidden: isHidden,
-                nativeTag: nativeTag
+                nativeTag: nativeTag,
+                isCloudOnly: isCloudOnly
             ))
         }
         return results
@@ -208,6 +212,38 @@ public actor FileSystemWorker {
 
         let clampedFree = total > 0 ? min(free, total) : free
         return (total, clampedFree)
+    }
+
+    /// Detects an evicted iCloud Drive placeholder file (`.filename.ext.icloud`) and extracts
+    /// its real display name, extension, and remote file size (from the placeholder plist when available).
+    public nonisolated static func parseICloudPlaceholder(
+        rawName: String,
+        url: URL?
+    ) -> (displayName: String, extensionLower: String, fileSize: UInt64)? {
+        let suffix = ".icloud"
+        guard rawName.hasPrefix("."),
+              rawName.hasSuffix(suffix),
+              rawName.count > suffix.count + 1 else {
+            return nil
+        }
+        let stripped = String(rawName.dropFirst().dropLast(suffix.count))
+        guard !stripped.isEmpty else { return nil }
+
+        var displayName = stripped
+        var remoteSize: UInt64 = 0
+        if let url,
+           let data = try? Data(contentsOf: url, options: [.mappedIfSafe]),
+           data.count <= 16_384,
+           let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] {
+            if let plistName = plist["NSURLNameKey"] as? String, !plistName.isEmpty {
+                displayName = plistName
+            }
+            if let sizeNum = plist["NSURLFileSizeKey"] as? NSNumber, sizeNum.int64Value > 0 {
+                remoteSize = UInt64(sizeNum.int64Value)
+            }
+        }
+        let extLower = URL(fileURLWithPath: displayName).pathExtension.lowercased()
+        return (displayName, extLower, remoteSize)
     }
 
     public func createFolder(named rawName: String, in directory: URL) throws -> URL {

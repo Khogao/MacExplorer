@@ -25,7 +25,7 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var activeTabIndex: Int = 0
     @Published public var drives: [DriveInfo] = []
     @Published public var quickAccess: [QuickAccessItem] = []
-    @Published public var cloudDrives: [CloudDriveItem] = PowerToolsEngine.detectCloudFolders()
+    @Published public var cloudDrives: [CloudDriveItem] = []
     @Published public var pinnedFolders: [URL] = []
     @Published public var networkLocations: [NetworkLocation] = []
     public var activeTagView: FinderTag? {
@@ -595,10 +595,12 @@ public final class ExplorerViewModel: ObservableObject {
             let volumes = await worker.listVolumes()
             let driverStatus = await ntfs.detectDriverStatus()
             let linuxParts = await ntfs.listUnmountedLinuxPartitions()
+            let clouds = PowerToolsEngine.detectCloudFolders()
             await MainActor.run { [weak self] in
                 self?.drives = volumes
                 self?.ntfsDriverStatus = driverStatus
                 self?.linuxPartitions = linuxParts
+                self?.cloudDrives = clouds
             }
         }
     }
@@ -1062,12 +1064,34 @@ public final class ExplorerViewModel: ObservableObject {
 
     public func activateEntry(_ entry: FileEntry) {
         folderTreeFocused = false
-        if entry.isDir {
+        if entry.isCloudOnly {
+            downloadCloudItem(at: entry.path, displayName: entry.name)
+        } else if entry.isDir {
             navigate(to: entry.path)
         } else if entry.extensionLower == "photoslibrary" || entry.extensionLower == "migratedphotolibrary" {
             openPhotosLibrary()
         } else {
             MacSystemActions.openDefault(entry.path)
+        }
+    }
+
+    public func downloadCloudItem(at url: URL, displayName: String) {
+        let expectedParent = url.deletingLastPathComponent().standardizedFileURL
+        showToast("Downloading \(displayName) from iCloud…")
+        Task.detached(priority: .userInitiated) {
+            do {
+                try FileManager.default.startDownloadingUbiquitousItem(at: url)
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                await MainActor.run { [weak self] in
+                    guard let self, self.currentTab?.currentDir.standardizedFileURL == expectedParent else { return }
+                    self.reload()
+                }
+            } catch {
+                let msg = error.localizedDescription
+                await MainActor.run { [weak self] in
+                    self?.showToast("iCloud download failed: \(msg)", isError: true)
+                }
+            }
         }
     }
 

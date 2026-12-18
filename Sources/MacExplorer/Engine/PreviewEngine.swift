@@ -53,6 +53,7 @@ public enum PreviewPayload: Sendable {
     case archive(url: URL, formatLabel: String, entries: [String], totalEntries: Int, fileSize: UInt64)
     case directory(url: URL, folderCount: Int, fileCount: Int, sampleChildren: [DirectorySampleItem])
     case packageInfo(url: URL, typeLabel: String, isPhotosLibrary: Bool)
+    case cloudPlaceholder(url: URL, displayName: String, fileSize: UInt64)
     case hex(url: URL, hexLines: [String], fileSize: UInt64, kindLabel: String)
     case error(url: URL, message: String)
 
@@ -83,6 +84,10 @@ public actor PreviewEngine {
 
         if isDir {
             return loadDirectoryPreview(url: url)
+        }
+
+        if let cloudMeta = FileSystemWorker.parseICloudPlaceholder(rawName: url.lastPathComponent, url: url) {
+            return .cloudPlaceholder(url: url, displayName: cloudMeta.displayName, fileSize: cloudMeta.fileSize)
         }
 
         let ext = url.pathExtension.lowercased()

@@ -101,15 +101,21 @@ public struct PreviewPaneView: View {
                 }
 
                 if let url = vm.previewTargetURL {
-                    Text(url.lastPathComponent)
+                    let headerTitle: String = {
+                        if case .cloudPlaceholder(_, let displayName, _) = vm.previewPayload {
+                            return displayName
+                        }
+                        return url.lastPathComponent
+                    }()
+                    Text(headerTitle)
                         .font(AppFonts.ui(12.5, weight: .semibold))
                         .foregroundStyle(p.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .frame(minWidth: 50, alignment: .leading)
                         .layoutPriority(0)
-                        .help(url.lastPathComponent)
-                        .accessibilityLabel(url.lastPathComponent)
+                        .help(headerTitle)
+                        .accessibilityLabel(headerTitle)
                 }
 
                 Spacer(minLength: 4)
@@ -964,6 +970,41 @@ public struct PreviewPaneView: View {
                     .padding(.bottom, 12)
                 }
             }
+
+        case .cloudPlaceholder(let url, let displayName, let fileSize):
+            VStack(spacing: 14) {
+                Image(systemName: "icloud.and.arrow.down")
+                    .font(.system(size: 40, weight: .light))
+                    .foregroundStyle(p.accent)
+
+                VStack(spacing: 4) {
+                    Text(displayName)
+                        .font(AppFonts.ui(14, weight: .semibold))
+                        .foregroundStyle(p.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                    Text(fileSize > 0 ? "Stored in iCloud · \(formatSize(fileSize))" : "Stored in iCloud")
+                        .font(AppFonts.mono(11))
+                        .foregroundStyle(p.textSecondary)
+                }
+
+                Text("This file is currently in iCloud Drive and not downloaded to this Mac.")
+                    .font(AppFonts.ui(12))
+                    .foregroundStyle(p.textMuted)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+
+                Button {
+                    vm.downloadCloudItem(at: url, displayName: displayName)
+                } label: {
+                    Label("Download from iCloud", systemImage: "icloud.and.arrow.down")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(p.accent)
+                .accessibilityLabel("Download \(displayName) from iCloud")
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
         case .packageInfo(let url, let typeLabel, let isPhotosLibrary):
             VStack(spacing: 14) {

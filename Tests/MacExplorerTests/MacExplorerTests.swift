@@ -345,6 +345,44 @@ import Testing
     #expect(fullDisk.freeBytes == 0)
 }
 
+@Test func cloudStorageLabelsAndICloudPlaceholders() throws {
+    // Single provider gets clean name; multiple accounts keep disambiguating suffix
+    let singleGD = PowerToolsEngine.formatCloudStorageLabel(
+        folderName: "GoogleDrive-phi@gmail.com",
+        siblingNames: ["GoogleDrive-phi@gmail.com", "OneDrive-Personal"]
+    )
+    #expect(singleGD.label == "Google Drive")
+
+    let multiGD = PowerToolsEngine.formatCloudStorageLabel(
+        folderName: "GoogleDrive-work@co.com",
+        siblingNames: ["GoogleDrive-phi@gmail.com", "GoogleDrive-work@co.com"]
+    )
+    #expect(multiGD.label == "Google Drive (work@co.com)")
+
+    // Evicted .icloud placeholder parsing (name strip + binary plist metadata)
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("MacExplorerICloud-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    let stubURL = tmp.appendingPathComponent(".Quarterly Report.pdf.icloud")
+    let plistDict: [String: Any] = [
+        "NSURLNameKey": "Quarterly Report.pdf",
+        "NSURLFileSizeKey": NSNumber(value: 2_450_000)
+    ]
+    let plistData = try PropertyListSerialization.data(fromPropertyList: plistDict, format: .binary, options: 0)
+    try plistData.write(to: stubURL)
+
+    let parsed = FileSystemWorker.parseICloudPlaceholder(rawName: stubURL.lastPathComponent, url: stubURL)
+    #expect(parsed?.displayName == "Quarterly Report.pdf")
+    #expect(parsed?.extensionLower == "pdf")
+    #expect(parsed?.fileSize == 2_450_000)
+
+    // Normal dotfiles and bare .icloud must NOT be misclassified
+    #expect(FileSystemWorker.parseICloudPlaceholder(rawName: ".gitignore", url: nil) == nil)
+    #expect(FileSystemWorker.parseICloudPlaceholder(rawName: ".icloud", url: nil) == nil)
+    #expect(FileSystemWorker.parseICloudPlaceholder(rawName: "notes.icloud", url: nil) == nil)
+}
+
 @Test func archiveEngineZipSlipAndTarExtraction() async throws {
     #expect(ArchiveEngine.isSafeArchiveEntryPath("docs/readme.md"))
     #expect(!ArchiveEngine.isSafeArchiveEntryPath("../escape.txt"))

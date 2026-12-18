@@ -71,6 +71,28 @@ public enum PowerToolsEngine {
 
     // MARK: - 1. Auto-detect Cloud Storage Folders (iCloud, Google Drive, OneDrive, Dropbox)
 
+    /// Formats a macOS `~/Library/CloudStorage` provider folder name cleanly, keeping account suffixes
+    /// when multiple accounts share the same provider (e.g. `GoogleDrive-work@co.com` → `Google Drive (work@co.com)`).
+    public static func formatCloudStorageLabel(folderName: String, siblingNames: [String]) -> (label: String, symbol: String) {
+        let providers: [(prefix: String, title: String, symbol: String)] = [
+            ("GoogleDrive", "Google Drive", "externaldrive.badge.icloud"),
+            ("OneDrive", "OneDrive", "cloud"),
+            ("Dropbox", "Dropbox", "shippingbox"),
+            ("Box", "Box", "archivebox"),
+            ("pCloud", "pCloud", "cloud"),
+        ]
+        for provider in providers where folderName.hasPrefix(provider.prefix) {
+            let matchingSiblings = siblingNames.filter { $0.hasPrefix(provider.prefix) }
+            let remainder = String(folderName.dropFirst(provider.prefix.count))
+                .trimmingCharacters(in: CharacterSet(charactersIn: "-_ "))
+            if matchingSiblings.count > 1, !remainder.isEmpty {
+                return ("\(provider.title) (\(remainder))", provider.symbol)
+            }
+            return (provider.title, provider.symbol)
+        }
+        return (folderName, "cloud")
+    }
+
     public static func detectCloudFolders() -> [CloudDriveItem] {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
@@ -87,26 +109,20 @@ public enum PowerToolsEngine {
             }
         }
 
-        // iCloud Drive
-        let iCloudURL = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
-        addIfExists("iCloud Drive", symbol: "icloud", url: iCloudURL)
+        // iCloud Drive — verify user is actually signed in to iCloud before showing leftover directory
+        if fm.ubiquityIdentityToken != nil {
+            let iCloudURL = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+            addIfExists("iCloud Drive", symbol: "icloud", url: iCloudURL)
+        }
 
         // macOS FileProvider CloudStorage (Google Drive, OneDrive, Dropbox, Box, pCloud)
         let cloudRoot = home.appendingPathComponent("Library/CloudStorage")
         if let children = try? fm.contentsOfDirectory(at: cloudRoot, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
-            for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-                let raw = child.lastPathComponent
-                if raw.hasPrefix("GoogleDrive") {
-                    addIfExists("Google Drive", symbol: "externaldrive.badge.icloud", url: child)
-                } else if raw.hasPrefix("OneDrive") {
-                    addIfExists("OneDrive", symbol: "cloud", url: child)
-                } else if raw.hasPrefix("Dropbox") {
-                    addIfExists("Dropbox", symbol: "shippingbox", url: child)
-                } else if raw.hasPrefix("Box") {
-                    addIfExists("Box", symbol: "archivebox", url: child)
-                } else {
-                    addIfExists(raw, symbol: "cloud", url: child)
-                }
+            let sorted = children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
+            let siblingNames = sorted.map(\.lastPathComponent)
+            for child in sorted {
+                let formatted = formatCloudStorageLabel(folderName: child.lastPathComponent, siblingNames: siblingNames)
+                addIfExists(formatted.label, symbol: formatted.symbol, url: child)
             }
         }
 

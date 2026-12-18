@@ -71,6 +71,7 @@ public struct FileEntry: Identifiable, Hashable, Sendable {
     public let kind: FileKind
     public let isHidden: Bool
     public let nativeTag: FinderTag?
+    public let isCloudOnly: Bool
 
     public init(
         name: String,
@@ -82,7 +83,8 @@ public struct FileEntry: Identifiable, Hashable, Sendable {
         extensionLower: String,
         kind: FileKind,
         isHidden: Bool,
-        nativeTag: FinderTag? = nil
+        nativeTag: FinderTag? = nil,
+        isCloudOnly: Bool = false
     ) {
         self.name = name
         self.nameLower = name.lowercased()
@@ -95,6 +97,7 @@ public struct FileEntry: Identifiable, Hashable, Sendable {
         self.kind = kind
         self.isHidden = isHidden
         self.nativeTag = nativeTag
+        self.isCloudOnly = isCloudOnly
     }
 }
 

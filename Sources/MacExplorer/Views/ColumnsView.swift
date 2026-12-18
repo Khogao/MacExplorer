@@ -155,6 +155,13 @@ private struct ColumnEntryRowView: View {
                     .foregroundStyle(palette.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if entry.isCloudOnly {
+                    Image(systemName: "icloud.and.arrow.down")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.accent)
+                        .help("Stored in iCloud — double-click to download")
+                        .accessibilityLabel("Stored in iCloud")
+                }
             }
 
             Spacer(minLength: 4)
