@@ -125,10 +125,27 @@ extension String: @retroactive LocalizedError {
     public var errorDescription: String? { self }
 }
 
+public struct FolderViewPreference: Codable, Hashable, Sendable {
+    public let viewModeRaw: String
+    public let sortKeyRaw: String
+    public let sortOrderRaw: String
+
+    public init(viewMode: ViewMode, sortKey: SortKey, sortOrder: SortOrder) {
+        self.viewModeRaw = viewMode.rawValue
+        self.sortKeyRaw = sortKey.rawValue
+        self.sortOrderRaw = sortOrder == .asc ? "asc" : "desc"
+    }
+
+    public var viewMode: ViewMode? { ViewMode(rawValue: viewModeRaw) }
+    public var sortKey: SortKey? { SortKey(rawValue: sortKeyRaw) }
+    public var sortOrder: SortOrder { sortOrderRaw == "desc" ? .desc : .asc }
+}
+
 public final class UserStore {
     private var tags: [URL: FinderTag] = [:]
     private var pins: [URL] = []
     private var network: [NetworkLocation] = []
+    private var folderPrefs: [String: FolderViewPreference] = [:]
     private let configDir: URL?
 
     public init(configDir: URL? = nil) {
@@ -215,6 +232,19 @@ public final class UserStore {
         try saveNetwork()
     }
 
+    public func folderPreference(for url: URL) -> FolderViewPreference? {
+        folderPrefs[url.standardizedFileURL.path]
+    }
+
+    public func setFolderPreference(_ pref: FolderViewPreference, for url: URL) {
+        let key = url.standardizedFileURL.path
+        folderPrefs[key] = pref
+        if folderPrefs.count > 500, let oldest = folderPrefs.keys.first(where: { $0 != key }) {
+            folderPrefs.removeValue(forKey: oldest)
+        }
+        try? saveFolderPrefs()
+    }
+
     private func loadFromDisk() {
         guard let dir = configDir else { return }
         if let content = try? String(contentsOf: dir.appendingPathComponent("tags.tsv"), encoding: .utf8) {
@@ -241,6 +271,10 @@ public final class UserStore {
                 }
             }
         }
+        if let data = try? Data(contentsOf: dir.appendingPathComponent("folder_prefs.json")),
+           let decoded = try? JSONDecoder().decode([String: FolderViewPreference].self, from: data) {
+            folderPrefs = decoded
+        }
     }
 
     private func writeAtomic(filename: String, content: String) throws {
@@ -266,5 +300,12 @@ public final class UserStore {
             return "\(safeLabel)\t\(loc.address)"
         }.joined(separator: "\n")
         try writeAtomic(filename: "network.tsv", content: lines + (lines.isEmpty ? "" : "\n"))
+    }
+
+    private func saveFolderPrefs() throws {
+        guard let dir = configDir else { return }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(folderPrefs)
+        try data.write(to: dir.appendingPathComponent("folder_prefs.json"), options: .atomic)
     }
 }

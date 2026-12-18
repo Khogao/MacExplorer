@@ -249,6 +249,10 @@ final class KeyboardRouter {
                 vm.batchRenameModalOpen = false
                 return nil
             }
+            if vm.activeTransferConflict != nil {
+                vm.resolveTransferConflict(choice: .skip, applyToAll: false)
+                return nil
+            }
             return event
         }
 
@@ -273,7 +277,7 @@ final class KeyboardRouter {
         // Block file-list shortcuts while any modal dialog is open
         if vm.aiModalOpen || vm.aiSettingsOpen || vm.newFolderModalOpen || vm.connectNASModalOpen
             || vm.confirmPermDeletePaths != nil || vm.propertiesModal != nil || vm.ntfsSetupModalDrive != nil
-            || vm.storageModalOpen || vm.batchRenameModalOpen {
+            || vm.storageModalOpen || vm.batchRenameModalOpen || vm.activeTransferConflict != nil {
             return event
         }
 

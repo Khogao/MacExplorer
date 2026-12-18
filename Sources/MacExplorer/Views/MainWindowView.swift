@@ -151,6 +151,24 @@ public struct MainWindowView: View {
                 BatchRenameModalView(vm: vm)
             }
 
+            if let conflict = vm.activeTransferConflict {
+                TransferConflictModalView(vm: vm, prompt: conflict)
+            }
+
+            // Floating Transfer Queue HUD (bottom-right, above status bar)
+            if !vm.transferJobs.isEmpty {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        TransferQueueHUDView(vm: vm)
+                    }
+                }
+                .padding(.trailing, 14)
+                .padding(.bottom, 34)
+                .allowsHitTesting(true)
+            }
+
             // Toast notification
             if let toast = vm.toast {
                 VStack {

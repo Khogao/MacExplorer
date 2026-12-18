@@ -1,0 +1,481 @@
+import Foundation
+
+public enum TransferConflictChoice: Sendable {
+    case keepBoth
+    case replace
+    case skip
+}
+
+public struct TransferConflictDecision: Sendable {
+    public let choice: TransferConflictChoice
+    public let applyToAll: Bool
+
+    public init(choice: TransferConflictChoice, applyToAll: Bool) {
+        self.choice = choice
+        self.applyToAll = applyToAll
+    }
+}
+
+public struct TransferConflictPrompt: Identifiable, Sendable {
+    public let id: UUID
+    public let jobID: UUID
+    public let sourceURL: URL
+    public let destURL: URL
+    public let sourceSize: UInt64
+    public let destSize: UInt64
+    public let sourceModified: Date?
+    public let destModified: Date?
+    public let remainingCount: Int
+}
+
+public struct TransferJobState: Identifiable, Sendable {
+    public let id: UUID
+    public let mode: ClipboardMode
+    public let destFolderName: String
+    public var totalFiles: Int
+    public var completedFiles: Int
+    public var currentFileName: String
+    public var copiedBytes: UInt64
+    public var totalBytes: UInt64
+    public var bytesPerSecond: Double
+    public var isPaused: Bool
+    public var isCancelled: Bool
+    public var isFinished: Bool
+    public var errorMessage: String?
+
+    public var fraction: Double {
+        if totalBytes > 0 {
+            return min(1.0, max(0.0, Double(copiedBytes) / Double(totalBytes)))
+        }
+        if totalFiles > 0 {
+            return min(1.0, max(0.0, Double(completedFiles) / Double(totalFiles)))
+        }
+        return isFinished ? 1.0 : 0.0
+    }
+
+    public var speedLabel: String {
+        if isPaused { return "Paused" }
+        guard bytesPerSecond > 1 else { return "—" }
+        return "\(formatSize(UInt64(bytesPerSecond)))/s"
+    }
+
+    public var etaLabel: String {
+        if isPaused || bytesPerSecond < 1 || copiedBytes >= totalBytes { return "" }
+        let remBytes = Double(totalBytes - copiedBytes)
+        let secs = Int((remBytes / bytesPerSecond).rounded())
+        if secs < 60 { return "\(secs)s left" }
+        let m = secs / 60
+        let s = secs % 60
+        if m < 60 { return "\(m)m \(s)s left" }
+        return "\(m / 60)h \(m % 60)m left"
+    }
+}
+
+/// Thread-safe pause / cancel / conflict-resolution controller for a single transfer job.
+public final class TransferJobController: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paused = false
+    private var cancelled = false
+    private var conflictContinuation: CheckedContinuation<TransferConflictDecision, Never>?
+
+    public init() {}
+
+    public var isPaused: Bool {
+        lock.withLock { paused }
+    }
+
+    public var isCancelled: Bool {
+        lock.withLock { cancelled }
+    }
+
+    public func togglePause() -> Bool {
+        lock.withLock {
+            paused.toggle()
+            return paused
+        }
+    }
+
+    public func cancel() {
+        let cont: CheckedContinuation<TransferConflictDecision, Never>? = lock.withLock {
+            cancelled = true
+            paused = false
+            let c = conflictContinuation
+            conflictContinuation = nil
+            return c
+        }
+        cont?.resume(returning: TransferConflictDecision(choice: .skip, applyToAll: true))
+    }
+
+    public func waitIfPaused() async -> Bool {
+        while true {
+            let (isC, isP) = lock.withLock { (cancelled, paused) }
+            if isC { return false }
+            if !isP { return true }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+        }
+    }
+
+    public func waitForConflictDecision(
+        present: @escaping @Sendable () -> Void
+    ) async -> TransferConflictDecision {
+        await withCheckedContinuation { cont in
+            let alreadyCancelled = lock.withLock { () -> Bool in
+                if cancelled { return true }
+                conflictContinuation = cont
+                return false
+            }
+            if alreadyCancelled {
+                cont.resume(returning: TransferConflictDecision(choice: .skip, applyToAll: true))
+            } else {
+                present()
+            }
+        }
+    }
+
+    public func resolveConflict(_ decision: TransferConflictDecision) {
+        let cont: CheckedContinuation<TransferConflictDecision, Never>? = lock.withLock {
+            let c = conflictContinuation
+            conflictContinuation = nil
+            return c
+        }
+        cont?.resume(returning: decision)
+    }
+}
+
+public struct TransferJobSummary: Sendable {
+    public let completedCount: Int
+    public let skippedCount: Int
+    public let movedPairs: [(from: URL, to: URL)]
+    public let wasCancelled: Bool
+    public let errorMessage: String?
+}
+
+/// Streaming file transfer engine with real-time MB/s speed, ETA, Pause/Resume, Cancel,
+/// conflict resolution (Keep Both / Replace / Skip), and safe cross-volume Move verification.
+public enum TransferQueueEngine {
+
+    private static let chunkSize = 2 * 1024 * 1024 // 2 MB streaming chunks
+
+    public static func execute(
+        jobID: UUID,
+        mode: ClipboardMode,
+        sources: [URL],
+        destDir: URL,
+        controller: TransferJobController,
+        onProgress: @escaping @Sendable (TransferJobState) -> Void,
+        onConflict: @escaping @Sendable (TransferConflictPrompt) -> Void
+    ) async -> TransferJobSummary {
+        let fm = FileManager.default
+        let stdDest = destDir.standardizedFileURL
+
+        // 1. Pre-scan total bytes & file count
+        let (totalFiles, totalBytes) = await Task.detached(priority: .userInitiated) {
+            Self.measureSources(sources)
+        }.value
+
+        var state = TransferJobState(
+            id: jobID,
+            mode: mode,
+            destFolderName: stdDest.lastPathComponent.isEmpty ? stdDest.path : stdDest.lastPathComponent,
+            totalFiles: max(totalFiles, sources.count),
+            completedFiles: 0,
+            currentFileName: sources.first?.lastPathComponent ?? "",
+            copiedBytes: 0,
+            totalBytes: totalBytes,
+            bytesPerSecond: 0,
+            isPaused: false,
+            isCancelled: false,
+            isFinished: false,
+            errorMessage: nil
+        )
+        onProgress(state)
+
+        var completedTop = 0
+        var skippedTop = 0
+        var movedPairs: [(from: URL, to: URL)] = []
+        var applyAllChoice: TransferConflictChoice? = nil
+        var lastError: String? = nil
+
+        let startTime = CFAbsoluteTimeGetCurrent()
+        var lastReportTime = startTime
+        var copiedBytesTotal: UInt64 = 0
+        var completedFileCount = 0
+
+        func emitProgress(force: Bool = false, currentName: String? = nil) {
+            let now = CFAbsoluteTimeGetCurrent()
+            if !force && (now - lastReportTime) < 0.09 { return }
+            lastReportTime = now
+            let elapsed = max(0.05, now - startTime)
+            if let currentName { state.currentFileName = currentName }
+            state.copiedBytes = copiedBytesTotal
+            state.completedFiles = completedFileCount
+            state.bytesPerSecond = Double(copiedBytesTotal) / elapsed
+            state.isPaused = controller.isPaused
+            state.isCancelled = controller.isCancelled
+            onProgress(state)
+        }
+
+        for (idx, rawSrc) in sources.enumerated() {
+            guard await controller.waitIfPaused() else { break }
+            let src = rawSrc.standardizedFileURL
+            guard fm.fileExists(atPath: src.path) else { continue }
+
+            // Guard against copying/moving a folder into itself or a descendant
+            if stdDest.path == src.path || stdDest.path.hasPrefix(src.path + "/") {
+                lastError = "Cannot move/copy '\(src.lastPathComponent)' into itself."
+                skippedTop += 1
+                continue
+            }
+
+            var target = stdDest.appendingPathComponent(src.lastPathComponent)
+            let sameParentAndName = (target.standardizedFileURL == src)
+
+            if fm.fileExists(atPath: target.path) {
+                if mode == .cut && sameParentAndName {
+                    skippedTop += 1
+                    continue
+                }
+                let choice: TransferConflictChoice
+                if mode == .copy && sameParentAndName {
+                    choice = .keepBoth
+                } else if let remembered = applyAllChoice {
+                    choice = remembered
+                } else {
+                    let srcVals = try? src.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                    let dstVals = try? target.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                    let prompt = TransferConflictPrompt(
+                        id: UUID(),
+                        jobID: jobID,
+                        sourceURL: src,
+                        destURL: target,
+                        sourceSize: UInt64(max(0, srcVals?.fileSize ?? 0)),
+                        destSize: UInt64(max(0, dstVals?.fileSize ?? 0)),
+                        sourceModified: srcVals?.contentModificationDate,
+                        destModified: dstVals?.contentModificationDate,
+                        remainingCount: max(0, sources.count - idx - 1)
+                    )
+                    let decision = await controller.waitForConflictDecision {
+                        onConflict(prompt)
+                    }
+                    if controller.isCancelled { break }
+                    choice = decision.choice
+                    if decision.applyToAll {
+                        applyAllChoice = choice
+                    }
+                }
+
+                switch choice {
+                case .skip:
+                    skippedTop += 1
+                    continue
+                case .keepBoth:
+                    target = Self.uniqueDestination(for: target, fm: fm)
+                case .replace:
+                    try? fm.removeItem(at: target)
+                }
+            }
+
+            // Fast atomic move when on the exact same volume
+            if mode == .cut && Self.isSameVolume(src, stdDest) {
+                do {
+                    try fm.moveItem(at: src, to: target)
+                    let (_, bytes) = Self.measureSources([target])
+                    copiedBytesTotal &+= bytes
+                    completedFileCount += 1
+                    completedTop += 1
+                    movedPairs.append((from: src, to: target))
+                    emitProgress(force: true, currentName: src.lastPathComponent)
+                    continue
+                } catch {
+                    // Fall through to streaming copy + verified delete if atomic move fails
+                }
+            }
+
+            // Streaming copy (regular file or directory tree)
+            do {
+                let ok = try await Self.streamCopyTree(
+                    from: src,
+                    to: target,
+                    controller: controller,
+                    onBytes: { delta, fileName in
+                        copiedBytesTotal &+= delta
+                        emitProgress(currentName: fileName)
+                    },
+                    onFileDone: { fileName in
+                        completedFileCount += 1
+                        emitProgress(currentName: fileName)
+                    }
+                )
+                if !ok || controller.isCancelled {
+                    // Clean up incomplete destination on cancel
+                    try? fm.removeItem(at: target)
+                    break
+                }
+                if mode == .cut {
+                    // Verified cross-volume move: only remove source after 100% copy succeeded
+                    try fm.removeItem(at: src)
+                    movedPairs.append((from: src, to: target))
+                }
+                completedTop += 1
+                emitProgress(force: true, currentName: src.lastPathComponent)
+            } catch {
+                lastError = error.localizedDescription
+                try? fm.removeItem(at: target)
+            }
+        }
+
+        state.copiedBytes = copiedBytesTotal
+        state.completedFiles = completedFileCount
+        state.isPaused = false
+        state.isCancelled = controller.isCancelled
+        state.isFinished = true
+        state.errorMessage = lastError
+        onProgress(state)
+
+        return TransferJobSummary(
+            completedCount: completedTop,
+            skippedCount: skippedTop,
+            movedPairs: movedPairs,
+            wasCancelled: controller.isCancelled,
+            errorMessage: lastError
+        )
+    }
+
+    private static func streamCopyTree(
+        from src: URL,
+        to dst: URL,
+        controller: TransferJobController,
+        onBytes: (UInt64, String) -> Void,
+        onFileDone: (String) -> Void
+    ) async throws -> Bool {
+        let fm = FileManager.default
+        let vals = try? src.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        if vals?.isSymbolicLink == true {
+            let linkDest = try fm.destinationOfSymbolicLink(atPath: src.path)
+            try fm.createSymbolicLink(atPath: dst.path, withDestinationPath: linkDest)
+            onFileDone(src.lastPathComponent)
+            return true
+        }
+
+        if vals?.isDirectory == true {
+            try fm.createDirectory(at: dst, withIntermediateDirectories: true)
+            let children = try fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil)
+            for child in children {
+                guard await controller.waitIfPaused() else { return false }
+                let childDst = dst.appendingPathComponent(child.lastPathComponent)
+                let ok = try await streamCopyTree(
+                    from: child,
+                    to: childDst,
+                    controller: controller,
+                    onBytes: onBytes,
+                    onFileDone: onFileDone
+                )
+                if !ok { return false }
+            }
+            return true
+        }
+
+        return try await streamCopyFile(
+            from: src,
+            to: dst,
+            controller: controller,
+            onBytes: onBytes,
+            onFileDone: onFileDone
+        )
+    }
+
+    private static func streamCopyFile(
+        from src: URL,
+        to dst: URL,
+        controller: TransferJobController,
+        onBytes: (UInt64, String) -> Void,
+        onFileDone: (String) -> Void
+    ) async throws -> Bool {
+        let fm = FileManager.default
+        let name = src.lastPathComponent
+
+        let srcHandle = try FileHandle(forReadingFrom: src)
+        defer { try? srcHandle.close() }
+
+        guard fm.createFile(atPath: dst.path, contents: nil) else {
+            throw "Cannot create destination file '\(dst.lastPathComponent)'."
+        }
+        let dstHandle = try FileHandle(forWritingTo: dst)
+        defer { try? dstHandle.close() }
+
+        while true {
+            guard await controller.waitIfPaused() else {
+                try? dstHandle.close()
+                try? fm.removeItem(at: dst)
+                return false
+            }
+            let chunk = try srcHandle.read(upToCount: chunkSize) ?? Data()
+            if chunk.isEmpty { break }
+            try dstHandle.write(contentsOf: chunk)
+            onBytes(UInt64(chunk.count), name)
+        }
+
+        // Preserve modification date & POSIX permissions best-effort
+        if let attrs = try? fm.attributesOfItem(atPath: src.path) {
+            var keep: [FileAttributeKey: Any] = [:]
+            if let mod = attrs[.modificationDate] { keep[.modificationDate] = mod }
+            if let perms = attrs[.posixPermissions] { keep[.posixPermissions] = perms }
+            if !keep.isEmpty {
+                try? fm.setAttributes(keep, ofItemAtPath: dst.path)
+            }
+        }
+
+        onFileDone(name)
+        return true
+    }
+
+    private static func isSameVolume(_ a: URL, _ b: URL) -> Bool {
+        let va = try? a.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier
+        let vb = try? b.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier
+        guard let va, let vb else { return false }
+        return va.isEqual(vb)
+    }
+
+    private static func uniqueDestination(for url: URL, fm: FileManager) -> URL {
+        let parent = url.deletingLastPathComponent()
+        let ext = url.pathExtension
+        let stem = ext.isEmpty ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
+        var candidate = parent.appendingPathComponent(ext.isEmpty ? "\(stem) copy" : "\(stem) copy.\(ext)")
+        var n = 2
+        while fm.fileExists(atPath: candidate.path) {
+            let name = ext.isEmpty ? "\(stem) copy \(n)" : "\(stem) copy \(n).\(ext)"
+            candidate = parent.appendingPathComponent(name)
+            n += 1
+        }
+        return candidate
+    }
+
+    private static func measureSources(_ urls: [URL]) -> (files: Int, bytes: UInt64) {
+        let fm = FileManager.default
+        var files = 0
+        var bytes: UInt64 = 0
+        for url in urls {
+            let vals = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .isSymbolicLinkKey])
+            if vals?.isSymbolicLink == true {
+                files += 1
+                continue
+            }
+            if vals?.isDirectory == true {
+                if let list = try? fm.subpathsOfDirectory(atPath: url.path) {
+                    for rel in list {
+                        let child = url.appendingPathComponent(rel)
+                        let cVals = try? child.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                        if cVals?.isRegularFile == true {
+                            files += 1
+                            bytes &+= UInt64(max(0, cVals?.fileSize ?? 0))
+                        }
+                    }
+                }
+            } else {
+                files += 1
+                bytes &+= UInt64(max(0, vals?.fileSize ?? 0))
+            }
+        }
+        return (files, bytes)
+    }
+}

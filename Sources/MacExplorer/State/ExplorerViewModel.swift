@@ -91,6 +91,11 @@ public final class ExplorerViewModel: ObservableObject {
     private var secondaryHistory: [URL] = []
     public var secondaryCanGoBack: Bool { !secondaryHistory.isEmpty }
 
+    // Transfer Queue (streaming MB/s, Pause/Cancel, Conflict Resolution)
+    @Published public var transferJobs: [TransferJobState] = []
+    @Published public var activeTransferConflict: TransferConflictPrompt? = nil
+    private var transferControllers: [UUID: TransferJobController] = [:]
+
     @Published public var previewPayload: PreviewPayload = .none
     @Published public var previewTargetURL: URL? = nil
     @Published public var previewShowSource: Bool = false
@@ -338,7 +343,31 @@ public final class ExplorerViewModel: ObservableObject {
     public func setViewMode(_ mode: ViewMode) {
         guard activeTabIndex < tabs.count else { return }
         tabs[activeTabIndex].viewMode = mode
+        persistCurrentFolderPreference()
         if mode == .columns {
+            ensureColumnsLoaded()
+        }
+    }
+
+    private func persistCurrentFolderPreference() {
+        guard activeTabIndex < tabs.count else { return }
+        let tab = tabs[activeTabIndex]
+        guard !tab.isPhotosLibrary && tab.activeTag == nil else { return }
+        let pref = FolderViewPreference(viewMode: tab.viewMode, sortKey: tab.sortKey, sortOrder: tab.sortOrder)
+        userStore.setFolderPreference(pref, for: tab.currentDir)
+    }
+
+    private func applySavedFolderPreference(for url: URL, tabIndex: Int) {
+        guard tabIndex >= 0, tabIndex < tabs.count else { return }
+        guard let pref = userStore.folderPreference(for: url) else { return }
+        if let vmMode = pref.viewMode {
+            tabs[tabIndex].viewMode = vmMode
+        }
+        if let sk = pref.sortKey {
+            tabs[tabIndex].sortKey = sk
+            tabs[tabIndex].sortOrder = pref.sortOrder
+        }
+        if tabs[tabIndex].viewMode == .columns {
             ensureColumnsLoaded()
         }
     }
@@ -353,6 +382,7 @@ public final class ExplorerViewModel: ObservableObject {
         tabs.append(tab)
         activeTabIndex = tabs.count - 1
         activeTagView = nil
+        applySavedFolderPreference(for: target, tabIndex: activeTabIndex)
         loadDirectory(forTabID: id, genID: tab.loadGen, url: target)
         clearPreview()
     }
@@ -400,6 +430,7 @@ public final class ExplorerViewModel: ObservableObject {
         renameState = nil
         let tabID = tabs[activeTabIndex].id
         let gen = tabs[activeTabIndex].navigateTo(url)
+        applySavedFolderPreference(for: url, tabIndex: activeTabIndex)
         loadDirectory(forTabID: tabID, genID: gen, url: url, selectAfterLoad: selectAfterLoad)
         clearPreview()
     }
@@ -412,6 +443,7 @@ public final class ExplorerViewModel: ObservableObject {
         }
         activeTagView = nil
         if let (url, gen) = tabs[activeTabIndex].goBack() {
+            applySavedFolderPreference(for: url, tabIndex: activeTabIndex)
             loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url)
             clearPreview()
         }
@@ -421,6 +453,7 @@ public final class ExplorerViewModel: ObservableObject {
         guard activeTabIndex < tabs.count else { return }
         activeTagView = nil
         if let (url, gen) = tabs[activeTabIndex].goForward() {
+            applySavedFolderPreference(for: url, tabIndex: activeTabIndex)
             loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url)
             clearPreview()
         }
@@ -430,6 +463,7 @@ public final class ExplorerViewModel: ObservableObject {
         guard activeTabIndex < tabs.count else { return }
         activeTagView = nil
         if let (url, gen) = tabs[activeTabIndex].goUp() {
+            applySavedFolderPreference(for: url, tabIndex: activeTabIndex)
             loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url)
             clearPreview()
         }
@@ -974,6 +1008,7 @@ public final class ExplorerViewModel: ObservableObject {
         guard activeTabIndex < tabs.count else { return }
         tabs[activeTabIndex].filterText = text
         tabs[activeTabIndex].rebuildView()
+        persistCurrentFolderPreference()
     }
 
     public func setSort(_ key: SortKey) {
@@ -985,6 +1020,7 @@ public final class ExplorerViewModel: ObservableObject {
             tabs[activeTabIndex].sortOrder = (key == .size || key == .modified) ? .desc : .asc
         }
         tabs[activeTabIndex].rebuildView()
+        persistCurrentFolderPreference()
     }
 
     public func selectRow(_ row: Int, command: Bool = false, shift: Bool = false) {
@@ -1529,29 +1565,108 @@ public final class ExplorerViewModel: ObservableObject {
 
     public func pasteInto(_ dest: URL) {
         guard let clip = clipboard else { return }
-        let worker = fsWorker
-        Task.detached {
-            do {
-                let (count, movedPairs) = try await worker.paste(mode: clip.mode, sources: clip.paths, destDir: dest)
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    if clip.mode == .cut && count > 0 {
-                        self.clipboard = nil
+        enqueueTransfer(
+            mode: clip.mode,
+            sources: clip.paths,
+            destDir: dest,
+            clearClipboardOnSuccess: clip.mode == .cut,
+            reloadSecondary: showSplitPane && dest.standardizedFileURL == secondaryDir.standardizedFileURL
+        )
+    }
+
+    public func enqueueTransfer(
+        mode: ClipboardMode,
+        sources: [URL],
+        destDir: URL,
+        clearClipboardOnSuccess: Bool = false,
+        reloadSecondary: Bool = false
+    ) {
+        guard !sources.isEmpty else { return }
+        let jobID = UUID()
+        let controller = TransferJobController()
+        transferControllers[jobID] = controller
+        let stdDest = destDir.standardizedFileURL
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let summary = await TransferQueueEngine.execute(
+                jobID: jobID,
+                mode: mode,
+                sources: sources,
+                destDir: stdDest,
+                controller: controller,
+                onProgress: { updatedState in
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        if let idx = self.transferJobs.firstIndex(where: { $0.id == jobID }) {
+                            self.transferJobs[idx] = updatedState
+                        } else if !updatedState.isFinished {
+                            self.transferJobs.append(updatedState)
+                        }
                     }
-                    if !movedPairs.isEmpty {
-                        let steps = movedPairs.reversed().map { AIUndoStep.moveBack(from: $0.to, to: $0.from) }
-                        self.pushUndoBatch(AIUndoBatch(summary: "Move \(movedPairs.count) item(s)", steps: steps))
+                },
+                onConflict: { prompt in
+                    DispatchQueue.main.async { [weak self] in
+                        self?.activeTransferConflict = prompt
                     }
-                    let verb = clip.mode == .copy ? "Copied" : "Moved"
-                    self.showToast("\(verb) \(count) item(s) to \(dest.lastPathComponent)" + (movedPairs.isEmpty ? "" : " (⌘Z to undo)"))
-                    self.reload()
                 }
-            } catch {
-                await MainActor.run { [weak self] in
-                    self?.showToast("Paste failed: \(error.localizedDescription)", isError: true)
+            )
+
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.transferControllers.removeValue(forKey: jobID)
+                self.transferJobs.removeAll { $0.id == jobID }
+                if self.activeTransferConflict?.jobID == jobID {
+                    self.activeTransferConflict = nil
+                }
+
+                if clearClipboardOnSuccess && summary.completedCount > 0 && !summary.wasCancelled {
+                    self.clipboard = nil
+                }
+                if !summary.movedPairs.isEmpty {
+                    let steps = summary.movedPairs.reversed().map { AIUndoStep.moveBack(from: $0.to, to: $0.from) }
+                    self.pushUndoBatch(AIUndoBatch(summary: "Move \(summary.movedPairs.count) item(s)", steps: steps))
+                }
+
+                if summary.wasCancelled {
+                    self.showToast("Transfer cancelled (\(summary.completedCount) completed)")
+                } else if let err = summary.errorMessage, summary.completedCount == 0 {
+                    self.showToast("Transfer failed: \(err)", isError: true)
+                } else {
+                    let verb = mode == .copy ? "Copied" : "Moved"
+                    let skipNote = summary.skippedCount > 0 ? " (\(summary.skippedCount) skipped)" : ""
+                    let undoNote = summary.movedPairs.isEmpty ? "" : " (⌘Z to undo)"
+                    self.showToast("\(verb) \(summary.completedCount) item(s) to \(stdDest.lastPathComponent)\(skipNote)\(undoNote)")
+                }
+
+                self.reload()
+                if reloadSecondary && self.showSplitPane {
+                    self.loadSecondaryDirectory(self.secondaryDir)
                 }
             }
         }
+    }
+
+    public func togglePauseTransfer(jobID: UUID) {
+        guard let controller = transferControllers[jobID] else { return }
+        let paused = controller.togglePause()
+        if let idx = transferJobs.firstIndex(where: { $0.id == jobID }) {
+            transferJobs[idx].isPaused = paused
+        }
+    }
+
+    public func cancelTransfer(jobID: UUID) {
+        transferControllers[jobID]?.cancel()
+        if activeTransferConflict?.jobID == jobID {
+            activeTransferConflict = nil
+        }
+    }
+
+    public func resolveTransferConflict(choice: TransferConflictChoice, applyToAll: Bool) {
+        guard let prompt = activeTransferConflict else { return }
+        activeTransferConflict = nil
+        transferControllers[prompt.jobID]?.resolveConflict(
+            TransferConflictDecision(choice: choice, applyToAll: applyToAll)
+        )
     }
 
     public func dropMove(urls: [URL], into destDir: URL) {
@@ -1560,23 +1675,13 @@ public final class ExplorerViewModel: ObservableObject {
             src != stdDest && src.deletingLastPathComponent() != stdDest && !stdDest.path.hasPrefix(src.path + "/")
         }
         guard !validSources.isEmpty else { return }
-        let worker = fsWorker
-        Task.detached(priority: .userInitiated) {
-            do {
-                let movedPairs = try await worker.moveItems(validSources, into: stdDest)
-                await MainActor.run { [weak self] in
-                    guard let self, !movedPairs.isEmpty else { return }
-                    let steps = movedPairs.reversed().map { AIUndoStep.moveBack(from: $0.to, to: $0.from) }
-                    self.pushUndoBatch(AIUndoBatch(summary: "Move \(movedPairs.count) item(s)", steps: steps))
-                    self.showToast("Moved \(movedPairs.count) item(s) to '\(stdDest.lastPathComponent)' (⌘Z to undo)")
-                    self.reload()
-                }
-            } catch {
-                await MainActor.run { [weak self] in
-                    self?.showToast("Move failed: \(error.localizedDescription)", isError: true)
-                }
-            }
-        }
+        enqueueTransfer(
+            mode: .cut,
+            sources: validSources,
+            destDir: stdDest,
+            clearClipboardOnSuccess: false,
+            reloadSecondary: showSplitPane && stdDest == secondaryDir.standardizedFileURL
+        )
     }
 
     public func pushUndoBatch(_ batch: AIUndoBatch) {
@@ -1908,21 +2013,13 @@ public final class ExplorerViewModel: ObservableObject {
             showToast("Select file(s) in the left pane first")
             return
         }
-        let dest = secondaryDir
-        let worker = fsWorker
-        Task.detached(priority: .userInitiated) {
-            do {
-                let (count, _) = try await worker.paste(mode: .copy, sources: sources, destDir: dest)
-                await MainActor.run { [weak self] in
-                    self?.showToast("Copied \(count) item(s) to \(dest.lastPathComponent)")
-                    self?.loadSecondaryDirectory(dest)
-                }
-            } catch {
-                await MainActor.run { [weak self] in
-                    self?.showToast("Copy failed: \(error.localizedDescription)", isError: true)
-                }
-            }
-        }
+        enqueueTransfer(
+            mode: .copy,
+            sources: sources,
+            destDir: secondaryDir,
+            clearClipboardOnSuccess: false,
+            reloadSecondary: true
+        )
     }
 
     private func loadSecondaryDirectory(_ dir: URL) {
