@@ -48,6 +48,7 @@
 | **4.3** | **Khóa thang cỡ chữ 5 bậc (`CR-102`) & bo góc đồng tâm 4 bậc (`CR-403`)** | Không dùng cỡ chữ và bán kính rời rạc; nhãn nút chuyển Preview thống nhất **`View ↔ Code`** cho HTML/JSON/CSV/Markdown/MPD | Gom hằng số `FONT_*` và `RADIUS_*` trong `theme.rs` |
 | **4.4** | **Cổng kiểm UI/UX + ECC bắt buộc trước khi push** | Chạy automated audit script + `test` + fix sạch 100% cảnh báo trước mọi lần commit/push | Chạy `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` & ECC review gate |
 | **4.5** | **Nút chuyển Dark / Light / Auto rõ ràng trên Toolbar + Lưu trạng thái** | Nút Liquid Glass có icon + nhãn `Auto` / `Dark` / `Light` (`⌘⇧D`), đồng bộ cả AppKit (`NSApp.appearance`) lẫn SwiftUI (titlebar, sidebar, PDF/Office preview, menu) và tự lưu vào `UserDefaults` | Thêm nút pill `Auto / Dark / Light` (`Ctrl+Shift+D`) trên toolbar, lưu vào config JSON, đồng bộ Win32 `DWMWA_USE_IMMERSIVE_DARK_MODE` cho titlebar + `egui::Visuals` + WebView2 color scheme |
+| **4.6** | **Miller Columns tự động cuộn ngang sang phải khi mở sâu thư mục** | Khi màn hình đầy cột và bấm mở thêm folder con, `ScrollViewReader` tự trượt mượt về cột mới nhất bên phải (giữ tới 8 cấp cột lịch sử để kéo ngược khi cần) | Khi bổ sung chế độ Miller Columns trên Rustplorer, dùng `ScrollArea::horizontal().stick_to_right(true)` hoặc `scroll_to_rect` về cột cuối mỗi khi `current_dir` thay đổi |
 
 ---
 
