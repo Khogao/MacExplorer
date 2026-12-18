@@ -49,6 +49,58 @@ public struct SidebarView: View {
                     }
                 }
 
+                // Windows Explorer-style Navigation Folder Tree
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Button {
+                            vm.toggleFolderTreeSection()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: vm.showFolderTree ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(p.textMuted)
+                                    .frame(width: 10)
+                                Text("FOLDER TREE")
+                                    .font(AppFonts.ui(10, weight: .bold))
+                                    .tracking(0.8)
+                                    .foregroundStyle(p.textMuted)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(vm.showFolderTree ? "Collapse Folder Tree" : "Expand Folder Tree")
+                        .accessibilityLabel(vm.showFolderTree ? "Collapse Folder Tree" : "Expand Folder Tree")
+
+                        Spacer()
+
+                        if vm.showFolderTree {
+                            Button {
+                                vm.collapseTreeToCurrentDir()
+                            } label: {
+                                Image(systemName: "scope")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(p.textMuted)
+                                    .padding(3)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Focus tree on current folder")
+                            .accessibilityLabel("Focus folder tree on current folder")
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 2)
+
+                    if vm.showFolderTree {
+                        let nodes = vm.visibleFolderTreeNodes()
+                        LazyVStack(alignment: .leading, spacing: 1) {
+                            ForEach(nodes) { node in
+                                folderTreeRow(node: node, palette: p)
+                            }
+                        }
+                    }
+                }
+
                 // Finder Color Tags
                 VStack(alignment: .leading, spacing: 2) {
                     let _ = vm.tagVersion
@@ -254,6 +306,65 @@ public struct SidebarView: View {
             .padding(.vertical, 12)
         }
         .background(SidebarVibrancyBackground())
+    }
+
+    private func folderTreeRow(node: ExplorerViewModel.FolderTreeNode, palette p: Palette) -> some View {
+        let indent = CGFloat(min(node.depth, 8)) * 12
+        return HStack(spacing: 3) {
+            Button {
+                vm.toggleTreeExpanded(node.url)
+            } label: {
+                Image(systemName: node.isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(node.isCurrent ? p.accent : p.textMuted)
+                    .frame(width: 14, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(node.isExpanded ? "Collapse \(node.name)" : "Expand \(node.name)")
+            .accessibilityLabel(node.isExpanded ? "Collapse \(node.name)" : "Expand \(node.name)")
+
+            Button {
+                vm.navigate(to: node.url)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: node.icon)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(node.isCurrent ? p.accent : (node.isRoot ? p.textSecondary : p.folder))
+                        .frame(width: 14)
+                    Text(node.name)
+                        .font(AppFonts.ui(12, weight: node.isCurrent ? .semibold : (node.isAncestor ? .medium : .regular)))
+                        .foregroundStyle(node.isCurrent ? p.textPrimary : (node.isAncestor ? p.textPrimary : p.textSecondary))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 2)
+                }
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 6 + indent)
+        .padding(.trailing, 6)
+        .background(
+            RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                .fill(node.isCurrent ? p.bgSelected : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                .stroke(node.isCurrent ? p.accent.opacity(0.6) : Color.clear, lineWidth: 1)
+        )
+        .dropDestination(for: URL.self) { urls, _ in
+            vm.dropMove(urls: urls, into: node.url)
+            return true
+        }
+        .contextMenu {
+            Button("Open in New Tab") { vm.openNewTab(dir: node.url) }
+            Button(vm.isPinned(node.url) ? "Unpin from Favorites" : "Pin to Favorites") {
+                vm.togglePin(node.url)
+            }
+        }
     }
 
     private func sectionHeader(_ title: String, palette: Palette) -> some View {

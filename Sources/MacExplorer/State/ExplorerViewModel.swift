@@ -73,6 +73,17 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var columnCache: [URL: [FileEntry]] = [:]
     private var columnRequested: Set<URL> = []
 
+    // Sidebar Navigation Folder Tree (Windows Explorer-style)
+    @Published public var showFolderTree: Bool = {
+        if UserDefaults.standard.object(forKey: "ui.showFolderTree") == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: "ui.showFolderTree")
+    }()
+    @Published public var treeExpandedPaths: Set<String> = []
+    @Published public var treeChildrenCache: [String: [URL]] = [:]
+    private var treeLoadingPaths: Set<String> = []
+
     @Published public var toast: ToastMessage? = nil
 
     // NTFS & External Linux Partition Manager
@@ -138,6 +149,7 @@ public final class ExplorerViewModel: ObservableObject {
         applySystemAppearance()
 
         loadDirectory(forTabID: first.id, genID: first.loadGen, url: first.currentDir)
+        syncFolderTreeToCurrentDir()
         refreshVolumes()
         startVolumeMountObserver()
         startBackgroundIndexer()
@@ -352,6 +364,9 @@ public final class ExplorerViewModel: ObservableObject {
     }
 
     private func loadDirectory(forTabID tabID: UInt64, genID: UInt64, url: URL, selectAfterLoad: URL? = nil) {
+        if tabID == currentTab?.id {
+            syncFolderTreeToCurrentDir(targetDir: url)
+        }
         let worker = fsWorker
         Task.detached(priority: .userInitiated) {
             do {
@@ -528,6 +543,195 @@ public final class ExplorerViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: - Sidebar Navigation Folder Tree (Windows Explorer-style)
+
+    public struct FolderTreeNode: Identifiable, Sendable {
+        public let id: String
+        public let url: URL
+        public let name: String
+        public let depth: Int
+        public let isRoot: Bool
+        public let isExpanded: Bool
+        public let isCurrent: Bool
+        public let isAncestor: Bool
+        public let icon: String
+    }
+
+    public func toggleFolderTreeSection() {
+        showFolderTree.toggle()
+        UserDefaults.standard.set(showFolderTree, forKey: "ui.showFolderTree")
+        if showFolderTree {
+            syncFolderTreeToCurrentDir()
+        }
+    }
+
+    public func collapseTreeToCurrentDir() {
+        treeExpandedPaths.removeAll()
+        syncFolderTreeToCurrentDir()
+    }
+
+    public func treeRootURL(for dir: URL) -> URL {
+        let std = dir.standardizedFileURL
+        let path = std.path
+        if path.hasPrefix("/Volumes/") {
+            let comps = path.split(separator: "/")
+            if comps.count >= 2 {
+                return URL(fileURLWithPath: "/Volumes/\(comps[1])").standardizedFileURL
+            }
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+        if path == home.path || path.hasPrefix(home.path + "/") {
+            return home
+        }
+        return URL(fileURLWithPath: "/").standardizedFileURL
+    }
+
+    public func syncFolderTreeToCurrentDir(targetDir: URL? = nil) {
+        guard showFolderTree else { return }
+        guard let dir = (targetDir ?? currentTab?.currentDir)?.standardizedFileURL else { return }
+        let root = treeRootURL(for: dir)
+        var chain: [URL] = []
+        var cursor = dir
+        var guardCount = 0
+        while guardCount < 32 {
+            chain.append(cursor)
+            if cursor.path == root.path || cursor.path == "/" { break }
+            let parent = cursor.deletingLastPathComponent().standardizedFileURL
+            if parent.path == cursor.path { break }
+            cursor = parent
+            guardCount += 1
+        }
+        chain.reverse()
+        // Expand every ancestor from root down to parent of currentDir (and root itself)
+        for node in chain {
+            if node.path != dir.path || node.path == root.path {
+                treeExpandedPaths.insert(node.path)
+                loadTreeChildrenIfNeeded(for: node)
+            }
+        }
+    }
+
+    public func toggleTreeExpanded(_ dir: URL) {
+        let std = dir.standardizedFileURL
+        let path = std.path
+        if treeExpandedPaths.contains(path) {
+            treeExpandedPaths.remove(path)
+        } else {
+            treeExpandedPaths.insert(path)
+            loadTreeChildrenIfNeeded(for: std)
+        }
+    }
+
+    private func loadTreeChildrenIfNeeded(for dir: URL) {
+        let std = dir.standardizedFileURL
+        let path = std.path
+        guard treeChildrenCache[path] == nil, !treeLoadingPaths.contains(path) else { return }
+        treeLoadingPaths.insert(path)
+        let showHidden = currentTab?.showHidden ?? false
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let fm = FileManager.default
+            let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isHiddenKey]
+            let rawURLs = (try? fm.contentsOfDirectory(
+                at: std,
+                includingPropertiesForKeys: keys,
+                options: []
+            )) ?? []
+            var folders: [URL] = []
+            for item in rawURLs {
+                let name = item.lastPathComponent
+                if !showHidden && (name.hasPrefix(".") || name.hasPrefix("$")) {
+                    continue
+                }
+                guard let vals = try? item.resourceValues(forKeys: Set(keys)),
+                      vals.isDirectory == true,
+                      vals.isPackage != true else {
+                    continue
+                }
+                folders.append(item.standardizedFileURL)
+            }
+            folders.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            let bounded = Array(folders.prefix(200))
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.treeLoadingPaths.remove(path)
+                self.treeChildrenCache[path] = bounded
+            }
+        }
+    }
+
+    public func visibleFolderTreeNodes() -> [FolderTreeNode] {
+        guard showFolderTree, let currentDir = currentTab?.currentDir.standardizedFileURL else { return [] }
+        let root = treeRootURL(for: currentDir)
+        let currentPath = currentDir.path
+        let homePath = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+
+        var ancestors: Set<String> = []
+        var c = currentDir
+        var steps = 0
+        while steps < 32 {
+            ancestors.insert(c.path)
+            if c.path == root.path || c.path == "/" { break }
+            let p = c.deletingLastPathComponent().standardizedFileURL
+            if p.path == c.path { break }
+            c = p
+            steps += 1
+        }
+
+        var result: [FolderTreeNode] = []
+        var visited: Set<String> = []
+
+        func appendNode(_ url: URL, depth: Int) {
+            guard result.count < 400, depth <= 12 else { return }
+            let std = url.standardizedFileURL
+            let path = std.path
+            guard !visited.contains(path) else { return }
+            visited.insert(path)
+
+            let isRoot = (depth == 0)
+            let isExpanded = treeExpandedPaths.contains(path)
+            let isCurrent = (path == currentPath)
+            let isAncestor = ancestors.contains(path)
+
+            let name: String
+            let icon: String
+            if path == "/" {
+                name = "Macintosh HD"
+                icon = "internaldrive"
+            } else if path == homePath {
+                name = std.lastPathComponent
+                icon = "house.fill"
+            } else if isRoot && path.hasPrefix("/Volumes/") {
+                name = std.lastPathComponent
+                icon = "externaldrive"
+            } else {
+                name = std.lastPathComponent
+                icon = isCurrent ? "folder.fill" : "folder"
+            }
+
+            result.append(FolderTreeNode(
+                id: path,
+                url: std,
+                name: name,
+                depth: depth,
+                isRoot: isRoot,
+                isExpanded: isExpanded,
+                isCurrent: isCurrent,
+                isAncestor: isAncestor,
+                icon: icon
+            ))
+
+            if isExpanded {
+                let children = treeChildrenCache[path] ?? []
+                for child in children {
+                    appendNode(child, depth: depth + 1)
+                }
+            }
+        }
+
+        appendNode(root, depth: 0)
+        return result
     }
 
     // MARK: - Miller Columns
