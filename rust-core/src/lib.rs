@@ -4,13 +4,15 @@ pub mod storage;
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
 fn to_c_json<T: serde::Serialize>(val: &T) -> *mut c_char {
     let json = serde_json::to_string(val).unwrap_or_else(|_| "[]".to_string());
-    CString::new(json)
-        .unwrap_or_else(|_| CString::new("[]").unwrap())
-        .into_raw()
+    match CString::new(json) {
+        Ok(cs) => cs.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
 }
 
 unsafe fn from_c_str(ptr: *const c_char) -> Option<String> {
@@ -23,19 +25,24 @@ unsafe fn from_c_str(ptr: *const c_char) -> Option<String> {
 /// Frees a C string previously returned by any `explorer_core_*` FFI function.
 #[no_mangle]
 pub unsafe extern "C" fn explorer_core_free_string(ptr: *mut c_char) {
-    if !ptr.is_null() {
-        let _ = CString::from_raw(ptr);
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !ptr.is_null() {
+            let _ = CString::from_raw(ptr);
+        }
+    }));
 }
 
 /// Multi-threaded storage breakdown scanner (returns JSON array of `StorageItem`).
 #[no_mangle]
 pub unsafe extern "C" fn explorer_core_scan_storage(root_path: *const c_char) -> *mut c_char {
-    let Some(root) = from_c_str(root_path) else {
-        return to_c_json(&Vec::<storage::StorageItem>::new());
-    };
-    let items = storage::scan_storage(Path::new(&root));
-    to_c_json(&items)
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(root) = from_c_str(root_path) else {
+            return to_c_json(&Vec::<storage::StorageItem>::new());
+        };
+        let items = storage::scan_storage(Path::new(&root));
+        to_c_json(&items)
+    }))
+    .unwrap_or_else(|_| std::ptr::null_mut())
 }
 
 /// 3-stage BLAKE3 duplicate finder (returns JSON array of `DuplicateGroup`).
@@ -45,11 +52,14 @@ pub unsafe extern "C" fn explorer_core_find_duplicates(
     min_bytes: u64,
     max_groups: u32,
 ) -> *mut c_char {
-    let Some(root) = from_c_str(root_path) else {
-        return to_c_json(&Vec::<storage::DuplicateGroup>::new());
-    };
-    let groups = storage::find_duplicates(Path::new(&root), min_bytes, max_groups as usize);
-    to_c_json(&groups)
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(root) = from_c_str(root_path) else {
+            return to_c_json(&Vec::<storage::DuplicateGroup>::new());
+        };
+        let groups = storage::find_duplicates(Path::new(&root), min_bytes, max_groups as usize);
+        to_c_json(&groups)
+    }))
+    .unwrap_or_else(|_| std::ptr::null_mut())
 }
 
 /// Parallel ripgrep-style content search (returns JSON array of `ContentSearchHit`).
@@ -59,11 +69,14 @@ pub unsafe extern "C" fn explorer_core_content_search(
     query: *const c_char,
     max_hits: u32,
 ) -> *mut c_char {
-    let (Some(root), Some(q)) = (from_c_str(root_path), from_c_str(query)) else {
-        return to_c_json(&Vec::<search::ContentSearchHit>::new());
-    };
-    let hits = search::fast_content_search(Path::new(&root), &q, max_hits as usize);
-    to_c_json(&hits)
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(root), Some(q)) = (from_c_str(root_path), from_c_str(query)) else {
+            return to_c_json(&Vec::<search::ContentSearchHit>::new());
+        };
+        let hits = search::fast_content_search(Path::new(&root), &q, max_hits as usize);
+        to_c_json(&hits)
+    }))
+    .unwrap_or_else(|_| std::ptr::null_mut())
 }
 
 /// Clean, Zip-Slip-safe archive extraction (returns JSON `ArchiveExtractResult`).
@@ -72,18 +85,21 @@ pub unsafe extern "C" fn explorer_core_extract_clean(
     archive_path: *const c_char,
     dest_dir: *const c_char,
 ) -> *mut c_char {
-    let (Some(arc), Some(dst)) = (from_c_str(archive_path), from_c_str(dest_dir)) else {
-        let err = archive::ArchiveExtractResult {
-            ok: false,
-            extracted_count: 0,
-            skipped_junk: 0,
-            dest_dir: String::new(),
-            error: Some("Null FFI path argument".to_string()),
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(arc), Some(dst)) = (from_c_str(archive_path), from_c_str(dest_dir)) else {
+            let err = archive::ArchiveExtractResult {
+                ok: false,
+                extracted_count: 0,
+                skipped_junk: 0,
+                dest_dir: String::new(),
+                error: Some("Null FFI path argument".to_string()),
+            };
+            return to_c_json(&err);
         };
-        return to_c_json(&err);
-    };
-    let res = archive::extract_clean(Path::new(&arc), Path::new(&dst));
-    to_c_json(&res)
+        let res = archive::extract_clean(Path::new(&arc), Path::new(&dst));
+        to_c_json(&res)
+    }))
+    .unwrap_or_else(|_| std::ptr::null_mut())
 }
 
 #[cfg(test)]
@@ -149,5 +165,20 @@ mod tests {
         assert!(archive::is_junk_entry("__MACOSX/._file.txt"));
         assert!(archive::is_junk_entry("folder/.DS_Store"));
         assert!(!archive::is_junk_entry("folder/readme.md"));
+    }
+
+    #[test]
+    fn test_ffi_null_safety() {
+        unsafe {
+            let p1 = explorer_core_scan_storage(std::ptr::null());
+            assert!(!p1.is_null());
+            explorer_core_free_string(p1);
+
+            let p2 = explorer_core_extract_clean(std::ptr::null(), std::ptr::null());
+            assert!(!p2.is_null());
+            explorer_core_free_string(p2);
+
+            explorer_core_free_string(std::ptr::null_mut());
+        }
     }
 }

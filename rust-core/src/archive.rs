@@ -1,8 +1,12 @@
 use flate2::read::GzDecoder;
 use serde::Serialize;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+
+/// ECC Zip-Bomb protection ceilings (max 50,000 entries, max 16 GiB uncompressed output).
+const MAX_ARCHIVE_ENTRIES: usize = 50_000;
+const MAX_EXTRACT_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ArchiveExtractResult {
@@ -85,7 +89,10 @@ fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<(usize, usize), S
     let file = File::open(archive_path).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
 
-    // Full pass Zip-Slip validation BEFORE writing a single byte
+    // Full pass Zip-Slip & entry-count validation BEFORE writing a single byte
+    if zip.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(format!("Archive exceeds safe entry limit ({} entries)", MAX_ARCHIVE_ENTRIES));
+    }
     for i in 0..zip.len() {
         let entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let name = entry.name();
@@ -97,6 +104,7 @@ fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<(usize, usize), S
     fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let mut extracted = 0usize;
     let mut skipped_junk = 0usize;
+    let mut total_bytes: u64 = 0;
 
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
@@ -112,8 +120,18 @@ fn extract_zip(archive_path: &Path, dest_dir: &Path) -> Result<(usize, usize), S
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
+            let remaining = MAX_EXTRACT_BYTES.saturating_sub(total_bytes);
+            if remaining == 0 {
+                return Err("Archive extraction aborted: exceeded 16 GiB Zip-Bomb safety ceiling.".to_string());
+            }
             let mut out_file = File::create(&out_path).map_err(|e| e.to_string())?;
-            io::copy(&mut entry, &mut out_file).map_err(|e| e.to_string())?;
+            let written = io::copy(&mut entry.by_ref().take(remaining + 1), &mut out_file)
+                .map_err(|e| e.to_string())?;
+            if written > remaining {
+                let _ = fs::remove_file(&out_path);
+                return Err("Archive extraction aborted: exceeded 16 GiB Zip-Bomb safety ceiling.".to_string());
+            }
+            total_bytes = total_bytes.saturating_add(written);
             extracted += 1;
         }
     }
@@ -137,8 +155,14 @@ fn extract_tar_reader<R: io::Read>(reader: R, dest_dir: &Path) -> Result<(usize,
     fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let mut extracted = 0usize;
     let mut skipped_junk = 0usize;
+    let mut seen_entries = 0usize;
+    let mut total_bytes: u64 = 0;
 
     for entry_res in archive.entries().map_err(|e| e.to_string())? {
+        seen_entries += 1;
+        if seen_entries > MAX_ARCHIVE_ENTRIES {
+            return Err(format!("Tar archive exceeds safe entry limit ({} entries)", MAX_ARCHIVE_ENTRIES));
+        }
         let mut entry = entry_res.map_err(|e| e.to_string())?;
         let rel = entry
             .path()
@@ -159,8 +183,18 @@ fn extract_tar_reader<R: io::Read>(reader: R, dest_dir: &Path) -> Result<(usize,
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
+            let remaining = MAX_EXTRACT_BYTES.saturating_sub(total_bytes);
+            if remaining == 0 {
+                return Err("Tar extraction aborted: exceeded 16 GiB safety ceiling.".to_string());
+            }
             let mut out_file = File::create(&out_path).map_err(|e| e.to_string())?;
-            io::copy(&mut entry, &mut out_file).map_err(|e| e.to_string())?;
+            let written = io::copy(&mut entry.by_ref().take(remaining + 1), &mut out_file)
+                .map_err(|e| e.to_string())?;
+            if written > remaining {
+                let _ = fs::remove_file(&out_path);
+                return Err("Tar extraction aborted: exceeded 16 GiB safety ceiling.".to_string());
+            }
+            total_bytes = total_bytes.saturating_add(written);
             extracted += 1;
         }
     }

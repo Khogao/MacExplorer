@@ -366,3 +366,30 @@ import Testing
     #expect(cutCount == 0)
     #expect(moved.isEmpty)
 }
+
+@Test func rustCoreBridgeStorageDuplicatesAndSearchRoundtrip() async throws {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("MacExplorerRustBridge-\(UUID().uuidString)")
+    let sub = tmp.appendingPathComponent("Sub")
+    try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    let dupBytes = Data(repeating: 0xAB, count: 4096)
+    try dupBytes.write(to: tmp.appendingPathComponent("copy1.dat"))
+    try dupBytes.write(to: sub.appendingPathComponent("copy2.dat"))
+    try "hello rust core bridge\nsecond line".write(to: sub.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+    try "SECRET=rust core bridge".write(to: tmp.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+
+    let storage = await RustCoreBridge.scanStorage(at: tmp)
+    #expect(storage.count == 2)
+    #expect(storage.first?.name == "Sub")
+    #expect((storage.first?.bytes ?? 0) >= 4096)
+
+    let dupes = await RustCoreBridge.findDuplicates(at: tmp, minBytes: 1024, maxGroups: 50)
+    #expect(dupes.count == 1)
+    #expect(dupes.first?.paths.count == 2)
+    #expect(dupes.first?.wasted_bytes == 4096)
+
+    let hits = await RustCoreBridge.fastContentSearch(at: tmp, query: "rust core bridge", maxHits: 20)
+    #expect(hits.count == 1)
+    #expect(hits.first?.file_name == "readme.txt")
+}
