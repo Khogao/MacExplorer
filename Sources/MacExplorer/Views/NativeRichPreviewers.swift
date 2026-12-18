@@ -148,3 +148,81 @@ public struct EmbeddedQuickLookView: NSViewRepresentable {
         view.previewItem = std as NSURL
     }
 }
+
+/// Live animated GIF player via AppKit NSImageView (`animates = true`).
+public struct AnimatedImagePreviewView: NSViewRepresentable {
+    public let url: URL
+
+    public final class Coordinator {
+        var loadedURL: URL?
+    }
+
+    public func makeCoordinator() -> Coordinator { Coordinator() }
+
+    public func makeNSView(context: Context) -> NSImageView {
+        let view = NSImageView()
+        view.animates = true
+        view.imageScaling = .scaleProportionallyDown
+        view.imageAlignment = .alignCenter
+        loadIfNeeded(view, coordinator: context.coordinator)
+        return view
+    }
+
+    public func updateNSView(_ view: NSImageView, context: Context) {
+        loadIfNeeded(view, coordinator: context.coordinator)
+    }
+
+    private func loadIfNeeded(_ view: NSImageView, coordinator: Coordinator) {
+        let std = url.standardizedFileURL
+        guard coordinator.loadedURL != std else { return }
+        coordinator.loadedURL = std
+        Task.detached(priority: .userInitiated) {
+            let img = NSImage(contentsOf: std)
+            await MainActor.run {
+                if coordinator.loadedURL == std {
+                    view.image = img
+                }
+            }
+        }
+    }
+}
+
+/// HTML5 WebKit video player for `.webm` (VP8/VP9/AV1) with clean teardown on dismantle.
+public struct WebVideoPreviewView: NSViewRepresentable {
+    public let url: URL
+
+    public final class Coordinator {
+        var loadedURL: URL?
+    }
+
+    public func makeCoordinator() -> Coordinator { Coordinator() }
+
+    public func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let webView = WKWebView(frame: .zero, configuration: config)
+        loadIfNeeded(webView, coordinator: context.coordinator)
+        return webView
+    }
+
+    public func updateNSView(_ webView: WKWebView, context: Context) {
+        loadIfNeeded(webView, coordinator: context.coordinator)
+    }
+
+    public static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.loadHTMLString("", baseURL: nil)
+    }
+
+    private func loadIfNeeded(_ webView: WKWebView, coordinator: Coordinator) {
+        let std = url.standardizedFileURL
+        guard coordinator.loadedURL != std else { return }
+        coordinator.loadedURL = std
+        let filename = std.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? std.lastPathComponent
+        let html = """
+        <!doctype html><html><body style="margin:0;background:#111;display:flex;align-items:center;justify-content:center;height:100vh;overflow:hidden;">
+        <video controls playsinline style="max-width:100%;max-height:100%;" src="\(filename)"></video>
+        </body></html>
+        """
+        webView.loadHTMLString(html, baseURL: std.deletingLastPathComponent())
+    }
+}

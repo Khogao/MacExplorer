@@ -241,10 +241,89 @@ public struct PreviewPaneView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-        case .media(let url, let isVideo, let fileSize):
+        case .media(let url, let isVideo, let fileSize, let meta):
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Text(isVideo ? "Video" : "Audio")
+                        .font(AppFonts.mono(10.5, weight: .semibold))
+                        .foregroundStyle(p.media)
+                    if let res = meta.resolution {
+                        Text("· \(res)")
+                            .font(AppFonts.mono(10.5))
+                            .foregroundStyle(p.textMuted)
+                    }
+                    if let dur = meta.durationSeconds {
+                        Text("· \(formatDuration(dur))")
+                            .font(AppFonts.mono(10.5))
+                            .foregroundStyle(p.textMuted)
+                    }
+                    Text("· \(formatSize(fileSize))")
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textMuted)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(p.bgCard.opacity(0.6))
+
+                if isVideo {
+                    NativeMediaPreviewView(url: url)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    VStack(spacing: 14) {
+                        Spacer(minLength: 8)
+                        if let art = meta.artwork {
+                            Image(decorative: art, scale: 1.0)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: 200, maxHeight: 200)
+                                .clipShape(RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
+                                        .stroke(p.imageOutline, lineWidth: 1)
+                                )
+                                .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
+                        } else {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
+                                    .fill(p.bgCard)
+                                    .frame(width: 140, height: 140)
+                                Image(systemName: "music.note")
+                                    .font(.system(size: 46, weight: .light))
+                                    .foregroundStyle(p.media)
+                            }
+                        }
+
+                        VStack(spacing: 3) {
+                            Text(meta.title ?? url.deletingPathExtension().lastPathComponent)
+                                .font(AppFonts.ui(15, weight: .semibold))
+                                .foregroundStyle(p.textPrimary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                            if let artist = meta.artist {
+                                let subtitle = meta.album.map { "\(artist) · \($0)" } ?? artist
+                                Text(subtitle)
+                                    .font(AppFonts.ui(12))
+                                    .foregroundStyle(p.textSecondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+
+                        NativeMediaPreviewView(url: url)
+                            .frame(height: 54)
+                            .padding(.horizontal, 16)
+
+                        Spacer(minLength: 8)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+
+        case .webVideo(let url, let fileSize, let formatLabel):
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(formatLabel)
                         .font(AppFonts.mono(10.5, weight: .semibold))
                         .foregroundStyle(p.media)
                     Text("· \(formatSize(fileSize))")
@@ -256,9 +335,23 @@ public struct PreviewPaneView: View {
                 .padding(.vertical, 6)
                 .background(p.bgCard.opacity(0.6))
 
-                NativeMediaPreviewView(url: url)
+                WebVideoPreviewView(url: url)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(isVideo ? 0 : 16)
+            }
+
+        case .animatedImage(let url, let w, let h, let fileSize):
+            VStack(spacing: 8) {
+                AnimatedImagePreviewView(url: url)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(12)
+                HStack(spacing: 8) {
+                    Text("Animated GIF · \(w) × \(h) px · \(formatSize(fileSize))")
+                        .font(AppFonts.mono(11))
+                        .foregroundStyle(p.textMuted)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
             }
 
         case .quickLookDoc(let url, let kindLabel, let fileSize):
@@ -367,7 +460,7 @@ public struct PreviewPaneView: View {
                 }
             }
 
-        case .image(_, let cgImage, let w, let h, let fileSize):
+        case .image(_, let cgImage, let w, let h, let fileSize, let exifSummary):
             VStack(spacing: 8) {
                 ScrollView([.horizontal, .vertical]) {
                     Image(decorative: cgImage, scale: 1.0)
@@ -384,9 +477,17 @@ public struct PreviewPaneView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 HStack(spacing: 10) {
-                    Text("\(w) × \(h) px · \(formatSize(fileSize))")
-                        .font(AppFonts.mono(11))
-                        .foregroundStyle(p.textMuted)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(w) × \(h) px · \(formatSize(fileSize))")
+                            .font(AppFonts.mono(11))
+                            .foregroundStyle(p.textMuted)
+                        if let exifSummary {
+                            Text(exifSummary)
+                                .font(AppFonts.mono(10))
+                                .foregroundStyle(p.textSecondary)
+                                .lineLimit(1)
+                        }
+                    }
                     Spacer()
                     HStack(spacing: 4) {
                         Button {
@@ -604,6 +705,17 @@ public struct PreviewPaneView: View {
                     .padding(.horizontal, 16)
             }
         }
+    }
+
+    private func formatDuration(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%d:%02d", m, s)
     }
 
     private func jsonColor(_ kind: JSONLeafKind, palette p: Palette) -> Color {

@@ -396,7 +396,7 @@ public struct TabState: Identifiable {
 public func classifyFile(isDir: Bool, extLower: String) -> FileKind {
     if isDir { return .directory }
     switch extLower {
-    case "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "svg", "heic", "heif", "avif", "raw", "cr2", "nef", "arw", "raf", "dng":
+    case "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "svg", "heic", "heif", "avif", "raw", "cr2", "nef", "arw", "raf", "dng", "psd":
         return .image
     case "md", "markdown", "mdx":
         return .markdown

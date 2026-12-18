@@ -203,6 +203,30 @@ import Testing
     } else {
         Issue.record("Expected .pdf payload for .pdf")
     }
+
+    let webm = tmp.appendingPathComponent("clip.webm")
+    try Data("webm".utf8).write(to: webm)
+    if case .webVideo = await engine.loadPreview(for: webm) {
+        // OK
+    } else {
+        Issue.record("Expected .webVideo payload for .webm")
+    }
+
+    let mp3 = tmp.appendingPathComponent("song.mp3")
+    try Data("mp3".utf8).write(to: mp3)
+    if case .media(_, let isVideo, _, _) = await engine.loadPreview(for: mp3) {
+        #expect(!isVideo)
+    } else {
+        Issue.record("Expected audio .media payload for .mp3")
+    }
+
+    let model3d = tmp.appendingPathComponent("house.usdz")
+    try Data("usdz".utf8).write(to: model3d)
+    if case .quickLookDoc(_, let label, _) = await engine.loadPreview(for: model3d) {
+        #expect(label.contains("USDZ"))
+    } else {
+        Issue.record("Expected .quickLookDoc payload for .usdz")
+    }
 }
 
 @Test func contentSearchFindsLinesAndSkipsSecrets() async throws {

@@ -2,6 +2,16 @@ import Foundation
 import AppKit
 import ImageIO
 import Quartz
+import AVFoundation
+
+public struct MediaMetadata: Sendable {
+    public let title: String?
+    public let artist: String?
+    public let album: String?
+    public let durationSeconds: Double?
+    public let resolution: String?
+    public let artwork: CGImage?
+}
 
 public struct DirectorySampleItem: Hashable, Sendable {
     public let name: String
@@ -29,11 +39,13 @@ public enum PreviewPayload: Sendable {
     case loading(URL)
     case web(url: URL, rawLines: [String], truncated: Bool, fileSize: UInt64, label: String)
     case pdf(url: URL, fileSize: UInt64)
-    case media(url: URL, isVideo: Bool, fileSize: UInt64)
+    case media(url: URL, isVideo: Bool, fileSize: UInt64, metadata: MediaMetadata)
+    case webVideo(url: URL, fileSize: UInt64, formatLabel: String)
+    case animatedImage(url: URL, pixelWidth: Int, pixelHeight: Int, fileSize: UInt64)
     case quickLookDoc(url: URL, kindLabel: String, fileSize: UInt64)
     case csv(url: URL, headers: [String], rows: [[String]], rawLines: [String], truncated: Bool, fileSize: UInt64)
     case jsonTree(url: URL, nodes: [JSONTreeNode], rawLines: [String], truncated: Bool, fileSize: UInt64)
-    case image(url: URL, cgImage: CGImage, pixelWidth: Int, pixelHeight: Int, fileSize: UInt64)
+    case image(url: URL, cgImage: CGImage, pixelWidth: Int, pixelHeight: Int, fileSize: UInt64, exifSummary: String?)
     case code(url: URL, language: String, lines: [String], truncated: Bool, fileSize: UInt64)
     case markdown(url: URL, raw: String, truncated: Bool, fileSize: UInt64)
     case archive(url: URL, formatLabel: String, entries: [String], totalEntries: Int, fileSize: UInt64)
@@ -85,20 +97,30 @@ public actor PreviewEngine {
             return .pdf(url: url, fileSize: fileSize)
         }
 
-        // 3. Inline Video & Audio Player (AVKit)
+        // 3. Inline Video & Audio Player (AVKit + AVURLAsset metadata & Album Artwork)
         let avVideoExts: Set<String> = ["mp4", "mov", "m4v"]
         let avAudioExts: Set<String> = ["mp3", "m4a", "wav", "aac", "aiff", "alac", "flac"]
         if avVideoExts.contains(ext) {
-            return .media(url: url, isVideo: true, fileSize: fileSize)
+            let meta = await loadMediaMetadata(url: url, isVideo: true)
+            return .media(url: url, isVideo: true, fileSize: fileSize, metadata: meta)
         }
         if avAudioExts.contains(ext) {
-            return .media(url: url, isVideo: false, fileSize: fileSize)
+            let meta = await loadMediaMetadata(url: url, isVideo: false)
+            return .media(url: url, isVideo: false, fileSize: fileSize, metadata: meta)
+        }
+        if ext == "webm" {
+            return .webVideo(url: url, fileSize: fileSize, formatLabel: "WebM Video")
         }
 
-        // 4. Office / iWork / RTF Documents via embedded native QLPreviewView
-        let qlDocExts: Set<String> = ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "key", "rtf", "odt"]
+        // 4. Office / iWork / RTF / Other Media (MKV/AVI/OGG/3D/Fonts/PSD) via embedded native QLPreviewView
+        let qlDocExts: Set<String> = [
+            "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pages", "numbers", "key", "rtf", "odt",
+            "mkv", "avi", "wmv", "flv", "ogg", "opus", "wma",
+            "usdz", "obj", "dae", "stl",
+            "ttf", "otf", "woff", "woff2", "psd"
+        ]
         if qlDocExts.contains(ext) {
-            return .quickLookDoc(url: url, kindLabel: ext.uppercased() + " Document", fileSize: fileSize)
+            return .quickLookDoc(url: url, kindLabel: ext.uppercased() + " Preview", fileSize: fileSize)
         }
 
         // 5. CSV / TSV Table Preview with source toggle
@@ -125,8 +147,14 @@ public actor PreviewEngine {
             }
         }
 
-        // 6. Image via ImageIO (instant, bounded memory)
+        // 6. Image via ImageIO (animated GIF support + EXIF camera metadata + bounded 1600px thumbnail)
         if kind == .image {
+            if ext == "gif", let src = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(src) > 1 {
+                let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+                let w = (props?[kCGImagePropertyPixelWidth] as? Int) ?? 0
+                let h = (props?[kCGImagePropertyPixelHeight] as? Int) ?? 0
+                return .animatedImage(url: url, pixelWidth: w, pixelHeight: h, fileSize: fileSize)
+            }
             if let payload = loadImageThumbnail(url: url, fileSize: fileSize) {
                 return payload
             }
@@ -198,11 +226,88 @@ public actor PreviewEngine {
         return .directory(url: url, folderCount: folderCount, fileCount: fileCount, sampleChildren: sample)
     }
 
+    private func loadMediaMetadata(url: URL, isVideo: Bool) async -> MediaMetadata {
+        let asset = AVURLAsset(url: url)
+        let durationSec: Double? = await {
+            guard let dur = try? await asset.load(.duration), dur.isNumeric, dur.seconds.isFinite, dur.seconds > 0 else {
+                return nil
+            }
+            return dur.seconds
+        }()
+
+        var resolution: String? = nil
+        if isVideo, let tracks = try? await asset.loadTracks(withMediaType: .video), let track = tracks.first {
+            if let natural = try? await track.load(.naturalSize),
+               let transform = try? await track.load(.preferredTransform) {
+                let transformed = natural.applying(transform)
+                let w = Int(abs(transformed.width).rounded())
+                let h = Int(abs(transformed.height).rounded())
+                if w > 0 && h > 0 {
+                    resolution = "\(w) × \(h)"
+                }
+            }
+        }
+
+        var title: String? = nil
+        var artist: String? = nil
+        var album: String? = nil
+        var artwork: CGImage? = nil
+
+        if let commonMeta = try? await asset.load(.commonMetadata) {
+            for item in commonMeta {
+                switch item.commonKey {
+                case .commonKeyTitle:
+                    title = try? await item.load(.stringValue)
+                case .commonKeyArtist:
+                    artist = try? await item.load(.stringValue)
+                case .commonKeyAlbumName:
+                    album = try? await item.load(.stringValue)
+                case .commonKeyArtwork:
+                    if let data = try? await item.load(.dataValue),
+                       let src = CGImageSourceCreateWithData(data as CFData, nil) {
+                        let opts: [CFString: Any] = [
+                            kCGImageSourceCreateThumbnailFromImageAlways: true,
+                            kCGImageSourceThumbnailMaxPixelSize: 480,
+                        ]
+                        artwork = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+                    }
+                default:
+                    break
+                }
+            }
+        }
+
+        return MediaMetadata(
+            title: title,
+            artist: artist,
+            album: album,
+            durationSeconds: durationSec,
+            resolution: resolution,
+            artwork: artwork
+        )
+    }
+
     private func loadImageThumbnail(url: URL, fileSize: UInt64) -> PreviewPayload? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
         let origW = (props?[kCGImagePropertyPixelWidth] as? Int) ?? 0
         let origH = (props?[kCGImagePropertyPixelHeight] as? Int) ?? 0
+
+        // Extract concise camera EXIF summary if available (e.g. "FUJIFILM X-T2 · f/2.0 · ISO 200")
+        var exifParts: [String] = []
+        if let tiff = props?[kCGImagePropertyTIFFDictionary] as? [CFString: Any],
+           let model = tiff[kCGImagePropertyTIFFModel] as? String, !model.isEmpty {
+            exifParts.append(model.trimmingCharacters(in: .whitespaces))
+        }
+        if let exif = props?[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+            if let fNum = exif[kCGImagePropertyExifFNumber] as? Double, fNum > 0 {
+                exifParts.append(String(format: "f/%.1f", fNum))
+            }
+            if let isoArr = exif[kCGImagePropertyExifISOSpeedRatings] as? [Int], let iso = isoArr.first {
+                exifParts.append("ISO \(iso)")
+            }
+        }
+        let exifSummary = exifParts.isEmpty ? nil : exifParts.joined(separator: " · ")
 
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -218,7 +323,8 @@ public actor PreviewEngine {
             cgImage: cgImage,
             pixelWidth: origW > 0 ? origW : cgImage.width,
             pixelHeight: origH > 0 ? origH : cgImage.height,
-            fileSize: fileSize
+            fileSize: fileSize,
+            exifSummary: exifSummary
         )
     }
 
