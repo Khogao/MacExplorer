@@ -152,6 +152,34 @@ public struct SidebarView: View {
                             }
                         }
                     }
+
+                    ForEach(vm.linuxPartitions) { part in
+                        Button {
+                            vm.mountLinuxPartition(part)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "externaldrive.badge.plus")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(p.code)
+                                Text(part.name)
+                                    .font(AppFonts.ui(12, weight: .medium))
+                                    .foregroundStyle(p.textPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("Linux")
+                                    .font(AppFonts.mono(9.5, weight: .semibold))
+                                    .foregroundStyle(p.code)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgCard))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Mount \(part.deviceNode) (\(part.sizeLabel)) via anylinuxfs")
+                        .accessibilityLabel("Mount Linux partition \(part.name)")
+                    }
                 }
 
                 // Network / NAS (SMB)

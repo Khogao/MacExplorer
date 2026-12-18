@@ -69,10 +69,11 @@ public final class ExplorerViewModel: ObservableObject {
 
     @Published public var toast: ToastMessage? = nil
 
-    // NTFS Read/Write Manager
+    // NTFS & External Linux Partition Manager
     @Published public var ntfsDriverStatus: NTFSDriverStatus? = nil
     @Published public var ntfsSetupModalDrive: DriveInfo? = nil
     @Published public var ntfsBusy: Bool = false
+    @Published public var linuxPartitions: [ExternalLinuxPartition] = []
 
     // AI Assistant (Apple Intelligence / Gemini / Local LLM)
     @Published public var aiConfig: AIConfig = AIConfigStore.load()
@@ -91,6 +92,7 @@ public final class ExplorerViewModel: ObservableObject {
 
     private let fsWorker = FileSystemWorker()
     private let ntfsManager = NTFSManager()
+    private let archiveEngine = ArchiveEngine()
     private let searchIndexer = SearchIndexer()
     private let contentSearch = ContentSearchEngine()
     private let previewEngine = PreviewEngine()
@@ -360,9 +362,68 @@ public final class ExplorerViewModel: ObservableObject {
         Task.detached(priority: .utility) {
             let volumes = await worker.listVolumes()
             let driverStatus = await ntfs.detectDriverStatus()
+            let linuxParts = await ntfs.listUnmountedLinuxPartitions()
             await MainActor.run { [weak self] in
                 self?.drives = volumes
                 self?.ntfsDriverStatus = driverStatus
+                self?.linuxPartitions = linuxParts
+            }
+        }
+    }
+
+    public func mountLinuxPartition(_ partition: ExternalLinuxPartition) {
+        let ntfs = ntfsManager
+        ntfsBusy = true
+        Task.detached(priority: .userInitiated) {
+            do {
+                let target = try await ntfs.mountLinuxPartition(partition)
+                await MainActor.run { [weak self] in
+                    self?.ntfsBusy = false
+                    self?.showToast("Mounted \(partition.name) via anylinuxfs")
+                    self?.refreshVolumes()
+                    self?.navigate(to: target)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.ntfsBusy = false
+                    self?.showToast(error.localizedDescription, isError: true)
+                }
+            }
+        }
+    }
+
+    public func extractArchiveHere(_ archiveURL: URL) {
+        guard let destDir = currentTab?.currentDir else { return }
+        let engine = archiveEngine
+        Task.detached(priority: .userInitiated) {
+            do {
+                let folder = try await engine.extractAll(archiveURL: archiveURL, into: destDir)
+                await MainActor.run { [weak self] in
+                    self?.showToast("Extracted to '\(folder.lastPathComponent)/'")
+                    self?.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast(error.localizedDescription, isError: true)
+                }
+            }
+        }
+    }
+
+    public func extractSingleArchiveEntry(_ entryPath: String, from archiveURL: URL) {
+        guard let destDir = currentTab?.currentDir else { return }
+        let engine = archiveEngine
+        Task.detached(priority: .userInitiated) {
+            do {
+                let outURL = try await engine.extractSingleEntry(entryPath, from: archiveURL, into: destDir)
+                await MainActor.run { [weak self] in
+                    self?.showToast("Extracted '\(outURL.lastPathComponent)'")
+                    self?.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast(error.localizedDescription, isError: true)
+                }
             }
         }
     }

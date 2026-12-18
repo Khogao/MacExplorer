@@ -36,7 +36,7 @@ public enum PreviewPayload: Sendable {
     case image(url: URL, cgImage: CGImage, pixelWidth: Int, pixelHeight: Int, fileSize: UInt64)
     case code(url: URL, language: String, lines: [String], truncated: Bool, fileSize: UInt64)
     case markdown(url: URL, raw: String, truncated: Bool, fileSize: UInt64)
-    case archive(url: URL, entries: [String], totalEntries: Int, fileSize: UInt64)
+    case archive(url: URL, formatLabel: String, entries: [String], totalEntries: Int, fileSize: UInt64)
     case directory(url: URL, folderCount: Int, fileCount: Int, sampleChildren: [DirectorySampleItem])
     case hex(url: URL, hexLines: [String], fileSize: UInt64, kindLabel: String)
     case error(url: URL, message: String)
@@ -132,10 +132,17 @@ public actor PreviewEngine {
             }
         }
 
-        // 7. ZIP archive inspection (without extracting)
-        if ext == "zip" {
-            if let payload = loadZipPreview(url: url, fileSize: fileSize) {
-                return payload
+        // 7. Archive & Disk Image inspection (.zip, .tar, .tgz, .tar.gz, .tar.bz2, .tar.xz, .iso) without extracting
+        if ArchiveEngine.isSupportedArchive(url: url) {
+            let archiveEngine = ArchiveEngine()
+            if let listing = await archiveEngine.listContents(of: url) {
+                return .archive(
+                    url: url,
+                    formatLabel: listing.formatLabel,
+                    entries: listing.entries,
+                    totalEntries: listing.totalEntries,
+                    fileSize: fileSize
+                )
             }
         }
 
@@ -213,29 +220,6 @@ public actor PreviewEngine {
             pixelHeight: origH > 0 ? origH : cgImage.height,
             fileSize: fileSize
         )
-    }
-
-    private func loadZipPreview(url: URL, fileSize: UInt64) -> PreviewPayload? {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/zipinfo")
-        proc.arguments = ["-1", url.path]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = FileHandle.nullDevice
-        do {
-            try proc.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            guard proc.terminationStatus == 0,
-                  let text = String(data: data, encoding: .utf8) else {
-                return nil
-            }
-            let allLines = text.split(separator: "\n").map(String.init)
-            let capped = Array(allLines.prefix(Self.maxZipEntries))
-            return .archive(url: url, entries: capped, totalEntries: allLines.count, fileSize: fileSize)
-        } catch {
-            return nil
-        }
     }
 
     private func readBoundedUTF8(url: URL, maxBytes: Int) -> (String, Bool)? {

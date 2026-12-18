@@ -465,16 +465,25 @@ public struct PreviewPaneView: View {
                 }
             }
 
-        case .archive(_, let entries, let total, let fileSize):
+        case .archive(let url, let formatLabel, let entries, let total, let fileSize):
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
-                    Text("ZIP Archive")
+                    Text(formatLabel)
                         .font(AppFonts.mono(10.5, weight: .semibold))
                         .foregroundStyle(p.archive)
                     Text("· \(total) entries · \(formatSize(fileSize))")
                         .font(AppFonts.mono(10.5))
                         .foregroundStyle(p.textMuted)
                     Spacer()
+                    Button {
+                        vm.extractArchiveHere(url)
+                    } label: {
+                        Label("Extract Here", systemImage: "tray.and.arrow.down")
+                            .font(AppFonts.ui(10.5, weight: .semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .accessibilityLabel("Extract entire archive into subfolder")
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -483,10 +492,32 @@ public struct PreviewPaneView: View {
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 3) {
                         ForEach(Array(entries.enumerated()), id: \.offset) { _, item in
-                            Text(item)
-                                .font(AppFonts.mono(11.5))
-                                .foregroundStyle(item.hasSuffix("/") ? p.folder : p.textPrimary)
-                                .lineLimit(1)
+                            let isFolder = item.hasSuffix("/")
+                            HStack(spacing: 6) {
+                                Image(systemName: isFolder ? "folder.fill" : "doc")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(isFolder ? p.folder : p.textMuted)
+                                    .frame(width: 14)
+                                Text(item)
+                                    .font(AppFonts.mono(11))
+                                    .foregroundStyle(isFolder ? p.folder : p.textPrimary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                                if !isFolder {
+                                    Button {
+                                        vm.extractSingleArchiveEntry(item, from: url)
+                                    } label: {
+                                        Image(systemName: "arrow.down.doc")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(p.accent)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Extract '\(URL(fileURLWithPath: item).lastPathComponent)' here")
+                                    .accessibilityLabel("Extract single file \(item)")
+                                }
+                            }
+                            .padding(.vertical, 1)
                         }
                     }
                     .padding(10)

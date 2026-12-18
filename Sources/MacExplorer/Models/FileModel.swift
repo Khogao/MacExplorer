@@ -400,7 +400,7 @@ public func classifyFile(isDir: Bool, extLower: String) -> FileKind {
         return .image
     case "md", "markdown", "mdx":
         return .markdown
-    case "zip", "7z", "rar", "tar", "gz", "tgz", "xz", "zst", "bz2", "dmg", "pkg":
+    case "zip", "7z", "rar", "tar", "gz", "tgz", "xz", "zst", "bz2", "dmg", "pkg", "iso":
         return .archive
     case "rs", "py", "js", "jsx", "ts", "tsx", "c", "h", "cpp", "hpp", "cc", "m", "mm", "cs",
          "go", "java", "kt", "swift", "rb", "php", "lua", "zig", "sh", "bash", "zsh", "fish",

@@ -260,3 +260,35 @@ import Testing
     let missing = NTFSDriverStatus(anylinuxfsPath: nil, ntfs3gPath: nil, hasFuseT: false, hasMacFUSE: false, hasHomebrew: false)
     #expect(missing.preferredBackend == .none)
 }
+
+@Test func archiveEngineZipSlipAndTarExtraction() async throws {
+    #expect(ArchiveEngine.isSafeArchiveEntryPath("docs/readme.md"))
+    #expect(!ArchiveEngine.isSafeArchiveEntryPath("../escape.txt"))
+    #expect(!ArchiveEngine.isSafeArchiveEntryPath("/etc/passwd"))
+    #expect(!ArchiveEngine.isSafeArchiveEntryPath("a/../../b.txt"))
+
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("MacExplorerArch-\(UUID().uuidString)")
+    let srcDir = tmp.appendingPathComponent("src")
+    let outDir = tmp.appendingPathComponent("out")
+    try FileManager.default.createDirectory(at: srcDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    try "hello archive".write(to: srcDir.appendingPathComponent("note.txt"), atomically: true, encoding: .utf8)
+    let archiveURL = tmp.appendingPathComponent("bundle.tar.gz")
+
+    let tar = Process()
+    tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+    tar.arguments = ["-czf", archiveURL.path, "-C", srcDir.path, "note.txt"]
+    try tar.run()
+    tar.waitUntilExit()
+    #expect(tar.terminationStatus == 0)
+
+    let engine = ArchiveEngine()
+    let listing = await engine.listContents(of: archiveURL)
+    #expect(listing?.formatLabel == "TAR.GZ Archive")
+    #expect(listing?.entries.contains("note.txt") == true)
+
+    let extracted = try await engine.extractSingleEntry("note.txt", from: archiveURL, into: outDir)
+    #expect(try String(contentsOf: extracted, encoding: .utf8) == "hello archive")
+}
