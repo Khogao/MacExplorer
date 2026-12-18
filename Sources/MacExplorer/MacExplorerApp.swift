@@ -78,6 +78,13 @@ struct MacExplorerApp: App {
                     .keyboardShortcut(".", modifiers: [.command, .shift])
                 Button("Toggle Dark / Light Theme") { vm.toggleTheme() }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
+                Divider()
+                Button("Increase Text Size") { vm.increaseUIFontSize() }
+                    .keyboardShortcut("=", modifiers: [.command, .option])
+                Button("Decrease Text Size") { vm.decreaseUIFontSize() }
+                    .keyboardShortcut("-", modifiers: [.command, .option])
+                Button("Reset Text Size") { vm.resetUIFontSize() }
+                    .keyboardShortcut("0", modifiers: [.command, .option])
             }
 
             CommandMenu("File Actions") {

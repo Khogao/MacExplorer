@@ -140,6 +140,12 @@ public enum AppFonts {
     public static let headlineSize: CGFloat = 16.5
     public static let titleSize: CGFloat = 18.5
 
+    /// Live user-adjustable UI text size offset (-2.0pt to +4.0pt, persisted in UserDefaults).
+    public static var fontSizeOffset: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: "ui.fontSizeOffset")
+        return min(max(CGFloat(saved), -2.0), 4.0)
+    }()
+
     public static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         let snapped: CGFloat
         switch size {
@@ -149,7 +155,7 @@ public enum AppFonts {
         case ..<16.25: snapped = headlineSize
         default: snapped = titleSize
         }
-        return .system(size: snapped, weight: weight, design: .default)
+        return .system(size: max(9.0, snapped + fontSizeOffset), weight: weight, design: .default)
     }
 
     public static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
@@ -159,7 +165,7 @@ public enum AppFonts {
         case ..<12.0: snapped = footnoteSize
         default: snapped = bodySize
         }
-        return .system(size: snapped, weight: weight, design: .monospaced).monospacedDigit()
+        return .system(size: max(9.0, snapped + fontSizeOffset), weight: weight, design: .monospaced).monospacedDigit()
     }
 }
 

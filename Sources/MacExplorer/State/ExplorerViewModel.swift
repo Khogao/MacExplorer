@@ -37,6 +37,7 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var tagVersion: Int = 0
 
     @Published public var themeMode: ThemeMode = .system
+    @Published public var uiFontOffset: CGFloat = AppFonts.fontSizeOffset
     @Published public var showSidebar: Bool = true
     @Published public var showPreviewPane: Bool = true
     @Published public var quickLookOpen: Bool = false
@@ -233,6 +234,33 @@ public final class ExplorerViewModel: ObservableObject {
 
     public func toggleTheme() {
         setTheme(themeMode.next)
+    }
+
+    public func increaseUIFontSize() {
+        setUIFontOffset(uiFontOffset + 1.0)
+    }
+
+    public func decreaseUIFontSize() {
+        setUIFontOffset(uiFontOffset - 1.0)
+    }
+
+    public func resetUIFontSize() {
+        setUIFontOffset(0.0)
+    }
+
+    public func setUIFontOffset(_ offset: CGFloat) {
+        let clamped = min(max((offset * 2).rounded() / 2, -2.0), 4.0)
+        AppFonts.fontSizeOffset = clamped
+        uiFontOffset = clamped
+        UserDefaults.standard.set(Double(clamped), forKey: "ui.fontSizeOffset")
+    }
+
+    public var uiFontOffsetLabel: String {
+        if uiFontOffset == 0 { return "Default" }
+        let val = uiFontOffset.truncatingRemainder(dividingBy: 1) == 0
+            ? "\(Int(uiFontOffset))"
+            : String(format: "%.1f", uiFontOffset)
+        return uiFontOffset > 0 ? "+\(val) pt" : "\(val) pt"
     }
 
     public func setTheme(_ mode: ThemeMode) {

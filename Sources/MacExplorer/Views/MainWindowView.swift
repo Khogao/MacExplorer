@@ -271,6 +271,54 @@ public struct MainWindowView: View {
                         .frame(width: 1, height: 14)
                         .padding(.horizontal, 1)
 
+                    // Dynamic UI Text Size control (A- / A+)
+                    HStack(spacing: 1) {
+                        Button {
+                            vm.decreaseUIFontSize()
+                        } label: {
+                            Text("A-")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(vm.uiFontOffset <= -2.0 ? p.textMuted.opacity(0.45) : p.textSecondary)
+                                .frame(width: 24, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(vm.uiFontOffset <= -2.0)
+                        .help("Decrease UI Text Size (\(vm.uiFontOffsetLabel)) — ⌘⌥-")
+                        .accessibilityLabel("Decrease UI Text Size")
+
+                        Button {
+                            vm.resetUIFontSize()
+                        } label: {
+                            Image(systemName: "textformat.size")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(vm.uiFontOffset != 0 ? p.accent : p.textMuted)
+                                .frame(width: 20, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Reset UI Text Size (Current: \(vm.uiFontOffsetLabel)) — ⌘⌥0")
+                        .accessibilityLabel("Reset UI Text Size")
+
+                        Button {
+                            vm.increaseUIFontSize()
+                        } label: {
+                            Text("A+")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(vm.uiFontOffset >= 4.0 ? p.textMuted.opacity(0.45) : p.textSecondary)
+                                .frame(width: 24, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(vm.uiFontOffset >= 4.0)
+                        .help("Increase UI Text Size (\(vm.uiFontOffsetLabel)) — ⌘⌥+")
+                        .accessibilityLabel("Increase UI Text Size")
+                    }
+                    .padding(.horizontal, 2)
+                    .frame(height: 24)
+                    .liquidGlassCapsule(interactive: true, tint: nil)
+                    .fixedSize()
+
                     Button {
                         vm.toggleTheme()
                     } label: {
