@@ -57,6 +57,10 @@ public final class ExplorerViewModel: ObservableObject {
         let saved = UserDefaults.standard.double(forKey: "ui.previewPaneWidth")
         return saved >= 240 ? CGFloat(saved) : 380
     }()
+    @Published public var sidebarWidth: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: "ui.sidebarWidth")
+        return saved >= 180 ? CGFloat(saved) : 220
+    }()
 
     // Everything-style global search overlay (Filename + In-File Content)
     @Published public var searchOverlayOpen: Bool = false
@@ -1165,6 +1169,17 @@ public final class ExplorerViewModel: ObservableObject {
     public func resetPreviewPaneWidth() {
         previewPaneWidth = 380
         UserDefaults.standard.set(380.0, forKey: "ui.previewPaneWidth")
+    }
+
+    public func setSidebarWidth(_ width: CGFloat, maxWidth: CGFloat = 340) {
+        let clamped = min(max(width, 180), max(220, maxWidth))
+        sidebarWidth = clamped
+        UserDefaults.standard.set(Double(clamped), forKey: "ui.sidebarWidth")
+    }
+
+    public func resetSidebarWidth() {
+        sidebarWidth = 220
+        UserDefaults.standard.set(220.0, forKey: "ui.sidebarWidth")
     }
 
     public func zoomInPreview() {

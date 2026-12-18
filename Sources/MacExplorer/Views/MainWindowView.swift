@@ -3,6 +3,7 @@ import SwiftUI
 public struct MainWindowView: View {
     @ObservedObject var vm: ExplorerViewModel
     @FocusState private var addressFieldFocused: Bool
+    @StateObject private var sidebarResize = PreviewResizeBox()
     @StateObject private var previewResize = PreviewResizeBox()
 
     public init(vm: ExplorerViewModel) {
@@ -16,32 +17,55 @@ public struct MainWindowView: View {
                 tabBar(palette: p)
                 toolbar(palette: p)
 
-                // Main 3-pane content with resizable Preview splitter
+                // Main 3-pane content with independent Sidebar & Preview splitters (0px drift on sibling panes)
                 GeometryReader { geo in
-                    let maxPreviewW = max(320, geo.size.width * 0.72)
+                    let maxSidebarW = min(340, max(200, geo.size.width * 0.30))
+                    let clampedSidebarW = vm.showSidebar ? min(max(vm.sidebarWidth, 180), maxSidebarW) : 0
+                    let reservedLeft = vm.showSidebar ? (clampedSidebarW + 8) : 0
+                    let maxPreviewW = max(280, min(geo.size.width * 0.72, geo.size.width - reservedLeft - 300))
                     let clampedPreviewW = min(max(vm.previewPaneWidth, 240), maxPreviewW)
                     HStack(spacing: 0) {
-                        HSplitView {
-                            if vm.showSidebar {
-                                SidebarView(vm: vm)
-                                    .frame(minWidth: 190, idealWidth: 215, maxWidth: 290)
-                            }
+                        if vm.showSidebar {
+                            SidebarView(vm: vm)
+                                .frame(width: clampedSidebarW)
+                                .frame(maxHeight: .infinity)
 
-                            VStack(spacing: 0) {
-                                if let roDrive = vm.activeReadOnlyNTFSDrive {
-                                    ntfsReadOnlyBanner(drive: roDrive, palette: p)
+                            paneResizeHandle(
+                                box: sidebarResize,
+                                palette: p,
+                                currentWidth: clampedSidebarW,
+                                label: "Resize Sidebar",
+                                help: "Drag to resize Sidebar (Double-click to reset)",
+                                onChange: { start, delta in
+                                    vm.setSidebarWidth(start + delta, maxWidth: maxSidebarW)
+                                },
+                                onReset: {
+                                    vm.resetSidebarWidth()
                                 }
-                                FileTableView(vm: vm)
-                            }
-                            .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+                            )
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        VStack(spacing: 0) {
+                            if let roDrive = vm.activeReadOnlyNTFSDrive {
+                                ntfsReadOnlyBanner(drive: roDrive, palette: p)
+                            }
+                            FileTableView(vm: vm)
+                        }
+                        .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
 
                         if vm.showPreviewPane {
-                            previewResizeHandle(
+                            paneResizeHandle(
+                                box: previewResize,
                                 palette: p,
                                 currentWidth: clampedPreviewW,
-                                maxWidth: maxPreviewW
+                                label: "Resize Preview Panel",
+                                help: "Drag to resize Preview Panel (Double-click to reset)",
+                                onChange: { start, delta in
+                                    vm.setPreviewPaneWidth(start - delta, maxWidth: maxPreviewW)
+                                },
+                                onReset: {
+                                    vm.resetPreviewPaneWidth()
+                                }
                             )
 
                             PreviewPaneView(vm: vm, isModal: false)
@@ -786,17 +810,25 @@ public struct MainWindowView: View {
         .accessibilityLabel(help)
     }
 
-    private func previewResizeHandle(palette p: Palette, currentWidth: CGFloat, maxWidth: CGFloat) -> some View {
+    private func paneResizeHandle(
+        box: PreviewResizeBox,
+        palette p: Palette,
+        currentWidth: CGFloat,
+        label: String,
+        help: String,
+        onChange: @escaping (CGFloat, CGFloat) -> Void,
+        onReset: @escaping () -> Void
+    ) -> some View {
         ZStack {
             Rectangle()
-                .fill(previewResize.isDragging ? p.accent : p.border)
-                .frame(width: previewResize.isDragging ? 2 : 1)
+                .fill(box.isDragging ? p.accent : p.border)
+                .frame(width: box.isDragging ? 2 : 1)
 
             Capsule()
                 .fill(
-                    previewResize.isDragging
+                    box.isDragging
                         ? p.accent
-                        : p.textMuted.opacity(previewResize.isHovering ? 0.85 : 0.32)
+                        : p.textMuted.opacity(box.isHovering ? 0.85 : 0.32)
                 )
                 .frame(width: 3, height: 28)
         }
@@ -805,34 +837,34 @@ public struct MainWindowView: View {
         .background(p.bgCanvas.opacity(0.001))
         .contentShape(Rectangle())
         .onHover { hovering in
-            previewResize.setHovering(hovering)
+            box.setHovering(hovering)
         }
         .onDisappear {
-            previewResize.resetCursor()
+            box.resetCursor()
         }
         .gesture(
             DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { value in
-                    if previewResize.dragStartWidth == nil {
-                        previewResize.dragStartWidth = currentWidth
-                        previewResize.isDragging = true
+                    if box.dragStartWidth == nil {
+                        box.dragStartWidth = currentWidth
+                        box.isDragging = true
                     }
-                    let start = previewResize.dragStartWidth ?? currentWidth
-                    vm.setPreviewPaneWidth(start - value.translation.width, maxWidth: maxWidth)
+                    let start = box.dragStartWidth ?? currentWidth
+                    onChange(start, value.translation.width)
                 }
                 .onEnded { _ in
-                    previewResize.dragStartWidth = nil
-                    previewResize.isDragging = false
-                    if !previewResize.isHovering {
-                        previewResize.resetCursor()
+                    box.dragStartWidth = nil
+                    box.isDragging = false
+                    if !box.isHovering {
+                        box.resetCursor()
                     }
                 }
         )
         .onTapGesture(count: 2) {
-            vm.resetPreviewPaneWidth()
+            onReset()
         }
-        .help("Drag to resize Preview Panel (Double-click to reset)")
-        .accessibilityLabel("Resize Preview Panel")
+        .help(help)
+        .accessibilityLabel(label)
     }
 
     private func iconToggleButton(symbol: String, active: Bool, palette p: Palette, help: String, action: @escaping () -> Void) -> some View {
