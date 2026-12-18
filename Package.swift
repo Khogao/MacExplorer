@@ -25,6 +25,7 @@ let package = Package(
                 .linkedFramework("PDFKit"),
                 .linkedFramework("AVKit"),
                 .linkedFramework("AVFoundation"),
+                .linkedFramework("Photos"),
                 .linkedFramework("UniformTypeIdentifiers"),
                 .linkedFramework("FoundationModels", .when(platforms: [.macOS])),
             ]

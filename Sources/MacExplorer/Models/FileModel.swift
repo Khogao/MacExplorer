@@ -329,6 +329,7 @@ public struct TabState: Identifiable {
     public var loadGen: UInt64 = 1
     public var error: String?
     public var activeTag: FinderTag? = nil
+    public var isPhotosLibrary: Bool = false
 
     public init(id: UInt64, initialDir: URL) {
         self.id = id
@@ -338,6 +339,9 @@ public struct TabState: Identifiable {
     }
 
     public var title: String {
+        if isPhotosLibrary {
+            return "Photos Library"
+        }
         if let activeTag {
             return "Tag: \(activeTag.label)"
         }

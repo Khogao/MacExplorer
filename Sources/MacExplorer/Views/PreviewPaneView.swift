@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import AVKit
 
 public struct PreviewPaneView: View {
     @ObservedObject var vm: ExplorerViewModel
@@ -15,6 +16,41 @@ public struct PreviewPaneView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Header
             HStack(spacing: 6) {
+                if let photo = vm.selectedPhotoAsset, vm.currentTab?.isPhotosLibrary == true {
+                    Image(systemName: photo.isVideo ? "video.fill" : "photo")
+                        .font(.system(size: 11))
+                        .foregroundStyle(p.image)
+                    Text(photo.filename)
+                        .font(AppFonts.ui(12.5, weight: .semibold))
+                        .foregroundStyle(p.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(minWidth: 50, alignment: .leading)
+                        .layoutPriority(0)
+                        .help(photo.filename)
+                        .accessibilityLabel(photo.filename)
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        vm.exportPhotoAssetWithPanel(photo)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 10.5))
+                            Text("Export")
+                                .font(AppFonts.ui(11, weight: .medium))
+                        }
+                        .foregroundStyle(p.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
+                        .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .help("Export original photo/video to folder")
+                    .accessibilityLabel("Export original photo or video")
+                } else {
                 if isModal || vm.previewTargetURL == nil {
                     Text(isModal ? "QUICK LOOK" : "PREVIEW")
                         .font(AppFonts.ui(10.5, weight: .bold))
@@ -112,6 +148,7 @@ public struct PreviewPaneView: View {
                     .help("Open with Default App")
                     .accessibilityLabel("Open with Default App")
                 }
+                }
 
                 if isModal {
                     Button {
@@ -181,6 +218,9 @@ public struct PreviewPaneView: View {
 
     @ViewBuilder
     private func previewBody(palette p: Palette) -> some View {
+        if let photo = vm.selectedPhotoAsset, vm.currentTab?.isPhotosLibrary == true {
+            photoAssetPreview(photo, palette: p)
+        } else {
         switch vm.previewPayload {
         case .none:
             VStack(spacing: 8) {
@@ -807,6 +847,59 @@ public struct PreviewPaneView: View {
                 }
             }
 
+        case .packageInfo(let url, let typeLabel, let isPhotosLibrary):
+            VStack(spacing: 14) {
+                Image(systemName: isPhotosLibrary ? "photo.on.rectangle.angled" : "shippingbox.fill")
+                    .font(.system(size: 40, weight: .light))
+                    .foregroundStyle(isPhotosLibrary ? p.image : p.accent)
+
+                VStack(spacing: 4) {
+                    Text(url.lastPathComponent)
+                        .font(AppFonts.ui(14, weight: .semibold))
+                        .foregroundStyle(p.textPrimary)
+                        .multilineTextAlignment(.center)
+                    Text(typeLabel)
+                        .font(AppFonts.mono(11))
+                        .foregroundStyle(p.textSecondary)
+                }
+
+                if isPhotosLibrary {
+                    Text("Browse your Apple Photos albums, photos, and videos directly inside MacExplorer.")
+                        .font(AppFonts.ui(12))
+                        .foregroundStyle(p.textMuted)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 280)
+
+                    HStack(spacing: 8) {
+                        Button("Open Photos Library") {
+                            vm.openPhotosLibrary()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(p.accent)
+
+                        Button("Photos.app") {
+                            MacSystemActions.openDefault(url)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        Button("Open") {
+                            MacSystemActions.openDefault(url)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(p.accent)
+
+                        Button("Show Package Contents") {
+                            vm.navigate(to: url)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
         case .hex(_, let hexLines, let fileSize, let kindLabel):
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
@@ -849,6 +942,101 @@ public struct PreviewPaneView: View {
                     .foregroundStyle(p.textSecondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 16)
+            }
+        }
+        }
+    }
+
+    @ViewBuilder
+    private func photoAssetPreview(_ photo: PhotoAssetItem, palette p: Palette) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(photo.isVideo ? "Photos Video" : "Photos Image")
+                    .font(AppFonts.mono(10.5, weight: .semibold))
+                    .foregroundStyle(p.image)
+                if !photo.resolutionLabel.isEmpty {
+                    Text("· \(photo.resolutionLabel)")
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textMuted)
+                }
+                if photo.isVideo && !photo.durationLabel.isEmpty {
+                    Text("· \(photo.durationLabel)")
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textMuted)
+                }
+                Spacer()
+                if !photo.isVideo {
+                    zoomPill(palette: p)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(p.bgCard.opacity(0.6))
+
+            if photo.isVideo, let playerItem = vm.selectedPhotoPlayerItem {
+                PhotoKitVideoPlayerView(playerItem: playerItem, assetID: photo.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let img = vm.selectedPhotoFullImage {
+                GeometryReader { geo in
+                    let availW = max(40, geo.size.width - 24)
+                    let availH = max(40, geo.size.height - 24)
+                    let imgW = max(1, img.size.width)
+                    let imgH = max(1, img.size.height)
+                    let fitScale = min(availW / imgW, availH / imgH)
+                    let targetW = imgW * fitScale * vm.previewImageZoom
+                    let targetH = imgH * fitScale * vm.previewImageZoom
+
+                    if vm.previewAutoFit {
+                        Image(nsImage: img)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: availW, maxHeight: availH)
+                            .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
+                    } else {
+                        ScrollView([.vertical, .horizontal], showsIndicators: true) {
+                            Image(nsImage: img)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: targetW, height: targetH)
+                                .frame(
+                                    minWidth: max(geo.size.width, targetW + 24),
+                                    minHeight: max(geo.size.height, targetH + 24),
+                                    alignment: .center
+                                )
+                        }
+                    }
+                }
+            } else {
+                VStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading from Photos Library…")
+                        .font(AppFonts.ui(12))
+                        .foregroundStyle(p.textMuted)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            HStack(spacing: 10) {
+                if let date = photo.creationDate {
+                    Text(formatDate(date))
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textMuted)
+                }
+                if photo.isFavorite {
+                    Label("Favorite", systemImage: "heart.fill")
+                        .font(AppFonts.ui(10.5))
+                        .foregroundStyle(p.danger)
+                }
+                Spacer()
+                if vm.selectedPhotoLoading {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(p.bgToolbar)
+            .overlay(alignment: .top) {
+                Rectangle().fill(p.border).frame(height: 1)
             }
         }
     }
@@ -1082,5 +1270,44 @@ private enum SyntaxHighlighter {
             }
         }
         return result
+    }
+}
+
+private struct PhotoKitVideoPlayerView: NSViewRepresentable {
+    let playerItem: AVPlayerItem
+    let assetID: String
+
+    final class Coordinator {
+        var currentID: String = ""
+        var player: AVPlayer?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let v = AVPlayerView()
+        v.controlsStyle = .inline
+        v.showsFullScreenToggleButton = true
+        let player = AVPlayer(playerItem: playerItem)
+        v.player = player
+        context.coordinator.player = player
+        context.coordinator.currentID = assetID
+        return v
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        if context.coordinator.currentID != assetID {
+            context.coordinator.player?.pause()
+            let player = AVPlayer(playerItem: playerItem)
+            nsView.player = player
+            context.coordinator.player = player
+            context.coordinator.currentID = assetID
+        }
+    }
+
+    static func dismantleNSView(_ nsView: AVPlayerView, coordinator: Coordinator) {
+        coordinator.player?.pause()
+        nsView.player = nil
+        coordinator.player = nil
     }
 }

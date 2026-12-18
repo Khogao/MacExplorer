@@ -48,10 +48,14 @@ public struct MainWindowView: View {
                         }
 
                         VStack(spacing: 0) {
-                            if let roDrive = vm.activeReadOnlyNTFSDrive {
-                                ntfsReadOnlyBanner(drive: roDrive, palette: p)
+                            if vm.currentTab?.isPhotosLibrary == true {
+                                PhotoLibraryView(vm: vm)
+                            } else {
+                                if let roDrive = vm.activeReadOnlyNTFSDrive {
+                                    ntfsReadOnlyBanner(drive: roDrive, palette: p)
+                                }
+                                FileTableView(vm: vm)
                             }
-                            FileTableView(vm: vm)
                         }
                         .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
 
@@ -362,7 +366,15 @@ public struct MainWindowView: View {
                 .onAppear { addressFieldFocused = true }
             } else {
                 HStack(spacing: 4) {
-                    if let tag = vm.activeTagView {
+                    if vm.currentTab?.isPhotosLibrary == true {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(p.image)
+                        Text("Photos Library  ›  \(vm.photoFilter.label)")
+                            .font(AppFonts.ui(12, weight: .semibold))
+                            .foregroundStyle(p.textPrimary)
+                        Spacer()
+                    } else if let tag = vm.activeTagView {
                         Circle().fill(tag.color).frame(width: 8, height: 8)
                         Text("Tag: \(tag.label)")
                             .font(AppFonts.ui(12, weight: .semibold))

@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import AppKit
+import AVFoundation
 
 public struct ToastMessage: Identifiable {
     public let id = UUID()
@@ -85,6 +86,18 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var searchSelectedIndex: Int = 0
     @Published public var indexMode: IndexMode = .indexing
     @Published public var indexedCount: Int = 0
+
+    // Apple Photos Library Browser (native PhotoKit)
+    @Published public var photoAuthState: PhotoLibraryAuthState = PhotoLibraryEngine.shared.currentAuthState()
+    @Published public var photoFilter: PhotoSmartFilter = .all
+    @Published public var photoAssets: [PhotoAssetItem] = []
+    @Published public var photoAlbums: [PhotoAlbumSummary] = []
+    @Published public var photoLoading: Bool = false
+    @Published public var selectedPhotoAsset: PhotoAssetItem? = nil
+    @Published public var selectedPhotoFullImage: NSImage? = nil
+    @Published public var selectedPhotoPlayerItem: AVPlayerItem? = nil
+    @Published public var selectedPhotoLoading: Bool = false
+    private var photoPreviewTask: Task<Void, Never>? = nil
 
     // Miller Columns cache
     @Published public var columnCache: [URL: [FileEntry]] = [:]
@@ -309,6 +322,8 @@ public final class ExplorerViewModel: ObservableObject {
         guard activeTabIndex < tabs.count else { return }
         let url = rawURL.standardizedFileURL
         activeTagView = nil
+        tabs[activeTabIndex].isPhotosLibrary = false
+        clearSelectedPhoto()
         editingAddress = false
         renameState = nil
         let tabID = tabs[activeTabIndex].id
@@ -319,6 +334,10 @@ public final class ExplorerViewModel: ObservableObject {
 
     public func goBack() {
         guard activeTabIndex < tabs.count else { return }
+        if tabs[activeTabIndex].isPhotosLibrary {
+            closePhotosLibrary()
+            return
+        }
         activeTagView = nil
         if let (url, gen) = tabs[activeTabIndex].goBack() {
             loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url)
@@ -877,8 +896,139 @@ public final class ExplorerViewModel: ObservableObject {
     public func activateEntry(_ entry: FileEntry) {
         if entry.isDir {
             navigate(to: entry.path)
+        } else if entry.extensionLower == "photoslibrary" || entry.extensionLower == "migratedphotolibrary" {
+            openPhotosLibrary()
         } else {
             MacSystemActions.openDefault(entry.path)
+        }
+    }
+
+    // MARK: - Apple Photos Library (PhotoKit)
+
+    public func openPhotosLibrary() {
+        guard activeTabIndex < tabs.count else { return }
+        tabs[activeTabIndex].isPhotosLibrary = true
+        tabs[activeTabIndex].activeTag = nil
+        editingAddress = false
+        renameState = nil
+        clearPreview()
+        clearSelectedPhoto()
+        photoAuthState = PhotoLibraryEngine.shared.currentAuthState()
+        if photoAuthState.isAccessible {
+            reloadPhotosLibrary()
+        } else if photoAuthState == .notDetermined {
+            requestPhotosLibraryAccess()
+        }
+    }
+
+    public func closePhotosLibrary() {
+        guard activeTabIndex < tabs.count else { return }
+        tabs[activeTabIndex].isPhotosLibrary = false
+        clearSelectedPhoto()
+        syncPreviewWithFocus()
+    }
+
+    public func requestPhotosLibraryAccess() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let state = await PhotoLibraryEngine.shared.requestAccess()
+            self.photoAuthState = state
+            if state.isAccessible {
+                self.reloadPhotosLibrary()
+            }
+        }
+    }
+
+    public func setPhotoFilter(_ filter: PhotoSmartFilter) {
+        photoFilter = filter
+        clearSelectedPhoto()
+        reloadPhotosLibrary()
+    }
+
+    public func reloadPhotosLibrary() {
+        let state = PhotoLibraryEngine.shared.currentAuthState()
+        photoAuthState = state
+        guard state.isAccessible else { return }
+        photoLoading = true
+        let filter = photoFilter
+        Task.detached(priority: .userInitiated) {
+            let albums = PhotoLibraryEngine.shared.fetchAlbums()
+            let assets = PhotoLibraryEngine.shared.fetchAssets(filter: filter)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.photoAlbums = albums
+                self.photoAssets = assets
+                self.photoLoading = false
+            }
+        }
+    }
+
+    public func selectPhotoAsset(_ asset: PhotoAssetItem) {
+        selectedPhotoAsset = asset
+        selectedPhotoFullImage = PhotoLibraryEngine.shared.cachedThumbnail(for: asset.id)
+        selectedPhotoPlayerItem = nil
+        selectedPhotoLoading = true
+        previewAutoFit = true
+        previewImageZoom = 1.0
+        showPreviewPane = true
+
+        photoPreviewTask?.cancel()
+        photoPreviewTask = Task.detached(priority: .userInitiated) {
+            if asset.isVideo {
+                let item = await PhotoLibraryEngine.shared.loadVideoPlayerItem(for: asset.id)
+                let poster = await PhotoLibraryEngine.shared.loadFullImage(for: asset.id, maxDimension: 1200)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.selectedPhotoAsset?.id == asset.id else { return }
+                    self.selectedPhotoPlayerItem = item
+                    if let poster { self.selectedPhotoFullImage = poster }
+                    self.selectedPhotoLoading = false
+                }
+            } else {
+                let full = await PhotoLibraryEngine.shared.loadFullImage(for: asset.id, maxDimension: 2200)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.selectedPhotoAsset?.id == asset.id else { return }
+                    if let full { self.selectedPhotoFullImage = full }
+                    self.selectedPhotoLoading = false
+                }
+            }
+        }
+    }
+
+    public func clearSelectedPhoto() {
+        photoPreviewTask?.cancel()
+        photoPreviewTask = nil
+        selectedPhotoAsset = nil
+        selectedPhotoFullImage = nil
+        selectedPhotoPlayerItem = nil
+        selectedPhotoLoading = false
+    }
+
+    public func exportPhotoAssetWithPanel(_ asset: PhotoAssetItem) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Export Here"
+        panel.message = "Choose destination folder for \(asset.filename)"
+        if panel.runModal() == .OK, let folder = panel.url {
+            exportPhotoAsset(asset, toFolder: folder)
+        }
+    }
+
+    public func exportPhotoAsset(_ asset: PhotoAssetItem, toFolder folderURL: URL) {
+        Task.detached(priority: .userInitiated) {
+            do {
+                let dest = try await PhotoLibraryEngine.shared.exportOriginal(assetID: asset.id, toFolder: folderURL)
+                await MainActor.run { [weak self] in
+                    self?.showToast("Exported \(dest.lastPathComponent) to \(folderURL.lastPathComponent)")
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Export failed: \(error.localizedDescription)", isError: true)
+                }
+            }
         }
     }
 

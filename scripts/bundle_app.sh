@@ -54,6 +54,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>MacExplorer needs access to your Photos Library to browse, preview, and export your photos and videos.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>

@@ -52,6 +52,7 @@ public enum PreviewPayload: Sendable {
     case markdown(url: URL, raw: String, truncated: Bool, fileSize: UInt64)
     case archive(url: URL, formatLabel: String, entries: [String], totalEntries: Int, fileSize: UInt64)
     case directory(url: URL, folderCount: Int, fileCount: Int, sampleChildren: [DirectorySampleItem])
+    case packageInfo(url: URL, typeLabel: String, isPhotosLibrary: Bool)
     case hex(url: URL, hexLines: [String], fileSize: UInt64, kindLabel: String)
     case error(url: URL, message: String)
 
@@ -85,7 +86,20 @@ public actor PreviewEngine {
         }
 
         let ext = url.pathExtension.lowercased()
-        let kind = isPackage ? FileKind.executable : classifyFile(isDir: false, extLower: ext)
+        if isPackage {
+            let isPhotos = (ext == "photoslibrary" || ext == "migratedphotolibrary")
+            let typeLabel: String
+            switch ext {
+            case "photoslibrary", "migratedphotolibrary": typeLabel = "Apple Photos Library"
+            case "app": typeLabel = "macOS Application"
+            case "framework": typeLabel = "macOS Framework"
+            case "bundle", "plugin": typeLabel = "macOS Bundle"
+            default: typeLabel = ext.isEmpty ? "macOS Package" : "\(ext.uppercased()) Package"
+            }
+            return .packageInfo(url: url, typeLabel: typeLabel, isPhotosLibrary: isPhotos)
+        }
+
+        let kind = classifyFile(isDir: false, extLower: ext)
 
         // 1. Live Rendered Web / SVG (WKWebView) with source toggle
         if ext == "html" || ext == "htm" || ext == "svg" {

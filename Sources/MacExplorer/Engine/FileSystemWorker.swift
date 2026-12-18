@@ -31,7 +31,8 @@ public actor FileSystemWorker {
             let rawIsDir = values?.isDirectory ?? false
             let isDir = rawIsDir && !isPackage
             let extLower = isDir ? "" : itemURL.pathExtension.lowercased()
-            let kind: FileKind = isPackage ? .executable : classifyFile(isDir: isDir, extLower: extLower)
+            let isPhotosLib = isPackage && (extLower == "photoslibrary" || extLower == "migratedphotolibrary")
+            let kind: FileKind = isPhotosLib ? .image : (isPackage ? .executable : classifyFile(isDir: isDir, extLower: extLower))
             let size = isDir ? 0 : UInt64(max(0, values?.fileSize ?? 0))
             let modified = values?.contentModificationDate
             let created = values?.creationDate
@@ -74,7 +75,8 @@ public actor FileSystemWorker {
             let isPackage = values?.isPackage ?? false
             let isDir = (values?.isDirectory ?? false) && !isPackage
             let extLower = isDir ? "" : itemURL.pathExtension.lowercased()
-            let kind: FileKind = isPackage ? .executable : classifyFile(isDir: isDir, extLower: extLower)
+            let isPhotosLib = isPackage && (extLower == "photoslibrary" || extLower == "migratedphotolibrary")
+            let kind: FileKind = isPhotosLib ? .image : (isPackage ? .executable : classifyFile(isDir: isDir, extLower: extLower))
             let size = isDir ? 0 : UInt64(max(0, values?.fileSize ?? 0))
             let modified = values?.contentModificationDate
             let created = values?.creationDate

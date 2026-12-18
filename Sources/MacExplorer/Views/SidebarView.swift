@@ -6,7 +6,8 @@ public struct SidebarView: View {
     public var body: some View {
         let p = vm.palette
         let currentDir = vm.currentTab?.currentDir
-        let matchedShortcut = vm.activeTagView == nil && currentDir != nil && (
+        let inPhotosLibrary = vm.currentTab?.isPhotosLibrary == true
+        let matchedShortcut = !inPhotosLibrary && vm.activeTagView == nil && currentDir != nil && (
             vm.quickAccess.contains { $0.path.standardizedFileURL == currentDir }
             || vm.pinnedFolders.contains { $0.standardizedFileURL == currentDir }
             || vm.drives.contains { $0.root == currentDir }
@@ -22,7 +23,7 @@ public struct SidebarView: View {
                             icon: item.sfSymbol,
                             iconColor: p.accent,
                             title: item.label,
-                            isActive: vm.activeTagView == nil && currentDir == item.path.standardizedFileURL,
+                            isActive: !inPhotosLibrary && vm.activeTagView == nil && currentDir == item.path.standardizedFileURL,
                             palette: p
                         ) {
                             vm.navigate(to: item.path)
@@ -31,6 +32,16 @@ public struct SidebarView: View {
                             vm.dropMove(urls: urls, into: item.path)
                             return true
                         }
+                    }
+
+                    sidebarRow(
+                        icon: "photo.on.rectangle.angled",
+                        iconColor: p.image,
+                        title: "Photos Library",
+                        isActive: inPhotosLibrary,
+                        palette: p
+                    ) {
+                        vm.openPhotosLibrary()
                     }
 
                     ForEach(vm.pinnedFolders, id: \.self) { pinnedURL in
