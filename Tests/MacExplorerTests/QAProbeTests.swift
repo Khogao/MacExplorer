@@ -191,3 +191,42 @@ func qaCutIntoSilentlyReadOnlyVolumeKeepsSource() async throws {
     #expect(try String(contentsOf: file, encoding: .utf8) == "f")
     #expect(!fm.fileExists(atPath: volume.appendingPathComponent(name).path))
 }
+
+/// Read-only: content search over a real (slow, spinning) NTFS volume must stop promptly when cancelled.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MX_QA_NTFS"] != nil))
+func qaContentSearchOnRealNTFSCancelsPromptly() async throws {
+    let root = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["MX_QA_NTFS"]))
+    let engine = ContentSearchEngine()
+    let started = Date()
+    let task = Task { await engine.search(query: "license agreement", in: root) }
+    try await Task.sleep(nanoseconds: 8_000_000_000)
+    task.cancel()
+    let (hits, _) = await task.value
+    let total = Date().timeIntervalSince(started)
+    print("QA-NTFS content search: cancelled after 8 s, returned after \(String(format: "%.1f", total)) s, hits=\(hits.count)")
+    #expect(total < 14, "cancel must stop the walk and any PDF/DOC extraction quickly")
+}
+
+/// Read-only: prints what content search finds for MX_QA_QUERY under MX_QA_DIR (real drives).
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MX_QA_DIR"] != nil))
+func qaContentSearchProbeDirectory() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let root = URL(fileURLWithPath: try #require(env["MX_QA_DIR"]))
+    let (hits, ms) = await ContentSearchEngine().search(query: env["MX_QA_QUERY"] ?? "hưng long", in: root)
+    print("QA-DIR content search:", hits.count, "hits in", ms, "ms")
+    for h in hits.prefix(8) { print("  QA-HIT", h.isNameMatch ? "NAME" : "L\(h.lineNumber)", h.relativePath, "|", h.snippet.prefix(90)) }
+    #expect(ms >= 0)
+}
+
+/// Read-only: how the app sees any mounted volume (MX_QA_MOUNT), e.g. a Linux ext4/btrfs disk via FSKit.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MX_QA_MOUNT"] != nil))
+func qaMountedVolumeAsSeenByApp() async throws {
+    let root = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["MX_QA_MOUNT"]))
+    let drives = await FileSystemWorker().listVolumes()
+    let drive = try #require(drives.first { $0.root.standardizedFileURL.path == root.standardizedFileURL.path })
+    print("QA-MOUNT", drive.name, "format=\(drive.formatName)", "ro=\(drive.isReadOnly)", "external=\(drive.isRemovable)",
+          "total=\(drive.totalBytes)", "free=\(drive.freeBytes)")
+    let entries = try await FileSystemWorker().listDirectory(at: root)
+    print("QA-MOUNT entries:", entries.count, entries.prefix(6).map(\.name))
+    #expect(drive.totalBytes > 0)
+}
