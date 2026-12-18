@@ -123,7 +123,7 @@ public struct SidebarView: View {
                                     }
                                 }
                             }
-                            .frame(maxHeight: vm.folderTreeHeight)
+                            .frame(height: vm.folderTreeHeight)
                             .onAppear {
                                 guard !activeTreeID.isEmpty else { return }
                                 DispatchQueue.main.async {
