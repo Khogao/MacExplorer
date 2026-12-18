@@ -72,8 +72,14 @@ struct MacExplorerApp: App {
                 Divider()
                 Button("Toggle Sidebar") { vm.toggleSidebar() }
                     .keyboardShortcut("s", modifiers: [.command, .option])
+                Button("Toggle Dual-Pane Split View") { vm.toggleSplitPane() }
+                    .keyboardShortcut("m", modifiers: .command)
                 Button("Toggle Preview Pane") { vm.togglePreviewPane() }
                     .keyboardShortcut("p", modifiers: .option)
+                Button("Storage Breakdown") { vm.openStorageBreakdown() }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                Button("Batch Rename Selected…") { vm.openBatchRename() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
                 Button("Toggle Hidden Files") { vm.toggleHiddenFiles() }
                     .keyboardShortcut(".", modifiers: [.command, .shift])
                 Button("Toggle Dark / Light Theme") { vm.toggleTheme() }
@@ -235,6 +241,14 @@ final class KeyboardRouter {
                 vm.ntfsSetupModalDrive = nil
                 return nil
             }
+            if vm.storageModalOpen {
+                vm.closeStorageModal()
+                return nil
+            }
+            if vm.batchRenameModalOpen {
+                vm.batchRenameModalOpen = false
+                return nil
+            }
             return event
         }
 
@@ -258,7 +272,8 @@ final class KeyboardRouter {
 
         // Block file-list shortcuts while any modal dialog is open
         if vm.aiModalOpen || vm.aiSettingsOpen || vm.newFolderModalOpen || vm.connectNASModalOpen
-            || vm.confirmPermDeletePaths != nil || vm.propertiesModal != nil || vm.ntfsSetupModalDrive != nil {
+            || vm.confirmPermDeletePaths != nil || vm.propertiesModal != nil || vm.ntfsSetupModalDrive != nil
+            || vm.storageModalOpen || vm.batchRenameModalOpen {
             return event
         }
 

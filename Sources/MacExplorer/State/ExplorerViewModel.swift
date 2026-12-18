@@ -25,6 +25,7 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var activeTabIndex: Int = 0
     @Published public var drives: [DriveInfo] = []
     @Published public var quickAccess: [QuickAccessItem] = []
+    @Published public var cloudDrives: [CloudDriveItem] = PowerToolsEngine.detectCloudFolders()
     @Published public var pinnedFolders: [URL] = []
     @Published public var networkLocations: [NetworkLocation] = []
     public var activeTagView: FinderTag? {
@@ -54,6 +55,37 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var nasAddressDraft: String = "smb://"
     @Published public var confirmPermDeletePaths: [URL]? = nil
     @Published public var propertiesModal: FileProperties? = nil
+    @Published public var propertiesSHA256: String? = nil
+    @Published public var propertiesSHA256Loading: Bool = false
+
+    // Storage Breakdown Modal (⇧⌘S)
+    @Published public var storageModalOpen: Bool = false
+    @Published public var storageScanDir: URL? = nil
+    @Published public var storageItems: [StorageEntryItem] = []
+    @Published public var storageScanning: Bool = false
+    private var storageScanTask: Task<Void, Never>? = nil
+
+    // Batch Rename Modal (⇧⌘R)
+    @Published public var batchRenameModalOpen: Bool = false
+    @Published public var batchRenameTargets: [URL] = []
+    @Published public var batchRenameMode: BatchRenameMode = .findReplace
+    @Published public var batchFindText: String = ""
+    @Published public var batchReplaceText: String = ""
+    @Published public var batchPrefixText: String = ""
+    @Published public var batchSuffixText: String = ""
+    @Published public var batchBaseName: String = ""
+    @Published public var batchStartNumber: Int = 1
+    @Published public var batchPadDigits: Int = 3
+    @Published public var batchCaseStyle: BatchRenameCaseStyle = .lower
+
+    // Dual-Pane Split View (⌘M)
+    @Published public var showSplitPane: Bool = false
+    @Published public var secondaryDir: URL = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+    @Published public var secondaryEntries: [FileEntry] = []
+    @Published public var secondaryLoading: Bool = false
+    @Published public var secondarySelectedPath: URL? = nil
+    private var secondaryHistory: [URL] = []
+    public var secondaryCanGoBack: Bool { !secondaryHistory.isEmpty }
 
     @Published public var previewPayload: PreviewPayload = .none
     @Published public var previewTargetURL: URL? = nil
@@ -1434,7 +1466,61 @@ public final class ExplorerViewModel: ObservableObject {
 
     public func pasteHere() {
         guard let dest = currentTab?.currentDir else { return }
-        pasteInto(dest)
+        if clipboard != nil {
+            pasteInto(dest)
+            return
+        }
+        // If no internal file clipboard, paste system clipboard image or text directly as a new file!
+        pasteSystemClipboardAsFile(into: dest)
+    }
+
+    public func pasteSystemClipboardAsFile(into dest: URL) {
+        let pb = NSPasteboard.general
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd HH-mm-ss"
+        let stamp = fmt.string(from: Date())
+        let fm = FileManager.default
+
+        // 1. Check for image on clipboard
+        if let img = NSImage(pasteboard: pb),
+           let tiff = img.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let pngData = rep.representation(using: .png, properties: [:]) {
+            var target = dest.appendingPathComponent("Pasted Image \(stamp).png")
+            var n = 2
+            while fm.fileExists(atPath: target.path) {
+                target = dest.appendingPathComponent("Pasted Image \(stamp) (\(n)).png")
+                n += 1
+            }
+            do {
+                try pngData.write(to: target, options: .atomic)
+                showToast("Saved clipboard image as \(target.lastPathComponent)")
+                navigate(to: dest, selectAfterLoad: target)
+            } catch {
+                showToast("Cannot save clipboard image: \(error.localizedDescription)", isError: true)
+            }
+            return
+        }
+
+        // 2. Check for plain text on clipboard
+        if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            var target = dest.appendingPathComponent("Pasted Text \(stamp).txt")
+            var n = 2
+            while fm.fileExists(atPath: target.path) {
+                target = dest.appendingPathComponent("Pasted Text \(stamp) (\(n)).txt")
+                n += 1
+            }
+            do {
+                try Data(text.utf8).write(to: target, options: .atomic)
+                showToast("Saved clipboard text as \(target.lastPathComponent)")
+                navigate(to: dest, selectAfterLoad: target)
+            } catch {
+                showToast("Cannot save clipboard text: \(error.localizedDescription)", isError: true)
+            }
+            return
+        }
+
+        showToast("Clipboard is empty")
     }
 
     public func pasteInto(_ dest: URL) {
@@ -1542,6 +1628,8 @@ public final class ExplorerViewModel: ObservableObject {
     }
 
     public func showProperties(for url: URL) {
+        propertiesSHA256 = nil
+        propertiesSHA256Loading = false
         let worker = fsWorker
         Task.detached {
             do {
@@ -1552,6 +1640,278 @@ public final class ExplorerViewModel: ObservableObject {
             } catch {
                 await MainActor.run { [weak self] in
                     self?.showToast("Cannot read properties: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    // MARK: - Power Tools (OCR, Image Convert, SHA-256, Storage Breakdown, Batch Rename, Dual-Pane)
+
+    public func computePropertiesSHA256(for url: URL) {
+        propertiesSHA256Loading = true
+        Task.detached(priority: .userInitiated) {
+            do {
+                let hash = try await PowerToolsEngine.computeSHA256(for: url)
+                await MainActor.run { [weak self] in
+                    guard let self, self.propertiesModal?.path == url else { return }
+                    self.propertiesSHA256 = hash
+                    self.propertiesSHA256Loading = false
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.propertiesSHA256Loading = false
+                    self?.showToast("SHA-256 failed: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func copyOCRTextFromImage(url: URL) {
+        let name = url.lastPathComponent
+        showToast("Running offline OCR on \(name)…")
+        Task.detached(priority: .userInitiated) {
+            do {
+                guard let img = NSImage(contentsOf: url) else {
+                    throw "Cannot decode image"
+                }
+                let text = try await PowerToolsEngine.recognizeText(in: img)
+                await MainActor.run { [weak self] in
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty {
+                        self?.showToast("No text found in \(name)")
+                    } else {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(trimmed, forType: .string)
+                        let lines = trimmed.components(separatedBy: .newlines).count
+                        self?.showToast("Copied OCR text (\(lines) line\(lines == 1 ? "" : "s")) to clipboard")
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("OCR failed: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func copyOCRTextFromPhotoAsset(_ asset: PhotoAssetItem) {
+        let assetID = asset.id
+        let name = asset.filename
+        showToast("Running offline OCR on \(name)…")
+        Task.detached(priority: .userInitiated) {
+            do {
+                guard let img = await PhotoLibraryEngine.shared.loadFullImage(for: assetID, maxDimension: 2600) else {
+                    throw "Could not load photo"
+                }
+                let text = try await PowerToolsEngine.recognizeText(in: img)
+                await MainActor.run { [weak self] in
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty {
+                        self?.showToast("No text found in \(name)")
+                    } else {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(trimmed, forType: .string)
+                        let lines = trimmed.components(separatedBy: .newlines).count
+                        self?.showToast("Copied OCR text (\(lines) line\(lines == 1 ? "" : "s")) to clipboard")
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("OCR failed: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func convertImageFile(_ url: URL, format: ImageExportFormat, stripMetadata: Bool) {
+        Task.detached(priority: .userInitiated) {
+            do {
+                let out = try await PowerToolsEngine.convertImage(
+                    sourceURL: url,
+                    format: format,
+                    stripMetadata: stripMetadata
+                )
+                await MainActor.run { [weak self] in
+                    let suffix = stripMetadata ? " (metadata stripped)" : ""
+                    self?.showToast("Saved \(out.lastPathComponent)\(suffix)")
+                    self?.reload()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Convert failed: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    public func openStorageBreakdown(for dir: URL? = nil) {
+        let target = (dir ?? currentTab?.currentDir ?? FileManager.default.homeDirectoryForCurrentUser).standardizedFileURL
+        storageScanTask?.cancel()
+        storageScanDir = target
+        storageItems = []
+        storageScanning = true
+        storageModalOpen = true
+        storageScanTask = Task.detached(priority: .userInitiated) {
+            let items = await PowerToolsEngine.scanStorage(at: target)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.storageScanDir == target else { return }
+                self.storageItems = items
+                self.storageScanning = false
+            }
+        }
+    }
+
+    public func closeStorageModal() {
+        storageScanTask?.cancel()
+        storageScanTask = nil
+        storageScanning = false
+        storageModalOpen = false
+    }
+
+    public func openBatchRename(for paths: [URL]? = nil) {
+        let list = paths ?? selectedPathsList()
+        guard list.count >= 2 else {
+            showToast("Select at least 2 items for Batch Rename")
+            return
+        }
+        batchRenameTargets = list
+        batchRenameMode = .findReplace
+        batchFindText = ""
+        batchReplaceText = ""
+        batchPrefixText = ""
+        batchSuffixText = ""
+        batchBaseName = ""
+        batchStartNumber = 1
+        batchPadDigits = 3
+        batchCaseStyle = .lower
+        batchRenameModalOpen = true
+    }
+
+    public func batchRenamePreviewRows() -> [BatchRenamePreviewRow] {
+        PowerToolsEngine.computeBatchRenamePreview(
+            targets: batchRenameTargets,
+            mode: batchRenameMode,
+            findText: batchFindText,
+            replaceText: batchReplaceText,
+            prefixText: batchPrefixText,
+            suffixText: batchSuffixText,
+            baseName: batchBaseName,
+            startNumber: batchStartNumber,
+            padDigits: batchPadDigits,
+            caseStyle: batchCaseStyle
+        )
+    }
+
+    public func applyBatchRename(rows: [BatchRenamePreviewRow]) {
+        let changes = rows.filter { $0.isChanged && !$0.hasConflict }
+        guard !changes.isEmpty else { return }
+        batchRenameModalOpen = false
+        Task.detached(priority: .userInitiated) {
+            let fm = FileManager.default
+            var undoSteps: [AIUndoStep] = []
+            var renamed = 0
+            for row in changes {
+                let dst = row.source.deletingLastPathComponent().appendingPathComponent(row.proposedName)
+                guard !fm.fileExists(atPath: dst.path) else { continue }
+                if (try? fm.moveItem(at: row.source, to: dst)) != nil {
+                    undoSteps.append(.moveBack(from: dst, to: row.source))
+                    renamed += 1
+                }
+            }
+            let count = renamed
+            let steps = undoSteps.reversed()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                if !steps.isEmpty {
+                    self.pushUndoBatch(AIUndoBatch(summary: "Batch Rename \(count) item(s)", steps: Array(steps)))
+                }
+                self.showToast("Renamed \(count) item(s) — press ⌘Z to undo")
+                self.reload()
+            }
+        }
+    }
+
+    public func toggleSplitPane() {
+        showSplitPane.toggle()
+        if showSplitPane {
+            let startDir = currentTab?.currentDir ?? FileManager.default.homeDirectoryForCurrentUser
+            loadSecondaryDirectory(startDir)
+        }
+    }
+
+    public func navigateSecondary(to url: URL) {
+        let std = url.standardizedFileURL
+        if std != secondaryDir {
+            secondaryHistory.append(secondaryDir)
+            if secondaryHistory.count > 50 { secondaryHistory.removeFirst() }
+        }
+        loadSecondaryDirectory(std)
+    }
+
+    public func secondaryGoBack() {
+        guard let prev = secondaryHistory.popLast() else { return }
+        loadSecondaryDirectory(prev)
+    }
+
+    public func secondaryGoUp() {
+        guard secondaryDir.path != "/" else { return }
+        navigateSecondary(to: secondaryDir.deletingLastPathComponent())
+    }
+
+    public func syncSecondaryToPrimary() {
+        guard let dir = currentTab?.currentDir else { return }
+        navigateSecondary(to: dir)
+    }
+
+    public func copySelectedToSecondaryPane() {
+        let sources = selectedPathsList()
+        guard !sources.isEmpty else {
+            showToast("Select file(s) in the left pane first")
+            return
+        }
+        let dest = secondaryDir
+        let worker = fsWorker
+        Task.detached(priority: .userInitiated) {
+            do {
+                let (count, _) = try await worker.paste(mode: .copy, sources: sources, destDir: dest)
+                await MainActor.run { [weak self] in
+                    self?.showToast("Copied \(count) item(s) to \(dest.lastPathComponent)")
+                    self?.loadSecondaryDirectory(dest)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Copy failed: \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+    }
+
+    private func loadSecondaryDirectory(_ dir: URL) {
+        secondaryDir = dir.standardizedFileURL
+        secondaryLoading = true
+        secondarySelectedPath = nil
+        let worker = fsWorker
+        let showHidden = currentTab?.showHidden ?? false
+        Task.detached(priority: .userInitiated) {
+            do {
+                var items = try await worker.listDirectory(at: dir)
+                if !showHidden {
+                    items = items.filter { !$0.isHidden }
+                }
+                items.sort { a, b in
+                    if a.isDir != b.isDir { return a.isDir && !b.isDir }
+                    return a.name.localizedStandardCompare(b.name) == .orderedAscending
+                }
+                let finalItems = items
+                await MainActor.run { [weak self] in
+                    guard let self, self.secondaryDir == dir.standardizedFileURL else { return }
+                    self.secondaryEntries = finalItems
+                    self.secondaryLoading = false
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.secondaryLoading = false
                 }
             }
         }

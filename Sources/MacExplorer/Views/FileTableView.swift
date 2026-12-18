@@ -650,6 +650,26 @@ public struct FileContextMenu: View {
             Button { vm.copyImageFileToClipboard(entry.path) } label: {
                 Label("Copy Image", systemImage: "photo")
             }
+            Button { vm.copyOCRTextFromImage(url: entry.path) } label: {
+                Label("Copy Text (OCR)", systemImage: "text.viewfinder")
+            }
+            Menu {
+                Button { vm.convertImageFile(entry.path, format: .png, stripMetadata: false) } label: {
+                    Label("Convert to PNG", systemImage: "photo")
+                }
+                Button { vm.convertImageFile(entry.path, format: .jpeg, stripMetadata: false) } label: {
+                    Label("Convert to JPEG", systemImage: "photo")
+                }
+                Button { vm.convertImageFile(entry.path, format: .heic, stripMetadata: false) } label: {
+                    Label("Convert to HEIC", systemImage: "photo")
+                }
+                Divider()
+                Button { vm.convertImageFile(entry.path, format: .jpeg, stripMetadata: true) } label: {
+                    Label("Save Clean Copy (Strip GPS / EXIF)", systemImage: "location.slash")
+                }
+            } label: {
+                Label("Convert Image", systemImage: "wand.and.stars")
+            }
         }
         Button { vm.copyPath(entry.path) } label: {
             Label("Copy as Path", systemImage: "link")
@@ -659,7 +679,11 @@ public struct FileContextMenu: View {
                 Label("Paste", systemImage: "doc.on.clipboard")
             }
         }
-        if !isMulti {
+        if isMulti {
+            Button { vm.openBatchRename(for: targets) } label: {
+                Label("Batch Rename \(targets.count) Items…", systemImage: "pencil.and.list.clipboard")
+            }
+        } else {
             Button { vm.startRename(for: entry.path) } label: {
                 Label("Rename", systemImage: "pencil")
             }
@@ -815,6 +839,9 @@ public struct EmptyCanvasContextMenu: View {
         }
         Button { vm.openAIModal() } label: {
             Label("AI File Assistant…", systemImage: "sparkles")
+        }
+        Button { vm.openStorageBreakdown() } label: {
+            Label("Storage Breakdown…", systemImage: "chart.pie")
         }
 
         if let dir = tab?.currentDir {

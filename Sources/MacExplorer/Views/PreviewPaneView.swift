@@ -45,6 +45,21 @@ public struct PreviewPaneView: View {
                     .help("Copy Image to Clipboard")
                     .accessibilityLabel("Copy Image to Clipboard")
 
+                    if !photo.isVideo {
+                        Button {
+                            vm.copyOCRTextFromPhotoAsset(photo)
+                        } label: {
+                            Image(systemName: "text.viewfinder")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(p.textSecondary)
+                                .frame(width: 24, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Copy Text from Photo (Offline OCR)")
+                        .accessibilityLabel("Copy Text from Photo using OCR")
+                    }
+
                     Button {
                         vm.exportPhotoAssetWithPanel(photo)
                     } label: {
@@ -726,35 +741,86 @@ public struct PreviewPaneView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
                         Text("\(w) × \(h) px · \(formatSize(fileSize))")
                             .font(AppFonts.mono(11))
                             .foregroundStyle(p.textMuted)
+                            .lineLimit(1)
                         if let exifSummary {
-                            Text(exifSummary)
+                            Text("· \(exifSummary)")
                                 .font(AppFonts.mono(10))
                                 .foregroundStyle(p.textSecondary)
                                 .lineLimit(1)
+                                .truncationMode(.tail)
                         }
+                        Spacer(minLength: 0)
                     }
-                    Spacer()
-                    Button {
-                        vm.copyImageFileToClipboard(imgURL)
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(p.textPrimary)
-                            .frame(width: 24, height: 22)
-                            .background(Capsule().fill(p.bgCard))
-                            .overlay(Capsule().stroke(p.border, lineWidth: 1))
-                            .contentShape(Rectangle())
+
+                    HStack(spacing: 6) {
+                        Button {
+                            vm.copyOCRTextFromImage(url: imgURL)
+                        } label: {
+                            Image(systemName: "text.viewfinder")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(p.textPrimary)
+                                .frame(width: 24, height: 22)
+                                .background(Capsule().fill(p.bgCard))
+                                .overlay(Capsule().stroke(p.border, lineWidth: 1))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Copy Text from Image (Offline OCR)")
+                        .accessibilityLabel("Copy Text from Image using OCR")
+
+                        Menu {
+                            Button { vm.convertImageFile(imgURL, format: .png, stripMetadata: false) } label: {
+                                Label("Convert to PNG", systemImage: "photo")
+                            }
+                            Button { vm.convertImageFile(imgURL, format: .jpeg, stripMetadata: false) } label: {
+                                Label("Convert to JPEG", systemImage: "photo")
+                            }
+                            Button { vm.convertImageFile(imgURL, format: .heic, stripMetadata: false) } label: {
+                                Label("Convert to HEIC", systemImage: "photo")
+                            }
+                            Divider()
+                            Button { vm.convertImageFile(imgURL, format: .jpeg, stripMetadata: true) } label: {
+                                Label("Save Clean Copy (Strip GPS / EXIF)", systemImage: "location.slash")
+                            }
+                        } label: {
+                            Image(systemName: "wand.and.stars")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(p.textPrimary)
+                                .frame(width: 24, height: 22)
+                                .background(Capsule().fill(p.bgCard))
+                                .overlay(Capsule().stroke(p.border, lineWidth: 1))
+                                .contentShape(Rectangle())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Convert Image Format / Strip GPS & EXIF")
+                        .accessibilityLabel("Convert Image Format or Strip Metadata")
+
+                        Button {
+                            vm.copyImageFileToClipboard(imgURL)
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(p.textPrimary)
+                                .frame(width: 24, height: 22)
+                                .background(Capsule().fill(p.bgCard))
+                                .overlay(Capsule().stroke(p.border, lineWidth: 1))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Copy Image to Clipboard")
+                        .accessibilityLabel("Copy Image to Clipboard")
+
+                        Spacer(minLength: 4)
+                        rotatePill(palette: p)
+                        zoomPill(palette: p)
                     }
-                    .buttonStyle(.plain)
-                    .help("Copy Image to Clipboard")
-                    .accessibilityLabel("Copy Image to Clipboard")
-                    rotatePill(palette: p)
-                    zoomPill(palette: p)
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)

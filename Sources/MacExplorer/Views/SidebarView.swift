@@ -11,6 +11,7 @@ public struct SidebarView: View {
             vm.quickAccess.contains { $0.path.standardizedFileURL == currentDir }
             || vm.pinnedFolders.contains { $0.standardizedFileURL == currentDir }
             || vm.drives.contains { $0.root == currentDir }
+            || vm.cloudDrives.contains { $0.path.standardizedFileURL == currentDir }
         )
 
         ScrollView(.vertical, showsIndicators: false) {
@@ -342,6 +343,12 @@ public struct SidebarView: View {
                                     Label("Paste into \(drive.name)", systemImage: "doc.on.clipboard")
                                 }
                             }
+                            if drive.isNTFS && drive.isReadOnly {
+                                Divider()
+                                Button { vm.requestEnableNTFSReadWrite(for: drive) } label: {
+                                    Label("Enable NTFS Read-Write…", systemImage: "lock.open")
+                                }
+                            }
                             if drive.root.path != "/" {
                                 Divider()
                                 Button { vm.ejectDrive(drive) } label: {
@@ -351,21 +358,6 @@ public struct SidebarView: View {
                             Divider()
                             Button { vm.showProperties(for: drive.root) } label: {
                                 Label("Get Info / Properties", systemImage: "info.circle")
-                            }
-                        }
-                        .contextMenu {
-                            Button("Open in New Tab") { vm.openNewTab(dir: drive.root) }
-                            if drive.isNTFS && drive.isReadOnly {
-                                Divider()
-                                Button("Enable NTFS Read-Write…") {
-                                    vm.requestEnableNTFSReadWrite(for: drive)
-                                }
-                            }
-                            if drive.root.path != "/" {
-                                Divider()
-                                Button("Safe Eject \(drive.name)") {
-                                    vm.ejectDrive(drive)
-                                }
                             }
                         }
                     }
@@ -396,6 +388,31 @@ public struct SidebarView: View {
                         .buttonStyle(.plain)
                         .help("Mount \(part.deviceNode) (\(part.sizeLabel)) via anylinuxfs")
                         .accessibilityLabel("Mount Linux partition \(part.name)")
+                    }
+                }
+
+                // Auto-detected Cloud Storage (iCloud Drive, Google Drive, OneDrive, Dropbox)
+                if !vm.cloudDrives.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        sectionHeader("CLOUD", palette: p)
+                        ForEach(vm.cloudDrives) { cloud in
+                            sidebarRow(
+                                icon: cloud.sfSymbol,
+                                iconColor: p.accent,
+                                title: cloud.label,
+                                isActive: !inPhotosLibrary && vm.activeTagView == nil && currentDir == cloud.path.standardizedFileURL,
+                                palette: p
+                            ) {
+                                vm.navigate(to: cloud.path)
+                            }
+                            .dropDestination(for: URL.self) { urls, _ in
+                                vm.dropMove(urls: urls, into: cloud.path)
+                                return true
+                            }
+                            .contextMenu {
+                                favoriteContextMenu(url: cloud.path, label: cloud.label, isPinnedItem: false)
+                            }
+                        }
                     }
                 }
 

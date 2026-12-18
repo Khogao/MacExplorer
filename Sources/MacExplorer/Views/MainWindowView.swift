@@ -47,14 +47,25 @@ public struct MainWindowView: View {
                             )
                         }
 
-                        VStack(spacing: 0) {
-                            if vm.currentTab?.isPhotosLibrary == true {
-                                PhotoLibraryView(vm: vm)
-                            } else {
-                                if let roDrive = vm.activeReadOnlyNTFSDrive {
-                                    ntfsReadOnlyBanner(drive: roDrive, palette: p)
+                        HStack(spacing: 0) {
+                            VStack(spacing: 0) {
+                                if vm.currentTab?.isPhotosLibrary == true {
+                                    PhotoLibraryView(vm: vm)
+                                } else {
+                                    if let roDrive = vm.activeReadOnlyNTFSDrive {
+                                        ntfsReadOnlyBanner(drive: roDrive, palette: p)
+                                    }
+                                    FileTableView(vm: vm)
                                 }
-                                FileTableView(vm: vm)
+                            }
+                            .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
+
+                            if vm.showSplitPane {
+                                Rectangle()
+                                    .fill(p.border)
+                                    .frame(width: 1)
+                                DualPaneSecondaryView(vm: vm)
+                                    .frame(minWidth: 220, maxWidth: .infinity, maxHeight: .infinity)
                             }
                         }
                         .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
@@ -130,6 +141,14 @@ public struct MainWindowView: View {
 
             if let ntfsDrive = vm.ntfsSetupModalDrive {
                 ntfsSetupModal(drive: ntfsDrive, palette: p)
+            }
+
+            if vm.storageModalOpen {
+                StorageBreakdownModalView(vm: vm)
+            }
+
+            if vm.batchRenameModalOpen {
+                BatchRenameModalView(vm: vm)
             }
 
             // Toast notification
@@ -258,12 +277,30 @@ public struct MainWindowView: View {
                     }
 
                     iconToggleButton(
+                        symbol: "rectangle.split.2x1",
+                        active: vm.showSplitPane,
+                        palette: p,
+                        help: "Toggle Dual-Pane Split View (⌘M)"
+                    ) {
+                        vm.toggleSplitPane()
+                    }
+
+                    iconToggleButton(
                         symbol: "sidebar.right",
                         active: vm.showPreviewPane,
                         palette: p,
                         help: "Toggle Preview Pane (⌥P)"
                     ) {
                         vm.togglePreviewPane()
+                    }
+
+                    iconToggleButton(
+                        symbol: "chart.pie",
+                        active: vm.storageModalOpen,
+                        palette: p,
+                        help: "Storage Breakdown (⇧⌘S)"
+                    ) {
+                        vm.openStorageBreakdown()
                     }
 
                     Rectangle()
@@ -326,7 +363,7 @@ public struct MainWindowView: View {
                             Image(systemName: vm.themeMode.sfSymbol)
                                 .font(.system(size: 11.5, weight: .medium))
                             Text(vm.themeMode.shortLabel)
-                                .font(AppFonts.ui(11, weight: .medium))
+                                .font(.system(size: 11, weight: .medium))
                         }
                         .foregroundStyle(p.textSecondary)
                         .padding(.horizontal, 8)
@@ -848,6 +885,44 @@ public struct MainWindowView: View {
                 propRow("Modified", formatDate(props.modified), palette: p)
                 propRow("Created", formatDate(props.created), palette: p)
                 propRow("Permissions", "0\(props.permissionsOctal)", palette: p)
+                if !props.isDir {
+                    HStack(alignment: .top, spacing: 10) {
+                        Text("SHA-256")
+                            .font(AppFonts.ui(12, weight: .semibold))
+                            .foregroundStyle(p.textMuted)
+                            .lineLimit(1)
+                            .frame(width: 108, alignment: .trailing)
+                        if let hash = vm.propertiesSHA256 {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(hash)
+                                    .font(AppFonts.mono(10.5))
+                                    .foregroundStyle(p.textPrimary)
+                                    .textSelection(.enabled)
+                                Button("Copy SHA-256") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(hash, forType: .string)
+                                    vm.showToast("Copied SHA-256 checksum")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        } else if vm.propertiesSHA256Loading {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.mini)
+                                Text("Computing…")
+                                    .font(AppFonts.ui(11.5))
+                                    .foregroundStyle(p.textMuted)
+                            }
+                        } else {
+                            Button("Compute SHA-256") {
+                                vm.computePropertiesSHA256(for: props.path)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        Spacer()
+                    }
+                }
                 HStack {
                     Spacer()
                     Button("Copy Path") { vm.copyPath(props.path) }
@@ -857,7 +932,7 @@ public struct MainWindowView: View {
                 }
                 .padding(.top, 4)
             }
-            .frame(width: 440)
+            .frame(minWidth: 460, maxWidth: 520)
         }
     }
 
@@ -866,7 +941,8 @@ public struct MainWindowView: View {
             Text(label)
                 .font(AppFonts.ui(12, weight: .semibold))
                 .foregroundStyle(p.textMuted)
-                .frame(width: 84, alignment: .trailing)
+                .lineLimit(1)
+                .frame(width: 108, alignment: .trailing)
             Text(value)
                 .font(AppFonts.mono(11.5))
                 .foregroundStyle(p.textPrimary)
