@@ -3,7 +3,7 @@ use jwalk::WalkDir;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,134 +21,414 @@ pub struct DirSearchHit {
 pub struct ContentSearchHit {
     pub path: String,
     pub file_name: String,
+    /// 1-based line (text) or paragraph/row (Office) number; `0` means the file *name* matched.
     pub line_number: usize,
     pub snippet: String,
 }
 
-const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024; // 4 MB cap for text search
+/// Result of [`fast_content_search`]: hits plus files the core cannot read itself
+/// (`.pdf`, legacy `.doc`) so the host can extract them without walking the tree again.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ContentSearchResult {
+    pub hits: Vec<ContentSearchHit>,
+    pub host_extract_paths: Vec<String>,
+}
 
-fn is_secret_or_binary_name(name_lower: &str) -> bool {
-    if name_lower == ".env"
+const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024; // plain-text files
+const MAX_OFFICE_FILE_BYTES: u64 = 64 * 1024 * 1024; // .docx/.xlsx/.pptx on disk (images inflate size)
+const MAX_HOST_EXTRACT_FILE_BYTES: u64 = 64 * 1024 * 1024; // .pdf/.doc handed to the host
+const MAX_ZIP_ENTRIES: usize = 20_000;
+const MAX_OFFICE_PARTS: usize = 1_000; // sheets / slides read per file
+const MAX_XML_PART_BYTES: u64 = 8 * 1024 * 1024; // decompressed bytes read per XML part (zip-bomb guard)
+const MAX_OFFICE_XML_TOTAL: u64 = 16 * 1024 * 1024; // decompressed bytes read per Office file
+const MAX_HOST_EXTRACT_PATHS: usize = 2_000;
+const MAX_HITS_PER_FILE: usize = 3;
+const SNIPPET_CHARS: usize = 180;
+
+fn is_secret_name(name_lower: &str) -> bool {
+    name_lower == ".env"
         || name_lower.starts_with(".env.")
         || name_lower.ends_with(".pem")
         || name_lower.ends_with(".key")
         || name_lower.ends_with(".p12")
         || name_lower == "id_rsa"
         || name_lower == "id_ed25519"
-    {
-        return true;
-    }
-    let skip_exts = [
-        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".ico", ".icns",
-        ".mp4", ".mov", ".mkv", ".avi", ".mp3", ".m4a", ".flac", ".wav",
-        ".zip", ".tar", ".gz", ".xz", ".7z", ".rar", ".dmg", ".iso", ".pkg",
-        ".o", ".a", ".dylib", ".so", ".dll", ".exe", ".wasm", ".pdf",
-        ".docx", ".xlsx", ".pptx", ".sqlite", ".db",
-    ];
-    skip_exts.iter().any(|ext| name_lower.ends_with(ext))
 }
 
-/// Parallel ripgrep-style in-file content search (uses `ignore::WalkBuilder` multi-threading).
+fn is_binary_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "ico" | "icns" | "mp4" | "mov" | "mkv" | "avi"
+            | "mp3" | "m4a" | "flac" | "wav" | "zip" | "tar" | "gz" | "xz" | "7z" | "rar" | "dmg" | "iso"
+            | "pkg" | "o" | "a" | "dylib" | "so" | "dll" | "exe" | "wasm" | "sqlite" | "db" | "xls" | "ppt"
+    )
+}
+
+/// Canonical form used on both sides of every comparison: NFC, Unicode lowercase,
+/// whitespace runs collapsed to one space. Makes "HƯNG  LONG" (NFD) equal "hưng long" (NFC).
+pub fn normalize_for_match(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut pending_space = false;
+    for ch in s.nfc() {
+        if ch.is_whitespace() {
+            pending_space = !out.is_empty();
+            continue;
+        }
+        if pending_space {
+            out.push(' ');
+            pending_space = false;
+        }
+        out.extend(ch.to_lowercase());
+    }
+    out
+}
+
+/// Snippet of `line` around the first match (by char position in its normalized form).
+fn snippet_around(line: &str, norm_line: &str, needle: &str) -> String {
+    let display: String = {
+        let mut d = String::with_capacity(line.len());
+        let mut pending_space = false;
+        for ch in line.nfc() {
+            if ch.is_whitespace() {
+                pending_space = !d.is_empty();
+                continue;
+            }
+            if pending_space {
+                d.push(' ');
+                pending_space = false;
+            }
+            d.push(ch);
+        }
+        d
+    };
+    let start_char = norm_line
+        .find(needle)
+        .map(|b| norm_line[..b].chars().count())
+        .unwrap_or(0);
+    let total = display.chars().count();
+    let begin = start_char.saturating_sub(SNIPPET_CHARS / 3).min(total);
+    let mut out: String = display.chars().skip(begin).take(SNIPPET_CHARS).collect();
+    if begin > 0 {
+        out.insert(0, '…');
+    }
+    if begin + SNIPPET_CHARS < total {
+        out.push('…');
+    }
+    out
+}
+
+/// Pulls visible text out of WordprocessingML / SpreadsheetML / PresentationML.
+/// Only `<t>` element bodies are kept (`w:t`, `a:t`, `t`), so words Word splits across runs
+/// ("Hư" + "ng") stay whole; paragraphs, shared strings and rows end a line.
+fn office_xml_text(xml: &str, out: &mut String) {
+    let bytes = xml.as_bytes();
+    let mut i = 0usize;
+    let mut in_text = false;
+    let mut text_start = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if in_text {
+            decode_xml_entities(&xml[text_start..i], out);
+        }
+        let Some(rel_end) = xml[i..].find('>') else { break };
+        let tag = &xml[i + 1..i + rel_end];
+        i += rel_end + 1;
+        let closing = tag.starts_with('/');
+        let self_closing = tag.ends_with('/');
+        let name = tag
+            .trim_start_matches('/')
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or("");
+        let local = name.rsplit(':').next().unwrap_or(name);
+        match local {
+            "t" if !closing && !self_closing => in_text = true,
+            "t" if closing => in_text = false,
+            "p" | "si" | "row" | "br" | "cr" if closing || self_closing => {
+                if !out.ends_with('\n') && !out.is_empty() {
+                    out.push('\n');
+                }
+            }
+            "tab" | "c" | "tc" if closing || self_closing => out.push(' '),
+            _ => {}
+        }
+        text_start = i;
+    }
+    if !out.ends_with('\n') && !out.is_empty() {
+        out.push('\n');
+    }
+}
+
+fn decode_xml_entities(s: &str, out: &mut String) {
+    let mut rest = s;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp..];
+        let Some(semi) = rest.find(';').filter(|&p| p <= 10) else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let ent = &rest[1..semi];
+        let decoded = match ent {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ if ent.starts_with("#x") || ent.starts_with("#X") => {
+                u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32)
+            }
+            _ if ent.starts_with('#') => ent[1..].parse::<u32>().ok().and_then(char::from_u32),
+            _ => None,
+        };
+        match decoded {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[semi + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+}
+
+/// Trailing number of an OOXML part name (`sheet12.xml` → 12) so parts read in document order.
+fn part_number(name: &str) -> u32 {
+    let stem = name.trim_end_matches(".xml");
+    let digits: String = stem.chars().rev().take_while(|c| c.is_ascii_digit()).collect();
+    digits.chars().rev().collect::<String>().parse().unwrap_or(u32::MAX)
+}
+
+/// Text of a `.docx` / `.xlsx` / `.pptx`, bounded against zip bombs and cancellable between parts.
+pub fn extract_office_text(path: &Path, ext: &str, cancel: &Option<Arc<AtomicBool>>) -> Option<String> {
+    let f = File::open(path).ok()?;
+    if f.metadata().ok()?.len() > MAX_OFFICE_FILE_BYTES {
+        return None;
+    }
+    let mut archive = zip::ZipArchive::new(f).ok()?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return None;
+    }
+    let mut parts: Vec<String> = match ext {
+        "docx" => vec!["word/document.xml".to_string()],
+        "xlsx" => {
+            let mut v = vec!["xl/sharedStrings.xml".to_string()];
+            let mut sheets: Vec<String> = archive
+                .file_names()
+                .filter(|n| n.starts_with("xl/worksheets/sheet") && n.ends_with(".xml"))
+                .map(str::to_string)
+                .collect();
+            sheets.sort_by_key(|n| part_number(n));
+            v.extend(sheets);
+            v
+        }
+        "pptx" => {
+            let mut slides: Vec<String> = archive
+                .file_names()
+                .filter(|n| n.starts_with("ppt/slides/slide") && n.ends_with(".xml"))
+                .map(str::to_string)
+                .collect();
+            slides.sort_by_key(|n| part_number(n));
+            slides
+        }
+        _ => return None,
+    };
+    parts.truncate(MAX_OFFICE_PARTS);
+
+    let mut budget = MAX_OFFICE_XML_TOTAL;
+    let mut text = String::new();
+    let mut buf = Vec::new();
+    for part in parts {
+        if budget == 0 || cancel.as_deref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+            break;
+        }
+        let Ok(entry) = archive.by_name(&part) else { continue };
+        buf.clear();
+        // `take` bounds what is decompressed regardless of the size the entry claims.
+        let limit = MAX_XML_PART_BYTES.min(budget);
+        if entry.take(limit).read_to_end(&mut buf).is_err() {
+            continue;
+        }
+        budget -= buf.len() as u64;
+        office_xml_text(&String::from_utf8_lossy(&buf), &mut text);
+    }
+    if text.trim().is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+/// Adds up to `MAX_HITS_PER_FILE` hits for lines of `text` that contain `needle` (already normalized).
+fn collect_line_hits(text: &str, needle: &str, path: &str, file_name: &str, out: &mut Vec<ContentSearchHit>) {
+    let mut found = 0usize;
+    for (idx, line) in text.lines().enumerate() {
+        if found >= MAX_HITS_PER_FILE {
+            break;
+        }
+        let norm = normalize_for_match(line);
+        if norm.contains(needle) {
+            out.push(ContentSearchHit {
+                path: path.to_string(),
+                file_name: file_name.to_string(),
+                line_number: idx + 1,
+                snippet: snippet_around(line, &norm, needle),
+            });
+            found += 1;
+        }
+    }
+}
+
+fn read_text_hits(path: &Path, needle: &str, path_str: &str, file_name: &str, out: &mut Vec<ContentSearchHit>) {
+    let Ok(f) = File::open(path) else { return };
+    let mut reader = BufReader::with_capacity(32 * 1024, f);
+    let mut line_buf = String::new();
+    let mut line_num = 0usize;
+    let mut found = 0usize;
+    while line_num < 50_000 && found < MAX_HITS_PER_FILE {
+        line_buf.clear();
+        match reader.read_line(&mut line_buf) {
+            Ok(0) | Err(_) => break, // EOF or non-UTF-8 (binary) file
+            Ok(_) => {
+                line_num += 1;
+                if line_buf.as_bytes().contains(&0) {
+                    break; // binary file guard
+                }
+                let norm = normalize_for_match(&line_buf);
+                if norm.contains(needle) {
+                    out.push(ContentSearchHit {
+                        path: path_str.to_string(),
+                        file_name: file_name.to_string(),
+                        line_number: line_num,
+                        snippet: snippet_around(&line_buf, &norm, needle),
+                    });
+                    found += 1;
+                }
+            }
+        }
+    }
+}
+
+/// Parallel content search (`ignore::WalkBuilder`): file names, plain-text files and
+/// `.docx`/`.xlsx`/`.pptx` text must contain the whole phrase `query`
+/// (case-, accent-form- and whitespace-insensitive). `.pdf`/`.doc` paths are returned
+/// in `host_extract_paths` for the host to read. Name matches come first in `hits`.
 pub fn fast_content_search(
     root: &Path,
     query: &str,
     max_hits: usize,
     cancel: Option<Arc<AtomicBool>>,
-) -> Vec<ContentSearchHit> {
-    if cancel.as_deref().is_some_and(|c| c.load(Ordering::Relaxed)) {
-        return Vec::new();
+) -> ContentSearchResult {
+    let is_cancelled = |c: &Option<Arc<AtomicBool>>| c.as_deref().is_some_and(|f| f.load(Ordering::Relaxed));
+    if is_cancelled(&cancel) {
+        return ContentSearchResult::default();
     }
-    let q_lower = query.trim().to_lowercase();
-    if q_lower.is_empty() {
-        return Vec::new();
+    let needle = normalize_for_match(query);
+    if needle.is_empty() {
+        return ContentSearchResult::default();
     }
     let cap = max_hits.clamp(1, 500);
-    let hits: Arc<Mutex<Vec<ContentSearchHit>>> = Arc::new(Mutex::new(Vec::with_capacity(cap.min(64))));
+    let shared: Arc<Mutex<ContentSearchResult>> = Arc::new(Mutex::new(ContentSearchResult::default()));
 
     let walker = WalkBuilder::new(root)
         .hidden(true)
         .git_ignore(true)
         .git_global(false)
         .git_exclude(false)
-        .max_filesize(Some(MAX_FILE_BYTES))
         .threads(num_threads())
         .build_parallel();
 
     walker.run(|| {
-        let q = q_lower.clone();
-        let hits = Arc::clone(&hits);
+        let needle = needle.clone();
+        let shared = Arc::clone(&shared);
         let cancel = cancel.clone();
         Box::new(move |entry_res| {
-            if cancel.as_deref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+            if is_cancelled(&cancel) {
                 return ignore::WalkState::Quit;
             }
-            if let Ok(guard) = hits.lock() {
-                if guard.len() >= cap {
-                    return ignore::WalkState::Quit;
-                }
+            if shared.lock().map(|g| g.hits.len() >= cap).unwrap_or(true) {
+                return ignore::WalkState::Quit;
             }
-            let entry = match entry_res {
-                Ok(e) => e,
-                Err(_) => return ignore::WalkState::Continue,
-            };
-            if !entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
+            let Ok(entry) = entry_res else { return ignore::WalkState::Continue };
+            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
                 return ignore::WalkState::Continue;
             }
             let path = entry.path();
-            let file_name = match path.file_name().and_then(|n| n.to_str()) {
-                Some(n) => n.to_string(),
-                None => return ignore::WalkState::Continue,
+            let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+                return ignore::WalkState::Continue;
             };
-            if is_secret_or_binary_name(&file_name.to_lowercase()) {
+            let name_norm = normalize_for_match(file_name);
+            if is_secret_name(&name_norm) {
                 return ignore::WalkState::Continue;
             }
+            let path_str = path.to_string_lossy().to_string();
+            let ext = path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).unwrap_or_default();
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
 
-            let f = match File::open(path) {
-                Ok(f) => f,
-                Err(_) => return ignore::WalkState::Continue,
-            };
-            let mut reader = BufReader::with_capacity(32 * 1024, f);
-            let mut line_buf = String::new();
-            let mut line_num = 0usize;
-            let mut file_hits = 0usize;
-
-            while line_num < 50_000 && file_hits < 3 {
-                line_buf.clear();
-                match reader.read_line(&mut line_buf) {
-                    Ok(0) => break,
-                    Ok(_) => {
-                        line_num += 1;
-                        if line_buf.as_bytes().contains(&0) {
-                            break; // binary file guard
-                        }
-                        if line_buf.to_lowercase().contains(&q) {
-                            let trimmed = line_buf.trim();
-                            let snippet: String = trimmed.chars().take(180).collect();
-                            if let Ok(mut guard) = hits.lock() {
-                                if guard.len() >= cap {
-                                    return ignore::WalkState::Quit;
-                                }
-                                guard.push(ContentSearchHit {
-                                    path: path.to_string_lossy().to_string(),
-                                    file_name: file_name.clone(),
-                                    line_number: line_num,
-                                    snippet,
-                                });
+            let mut local: Vec<ContentSearchHit> = Vec::new();
+            if name_norm.contains(&needle) {
+                local.push(ContentSearchHit {
+                    path: path_str.clone(),
+                    file_name: file_name.to_string(),
+                    line_number: 0,
+                    snippet: String::new(),
+                });
+            }
+            match ext.as_str() {
+                "docx" | "xlsx" | "pptx" => {
+                    if let Some(text) = extract_office_text(path, &ext, &cancel) {
+                        collect_line_hits(&text, &needle, &path_str, file_name, &mut local);
+                    }
+                }
+                "pdf" | "doc" => {
+                    if size > 0 && size <= MAX_HOST_EXTRACT_FILE_BYTES {
+                        if let Ok(mut g) = shared.lock() {
+                            if g.host_extract_paths.len() < MAX_HOST_EXTRACT_PATHS {
+                                g.host_extract_paths.push(path_str.clone());
                             }
-                            file_hits += 1;
                         }
                     }
-                    Err(_) => break, // non-UTF8 binary file
+                }
+                e if is_binary_ext(e) => {}
+                _ => {
+                    if size <= MAX_FILE_BYTES {
+                        read_text_hits(path, &needle, &path_str, file_name, &mut local);
+                    }
+                }
+            }
+            if !local.is_empty() {
+                if let Ok(mut g) = shared.lock() {
+                    let room = cap.saturating_sub(g.hits.len());
+                    g.hits.extend(local.into_iter().take(room));
+                    if g.hits.len() >= cap {
+                        return ignore::WalkState::Quit;
+                    }
                 }
             }
             ignore::WalkState::Continue
         })
     });
 
-    match Arc::try_unwrap(hits) {
+    let mut result = match Arc::try_unwrap(shared) {
         Ok(m) => m.into_inner().unwrap_or_default(),
         Err(arc) => arc.lock().map(|g| g.clone()).unwrap_or_default(),
+    };
+    if is_cancelled(&cancel) {
+        return ContentSearchResult::default();
     }
+    // Parallel walk order is arbitrary: name matches first, then by path and line.
+    result
+        .hits
+        .sort_by(|a, b| (a.line_number != 0, &a.path, a.line_number).cmp(&(b.line_number != 0, &b.path, b.line_number)));
+    result.host_extract_paths.sort();
+    result
 }
 
 fn num_threads() -> usize {
@@ -324,4 +604,108 @@ pub fn fast_dir_search(
 
     matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     matches.into_iter().take(cap).map(|(_, _, h)| h).collect()
+}
+
+#[cfg(test)]
+mod office_tests {
+    use super::*;
+    use std::io::Write;
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("explorer_core_office_{tag}_{ts}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_zip(path: &Path, parts: &[(&str, &str)]) {
+        let mut zw = zip::ZipWriter::new(File::create(path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (name, body) in parts {
+            zw.start_file(*name, opts).unwrap();
+            zw.write_all(body.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+
+    const NFD_HUNG_LONG: &str = "Hu\u{31b}ng Long"; // "Hưng Long" with a combining horn (macOS NFD)
+
+    #[test]
+    fn normalize_folds_case_accent_form_and_spaces() {
+        assert_eq!(normalize_for_match("  HƯNG   LONG "), "hưng long");
+        assert_eq!(normalize_for_match(NFD_HUNG_LONG), "hưng long");
+        let mut out = String::new();
+        decode_xml_entities("Hưng &amp; Long &#272;&#x1EA1;i", &mut out);
+        assert_eq!(out, "Hưng & Long Đại");
+    }
+
+    #[test]
+    fn finds_phrase_in_docx_xlsx_pptx_names_and_defers_pdf_doc() {
+        let dir = temp_dir("formats");
+        // Word splits "Hưng" across two runs; text is NFD; entity inside the paragraph.
+        let docx_xml = format!(
+            "<?xml version=\"1.0\"?><w:document><w:body><w:p><w:r><w:t>Hợp đồng</w:t></w:r></w:p>\
+             <w:p><w:r><w:t xml:space=\"preserve\">Công ty TNHH Hư</w:t></w:r><w:r><w:t>ng Long &amp; Cộng sự</w:t></w:r></w:p>\
+             <w:p><w:r><w:t>Đối tác: {NFD_HUNG_LONG}</w:t></w:r></w:p></w:body></w:document>"
+        );
+        write_zip(&dir.join("hop dong.docx"), &[("word/document.xml", &docx_xml)]);
+        write_zip(
+            &dir.join("bang gia.xlsx"),
+            &[
+                ("xl/sharedStrings.xml", "<sst><si><t>Khách hàng</t></si><si><t>Công ty Hưng Long</t></si></sst>"),
+                ("xl/worksheets/sheet2.xml", "<worksheet><sheetData><row><c t=\"inlineStr\"><is><t>BÁO GIÁ HƯNG LONG</t></is></c></row></sheetData></worksheet>"),
+            ],
+        );
+        let slide = format!("<p:sld><a:p><a:r><a:t>Giới thiệu {NFD_HUNG_LONG}</a:t></a:r></a:p></p:sld>");
+        write_zip(&dir.join("gioi thieu.pptx"), &[("ppt/slides/slide1.xml", "<p:sld/>"), ("ppt/slides/slide2.xml", &slide)]);
+        // Both words present but not adjacent: phrase-only search must not match.
+        write_zip(
+            &dir.join("khong lien.docx"),
+            &[("word/document.xml", "<w:document><w:p><w:r><w:t>Hưng Thịnh và Long An</w:t></w:r></w:p></w:document>")],
+        );
+        std::fs::write(dir.join("Ảnh Hưng Long.jpg"), b"\xff\xd8\xff").unwrap();
+        std::fs::write(dir.join("ghi chu.txt"), format!("dòng 1\nGặp {NFD_HUNG_LONG} lúc 9h\n")).unwrap();
+        std::fs::write(dir.join("scan.pdf"), b"%PDF-1.4").unwrap();
+        std::fs::write(dir.join("cu.doc"), b"\xd0\xcf\x11\xe0").unwrap();
+
+        let r = fast_content_search(&dir, "HƯNG LONG", 100, None);
+        let names: Vec<(&str, usize)> = r.hits.iter().map(|h| (h.file_name.as_str(), h.line_number)).collect();
+        assert_eq!(names.first(), Some(&("Ảnh Hưng Long.jpg", 0)), "name match first: {names:?}");
+        assert!(names.contains(&("hop dong.docx", 2)), "{names:?}");
+        assert!(names.contains(&("hop dong.docx", 3)), "{names:?}");
+        assert!(names.contains(&("bang gia.xlsx", 2)), "{names:?}");
+        assert!(names.contains(&("bang gia.xlsx", 3)), "{names:?}");
+        assert!(names.iter().any(|(n, _)| *n == "gioi thieu.pptx"), "{names:?}");
+        assert!(names.contains(&("ghi chu.txt", 2)), "{names:?}");
+        assert!(!names.iter().any(|(n, _)| *n == "khong lien.docx"), "phrase-only: {names:?}");
+        let docx_hit = r.hits.iter().find(|h| h.file_name == "hop dong.docx" && h.line_number == 2).unwrap();
+        assert!(docx_hit.snippet.contains("Hưng Long & Cộng sự"), "{}", docx_hit.snippet);
+        let deferred: Vec<String> = r.host_extract_paths.iter().map(|p| p.rsplit('/').next().unwrap_or("").to_string()).collect();
+        assert_eq!(deferred, vec!["cu.doc".to_string(), "scan.pdf".to_string()]);
+
+        let lower = fast_content_search(&dir, "hưng long", 100, None);
+        assert_eq!(lower.hits.len(), r.hits.len(), "case-insensitive");
+        let cancelled = Some(Arc::new(AtomicBool::new(true)));
+        let none = fast_content_search(&dir, "hưng long", 100, cancelled);
+        assert!(none.hits.is_empty() && none.host_extract_paths.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_bomb_part_is_capped_and_fast() {
+        let dir = temp_dir("bomb");
+        // ~48 MB of XML that deflates to a few KB; the phrase sits past the 8 MB read cap.
+        let filler = "<w:p><w:r><w:t>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</w:t></w:r></w:p>".repeat(600_000);
+        let xml = format!("<w:document>{filler}<w:p><w:r><w:t>Hưng Long</w:t></w:r></w:p></w:document>");
+        let path = dir.join("bomb.docx");
+        write_zip(&path, &[("word/document.xml", &xml)]);
+        assert!(std::fs::metadata(&path).unwrap().len() < 2 * 1024 * 1024);
+        let t = Instant::now();
+        let text = extract_office_text(&path, "docx", &None).unwrap_or_default();
+        assert!(text.len() as u64 <= MAX_XML_PART_BYTES, "read {} bytes", text.len());
+        assert!(!text.contains("Hưng Long"));
+        assert!(t.elapsed().as_secs() < 5, "took {:?}", t.elapsed());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

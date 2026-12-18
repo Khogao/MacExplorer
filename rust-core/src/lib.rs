@@ -83,7 +83,8 @@ pub unsafe extern "C" fn explorer_core_find_duplicates(
     .unwrap_or(std::ptr::null_mut())
 }
 
-/// Parallel ripgrep-style content search (returns JSON array of `ContentSearchHit`).
+/// Parallel content search over names, text and Office files (returns JSON `ContentSearchResult`:
+/// `{hits:[ContentSearchHit], host_extract_paths:[String]}`; `line_number` 0 = file-name match).
 ///
 /// # Safety
 /// Each pointer argument must be NULL or a valid NUL-terminated UTF-8 C string;
@@ -98,11 +99,11 @@ pub unsafe extern "C" fn explorer_core_content_search(
 ) -> *mut c_char {
     catch_unwind(AssertUnwindSafe(|| {
         let (Some(root), Some(q)) = (from_c_str(root_path), from_c_str(query)) else {
-            return to_c_json(&Vec::<search::ContentSearchHit>::new());
+            return to_c_json(&search::ContentSearchResult::default());
         };
         let cancel = borrow_cancel_token(cancel_token);
-        let hits = search::fast_content_search(Path::new(&root), &q, max_hits as usize, cancel);
-        to_c_json(&hits)
+        let result = search::fast_content_search(Path::new(&root), &q, max_hits as usize, cancel);
+        to_c_json(&result)
     }))
     .unwrap_or(std::ptr::null_mut())
 }
@@ -250,13 +251,13 @@ mod tests {
         fs::write(dir.join("notes.txt"), "hello world\nmacexplorer rust core\n").unwrap();
         fs::write(dir.join(".env"), "SECRET=macexplorer\n").unwrap();
 
-        let hits = search::fast_content_search(&dir, "macexplorer", 20, None);
+        let hits = search::fast_content_search(&dir, "macexplorer", 20, None).hits;
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].file_name, "notes.txt");
         assert_eq!(hits[0].line_number, 2);
 
         let cancelled = Some(Arc::new(AtomicBool::new(true)));
-        assert!(search::fast_content_search(&dir, "macexplorer", 20, cancelled).is_empty());
+        assert!(search::fast_content_search(&dir, "macexplorer", 20, cancelled).hits.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }
