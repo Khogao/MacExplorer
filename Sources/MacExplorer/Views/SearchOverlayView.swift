@@ -100,8 +100,8 @@ public struct SearchOverlayView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 8).fill(p.bgCanvas))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(p.borderControl, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).fill(p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).stroke(p.borderControl, lineWidth: 1))
 
                 Divider().overlay(p.border)
 
@@ -198,11 +198,11 @@ public struct SearchOverlayView: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 7)
+                                        RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
                                             .fill(selected ? p.bgSelected : Color.clear)
                                     )
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 7)
+                                        RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
                                             .stroke(selected ? p.accent : Color.clear, lineWidth: 1.2)
                                     )
                                     .contentShape(Rectangle())

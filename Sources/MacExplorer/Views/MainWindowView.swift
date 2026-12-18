@@ -185,6 +185,7 @@ public struct MainWindowView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .help("\(mode.rawValue) View")
+                                .accessibilityLabel("\(mode.rawValue) View")
                             }
                         }
                         .padding(3)
@@ -289,8 +290,8 @@ public struct MainWindowView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 7).fill(p.bgCanvas))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(p.accent, lineWidth: 1.2))
+                .background(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).fill(p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).stroke(p.accent, lineWidth: 1.2))
                 .onAppear { addressFieldFocused = true }
             } else {
                 HStack(spacing: 4) {
@@ -342,8 +343,8 @@ public struct MainWindowView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 7).fill(p.bgCanvas))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(p.border, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).fill(p.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).stroke(p.border, lineWidth: 1))
                 .onTapGesture(count: 2) {
                     vm.startEditingAddress()
                 }
@@ -379,8 +380,8 @@ public struct MainWindowView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 7).fill(p.bgCanvas))
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(p.border, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).fill(p.bgCanvas))
+            .overlay(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).stroke(p.border, lineWidth: 1))
 
             // Global Everything Search & AI Action Pills (Liquid Glass)
             AdaptiveGlassGroup(spacing: 6) {
@@ -405,6 +406,7 @@ public struct MainWindowView: View {
                         .padding(.horizontal, 11)
                         .padding(.vertical, 5)
                         .liquidGlassCapsule(interactive: true)
+                        .fixedSize()
                     }
                     .buttonStyle(.plain)
                     .help("Instant Everything Search (⌘K)")
@@ -430,6 +432,7 @@ public struct MainWindowView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .liquidGlassCapsule(interactive: true)
+                        .fixedSize()
                     }
                     .buttonStyle(.plain)
                     .help("AI File Assistant (⌘⇧K)")

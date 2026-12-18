@@ -36,9 +36,9 @@ public struct PreviewPaneView: View {
                             vm.previewShowSource.toggle()
                         } label: {
                             HStack(spacing: 3) {
-                                Image(systemName: vm.previewShowSource ? "globe" : "chevron.left.forwardslash.chevron.right")
+                                Image(systemName: vm.previewShowSource ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
                                     .font(.system(size: 10.5))
-                                Text(vm.previewShowSource ? "Web" : "Code")
+                                Text(vm.previewShowSource ? "View" : "Code")
                                     .font(AppFonts.ui(11, weight: .medium))
                                     .lineLimit(1)
                             }

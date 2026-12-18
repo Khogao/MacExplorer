@@ -62,7 +62,7 @@ public struct ColumnsView: View {
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 5)
                                         .background(
-                                            RoundedRectangle(cornerRadius: 5)
+                                            RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
                                                 .fill(highlight ? p.bgSelected : Color.clear)
                                         )
                                         .contentShape(Rectangle())
