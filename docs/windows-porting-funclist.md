@@ -11,7 +11,7 @@
 | **1.1** | **Music / Audio Player Card có ảnh bìa Album** | Trích xuất nền Album Artwork, Title, Artist, Album, Duration (`mm:ss`) cho `.mp3`, `.m4a`, `.flac`, `.wav`, `.aac`, `.aiff`, `.alac`, `.ogg`, `.opus` kèm thanh phát inline | Dùng crate `lofty` (pure Rust, không C dep) đọc ID3/FLAC/MP4/Vorbis tags + cover art, phát qua WebView2 `<audio>` |
 | **1.2** | **Universal Video & Audio qua `ffmpeg` / `ffprobe` Cache Bridge** | Hỗ trợ `.mkv`, `.mpg`, `.mpeg`, `.vob`, `.mts`, `.m2ts`, `.avi`, `.wmv`, `.flv`, `.vid`, `.rmvb`, `.asf`, `.divx`, `.wma`, `.ape`, `.wv`, `.dsf`, `.ac3`, `.dts`. Nếu có `ffmpeg`: chuyển mã phần cứng giới hạn 90s vào cache tạm (tối đa 18 file tự dọn) để phát inline; nếu chưa cài `ffmpeg`: **không rơi xuống Hex dump**, hiện thẻ Media + nút *Open App* + lệnh cài `ffmpeg` | Tự dò `ffmpeg.exe` / `ffprobe.exe` trong `PATH` / `winget`; dùng `h264_nvenc` / `h264_qsv` / `libx264` xuất `.mp4`/`.m4a` cache vào `%TEMP%\RustplorerMediaCache` rồi phát qua WebView2 |
 | **1.3** | **MPEG-DASH (`.mpd`) Stream Viewer** | Parse XML `<Representation>` thành danh sách track Video/Audio (độ phân giải, codec, bitrate kbps) kèm nút **`View ↔ Code`** | Regex/XML parser thuần Rust trong `preview.rs` + nút chuyển `Rendered / Source` |
-| **1.4** | **Live Animated GIF + Camera EXIF + Image Zoom (`50%–400%`)** | Chạy GIF động trực tiếp; trích EXIF máy ảnh (VD: `FUJIFILM X-T2 · f/2.0 · ISO 200`); thêm thanh zoom `−` / `100%` / `+` ngay trong Preview Pane & Quick Look | Dùng `kamadak-exif` trích EXIF; hỗ trợ `.psd` / `.raf` / `.dng` / `.heic`; thêm slider/nút zoom trên `preview_pane.rs` |
+| **1.4** | **Live Animated GIF + Camera EXIF + Unified Zoom (`−` · `Fit` · `+`)** | Chạy GIF động trực tiếp; trích EXIF máy ảnh (VD: `FUJIFILM X-T2 · f/2.0 · ISO 200`); cụm nút `−` / `Fit` / `+` + phím tắt `+` / `-` / `0` & `Ctrl+`/`Ctrl-`/`Ctrl+0` áp dụng chung cho **Ảnh, PDF, HTML và Code** | Dùng `kamadak-exif` trích EXIF; hỗ trợ `.psd` / `.raf` / `.dng` / `.heic`; nối zoom đồng nhất vào `preview_pane.rs` & WebView2 `ZoomFactor` |
 | **1.5** | **Preview 3D & Font** | Định tuyến `.usdz`, `.obj`, `.stl`, `.ttf`, `.otf`, `.woff2` sang trình preview chuẩn thay vì Hex dump | WebView2 canvas/specimen nhỏ cho Font & metadata/preview cho 3D |
 
 ---
@@ -45,3 +45,17 @@
 | **4.2** | **Ẩn file hệ thống `$MFT` / `$Bitmap` / `$RECYCLE.BIN` khi tắt file ẩn** | Giữ thư mục gốc ổ NTFS sạch sẽ khi `show_hidden == false` | Kiểm tra `name.starts_with('$')` kết hợp cờ `FILE_ATTRIBUTE_HIDDEN \| FILE_ATTRIBUTE_SYSTEM` |
 | **4.3** | **Khóa thang cỡ chữ 5 bậc (`CR-102`) & bo góc đồng tâm 4 bậc (`CR-403`)** | Không dùng cỡ chữ và bán kính rời rạc; nhãn nút chuyển Preview thống nhất **`View ↔ Code`** cho HTML/JSON/CSV/Markdown/MPD | Gom hằng số `FONT_*` và `RADIUS_*` trong `theme.rs` |
 | **4.4** | **Cổng kiểm UI/UX + ECC bắt buộc trước khi push** | Chạy automated audit script + `test` + fix sạch 100% cảnh báo trước mọi lần commit/push | Chạy `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` & ECC review gate |
+
+---
+
+## 5. Đọc Filesystem của Apple (APFS / HFS+) & Linux (ext4 / Btrfs / XFS) trên Windows
+
+> Mục tiêu cho `Rustplorer` (Windows 11): tự nhận diện ổ đĩa rời định dạng Apple/Linux khi cắm vào máy Windows mà **không bắt người dùng cài driver kernel rủi ro** và **tuyệt đối không ghi raw bừa bãi làm hỏng phân vùng**.
+
+| # | Hệ tập tin mục tiêu | Chế độ đề xuất | Kiến trúc triển khai tốt nhất trên Windows 11 (Rust) |
+|---|---|---|---|
+| **5.1** | **Linux (`ext4`, `Btrfs`, `XFS`)** | **Đọc/Ghi đầy đủ** (an toàn cấp Linux kernel) | Dùng tính năng có sẵn của Windows 11: **`wsl --mount \\.\PHYSICALDRIVE# --partition N`** → mở thẳng đường dẫn `\\wsl.localhost\<distro>\mnt\wsl\...` ngay trong `Rustplorer` (tốc độ cao, 0 driver thứ 3). Dự phòng chỉ đọc (Read-Only): crate **`ext4-view`** thuần Rust cho ảnh đĩa `.img` |
+| **5.2** | **Apple (`APFS`, `HFS+`)** | **Chỉ đọc (Read-Only) an toàn** *(trừ khi máy đã có Paragon APFS/HFS+)* | 1) Tự phát hiện ổ đã mount sẵn nếu máy có **Paragon APFS/HFS+ for Windows**.<br>2) Khi chưa có driver thương mại: nhận diện phân vùng GPT type `7C3457EF-0000-11AA-AA11-00306543ECAC` (APFS) / `48465300-...` (HFS+) qua `WMI`/`DeviceIoControl`, hỗ trợ gắn chỉ đọc qua **WSL2 + `apfs-fuse`** (hoặc bộ đọc chỉ đọc user-space) để duyệt & copy dữ liệu sang ổ Windows an toàn |
+| **5.3** | **Ảnh đĩa Apple & Linux (`.dmg`, `.iso`, `.img`)** | **Duyệt ảo & trích xuất file** (0 cần mount) | Dùng `7z` / `bsdtar` / crate thuần Rust để liệt kê & trích từng file (kèm kiểm tra chống Zip-Slip trước khi giải nén) |
+| **5.4** | **UX Sidebar cho ổ khác HĐH** | Hiện mục **External / Other FS** khi cắm ổ | Hiển thị badge rõ ràng (`APFS · RO`, `HFS+ · RO`, `EXT4`, `BTRFS`) + nút 1 click **Mount via WSL2** / **Safe Eject** (chỉ hiện khi phát hiện ổ cắm ngoài, giữ Sidebar gọn sạch) |
+
