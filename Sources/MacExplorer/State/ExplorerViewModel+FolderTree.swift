@@ -95,6 +95,10 @@ extension ExplorerViewModel {
     public func treeRootURL(for dir: URL) -> URL {
         let std = dir.standardizedFileURL
         let path = std.path
+        let cloudRoot = PowerToolsEngine.iCloudDriveURL()
+        if path == cloudRoot.path || path.hasPrefix(cloudRoot.path + "/") {
+            return cloudRoot
+        }
         if path.hasPrefix("/Volumes/") {
             let comps = path.split(separator: "/")
             if comps.count >= 2 {
@@ -159,10 +163,15 @@ extension ExplorerViewModel {
                 includingPropertiesForKeys: keys,
                 options: []
             )) ?? []
+            let inICloudMobileDocs = path.hasSuffix("/Library/Mobile Documents")
+                || path.hasSuffix("/Library/Mobile Documents/com~apple~CloudDocs")
             var folders: [URL] = []
             for item in rawURLs {
                 let name = item.lastPathComponent
                 if !showHidden && (name.hasPrefix(".") || name.hasPrefix("$")) {
+                    continue
+                }
+                if !showHidden && inICloudMobileDocs && PowerToolsEngine.isICloudContainerDirectoryName(name) {
                     continue
                 }
                 guard let vals = try? item.resourceValues(forKeys: Set(keys)),
@@ -187,6 +196,7 @@ extension ExplorerViewModel {
         let root = treeRootURL(for: currentDir)
         let currentPath = currentDir.path
         let homePath = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        let cloudRootPath = PowerToolsEngine.iCloudDriveURL().path
 
         var ancestors: Set<String> = []
         var c = currentDir
@@ -220,6 +230,9 @@ extension ExplorerViewModel {
             if path == "/" {
                 name = "Macintosh HD"
                 icon = "internaldrive"
+            } else if path == cloudRootPath {
+                name = "iCloud Drive"
+                icon = "icloud"
             } else if path == homePath {
                 name = std.lastPathComponent
                 icon = "house.fill"

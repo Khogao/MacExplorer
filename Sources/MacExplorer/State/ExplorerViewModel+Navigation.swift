@@ -229,18 +229,51 @@ extension ExplorerViewModel {
             let linuxParts = await ntfs.listUnmountedLinuxPartitions(mountedDevices: mountedDevices)
             let clouds = PowerToolsEngine.detectCloudFolders()
             await MainActor.run { [weak self] in
-                self?.drives = volumes
-                self?.ntfsDriverStatus = driverStatus
-                self?.linuxPartitions = linuxParts
-                self?.cloudDrives = clouds
+                guard let self else { return }
+                self.drives = volumes
+                self.ntfsDriverStatus = driverStatus
+                self.linuxPartitions = linuxParts
+                if let prompt = self.linuxMountPrompt,
+                   !linuxParts.contains(where: { $0.deviceNode == prompt.deviceNode }) {
+                    self.linuxMountPrompt = nil
+                }
+                self.cloudDrives = clouds
             }
         }
     }
 
-    /// Sidebar click on a Linux partition: open it if it is already mounted, else ask in-app before any password prompt.
+    /// Sidebar click on a Linux partition: verify the physical device is still attached before
+    /// opening the in-app mount confirmation (never prompt admin for a disconnected drive).
     public func requestMountLinuxPartition(_ partition: ExternalLinuxPartition) {
+        Task { @MainActor [weak self] in
+            await self?.requestMountLinuxPartitionAndVerify(partition)
+        }
+    }
+
+    public func requestMountLinuxPartitionAndVerify(
+        _ partition: ExternalLinuxPartition,
+        isConnected: (@Sendable (ExternalLinuxPartition) async -> Bool)? = nil
+    ) async {
         if let drive = drives.first(where: { $0.linuxSourceDevice == partition.deviceNode || $0.deviceNode == partition.deviceNode }) {
             navigate(to: drive.root)
+            return
+        }
+        let connected: Bool
+        if let isConnected {
+            connected = await isConnected(partition)
+        } else {
+            let ntfs = ntfsManager
+            connected = await Task.detached(priority: .userInitiated) {
+                await ntfs.isLinuxPartitionConnected(partition)
+            }.value
+        }
+        guard connected else {
+            linuxPartitions.removeAll { $0.deviceNode == partition.deviceNode }
+            if linuxMountPrompt?.deviceNode == partition.deviceNode {
+                linuxMountPrompt = nil
+            }
+            refreshVolumes()
+            showToast("Drive is no longer connected", isError: false)
             return
         }
         linuxMountPrompt = partition

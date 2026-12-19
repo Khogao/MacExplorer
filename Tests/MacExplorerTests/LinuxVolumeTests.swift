@@ -69,6 +69,36 @@ private let diskutilPlist = """
         == "/opt/homebrew/bin/anylinuxfs mount /dev/disk5s3")
 }
 
+@Test func disconnectedLinuxDeviceIsRejectedBeforeMountDialogOrOsascript() async {
+    let missingNode = "/dev/disk99s9"
+    #expect(!NTFSManager.isDeviceNodeConnected(missingNode, existsCheck: { _ in false }))
+    #expect(NTFSManager.isDeviceNodeConnected("/dev/disk5s3", existsCheck: { $0 == "/dev/disk5s3" }))
+    #expect(!NTFSManager.isDeviceNodeConnected("/dev/disk5s3; rm -rf /", existsCheck: { _ in true }))
+
+    let stale = ExternalLinuxPartition(deviceNode: missingNode, sizeLabel: "1 TB", name: "Linux · 1 TB (disk99s9)", sizeBytes: 1_000_000_000_000)
+
+    // NTFSManager.mountLinuxPartition must fail immediately without prompting admin when device is gone
+    do {
+        _ = try await NTFSManager().mountLinuxPartition(stale, readOnly: true)
+        Issue.record("Expected mountLinuxPartition to throw for disconnected device")
+    } catch {
+        #expect(error.localizedDescription.localizedCaseInsensitiveContains("no longer connected"))
+    }
+}
+
+@MainActor
+@Test func clickingDisconnectedLinuxPartitionDoesNotOpenMountPrompt() async {
+    let stale = ExternalLinuxPartition(deviceNode: "/dev/disk99s9", sizeLabel: "1 TB", name: "Linux · 1 TB (disk99s9)", sizeBytes: 1_000_000_000_000)
+    let vm = ExplorerViewModel(initialDir: FileManager.default.temporaryDirectory)
+    vm.linuxPartitions = [stale]
+
+    await vm.requestMountLinuxPartitionAndVerify(stale, isConnected: { _ in false })
+
+    #expect(vm.linuxMountPrompt == nil)
+    #expect(!vm.linuxPartitions.contains(stale))
+    #expect(vm.toast?.text == "Drive is no longer connected")
+}
+
 /// Opt-in on a Mac with an anylinuxfs mount: `MX_QA_LINUX=/Volumes/fedora swift test --filter qaLinux`.
 @Test func qaLinuxVolumeAsSeenBySidebar() async {
     guard let mount = ProcessInfo.processInfo.environment["MX_QA_LINUX"] else { return }

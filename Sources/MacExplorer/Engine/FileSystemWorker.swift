@@ -24,6 +24,10 @@ public actor FileSystemWorker {
         var results: [FileEntry] = []
         results.reserveCapacity(urls.count)
 
+        let dirPath = url.standardizedFileURL.path
+        let inICloudMobileDocs = dirPath.hasSuffix("/Library/Mobile Documents")
+            || dirPath.hasSuffix("/Library/Mobile Documents/com~apple~CloudDocs")
+
         for itemURL in urls {
             let values = try? itemURL.resourceValues(forKeys: Set(keys))
             let rawName = values?.name ?? itemURL.lastPathComponent
@@ -39,7 +43,8 @@ public actor FileSystemWorker {
             let modified = values?.contentModificationDate
             let created = values?.creationDate
             let isCloudOnly = cloudMeta != nil
-            let isHidden = isCloudOnly ? false : ((values?.isHidden ?? false) || name.hasPrefix(".") || name.hasPrefix("$"))
+            let isSystemICloudContainer = inICloudMobileDocs && isDir && PowerToolsEngine.isICloudContainerDirectoryName(rawName)
+            let isHidden = isCloudOnly ? false : ((values?.isHidden ?? false) || name.hasPrefix(".") || name.hasPrefix("$") || isSystemICloudContainer)
             let nativeTag = values?.tagNames.flatMap { FinderTag.fromNativeTagNames($0) }
 
             results.append(FileEntry(

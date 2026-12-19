@@ -4,7 +4,7 @@
 //! the Swift app calls these through the FFI and its tests check the output.
 
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use unicode_normalization::UnicodeNormalization;
 
 /// File categories a natural-language query can ask for ("video files", "phim", "kind:pdf").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +31,11 @@ impl FileKind {
             FileKind::Archive => &["zip", "7z", "rar", "tar", "gz", "tgz", "xz", "zst", "bz2", "dmg", "pkg", "iso"],
             FileKind::Code => &["rs", "py", "js", "jsx", "ts", "tsx", "c", "h", "cpp", "hpp", "cc", "m", "mm", "cs", "go", "java", "kt", "swift", "rb", "php", "lua", "zig", "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "json", "toml", "yaml", "yml", "xml", "plist", "html", "htm", "css", "scss", "sql", "ini", "cfg", "conf", "env", "txt", "log", "csv", "tsv", "gitignore", "dockerfile", "makefile", "xcconfig", "pbxproj", "pine"],
         }
+    }
+
+    /// True if `ext_lower` (lowercase, no leading dot) belongs to this kind.
+    pub fn matches_extension(self, ext_lower: &str) -> bool {
+        self.extensions().contains(&ext_lower)
     }
 }
 
@@ -67,7 +72,7 @@ fn kind_for_token(tok: &str) -> Option<FileKind> {
 /// A type filter applies only when the intent is explicit: a `kind:` token, a "file/tệp/loại" word,
 /// or a one-word query. Otherwise "Tuan Anh" or "word count" stay plain filename searches.
 pub fn parse_file_type_query(raw: &str) -> FileTypeQuery {
-    let lower = raw.trim().to_lowercase();
+    let lower: String = raw.trim().nfc().collect::<String>().to_lowercase();
     let raw_tokens: Vec<String> = lower.split_whitespace().map(str::to_string).collect();
     let mut out = FileTypeQuery { kind: None, remaining_tokens: Vec::new(), extensions_csv: String::new() };
     if raw_tokens.is_empty() {
@@ -115,7 +120,7 @@ pub struct ExportItem {
 
 /// An evicted iCloud file: Finder keeps a hidden `.Name.ext.icloud` stub in its place.
 pub fn is_icloud_placeholder(path: &str) -> bool {
-    Path::new(path).file_name().is_some_and(|n| n.to_string_lossy().ends_with(".icloud"))
+    path.rsplit(['/', '\\']).next().is_some_and(|n| n.ends_with(".icloud"))
 }
 
 /// UTF-8 M3U8 playlist (VLC, IINA, QuickTime, Infuse). Folders and `.icloud` stubs are skipped.
@@ -153,10 +158,13 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
-/// `file://` URL for an absolute POSIX path, percent-encoded like Foundation's `URL.absoluteString`.
-pub fn file_url(path: &str) -> String {
-    let mut out = String::from("file://");
-    for b in path.bytes() {
+fn is_windows_path(path: &str) -> bool {
+    let b = path.as_bytes();
+    path.starts_with("\\\\") || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+}
+
+fn push_percent_encoded(out: &mut String, s: &str) {
+    for b in s.bytes() {
         let keep = b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/".contains(&b);
         if keep {
             out.push(b as char);
@@ -164,14 +172,40 @@ pub fn file_url(path: &str) -> String {
             out.push_str(&format!("%{b:02X}"));
         }
     }
+}
+
+/// `file://` URL for an absolute POSIX or Windows path, percent-encoded like Foundation's `URL.absoluteString`.
+pub fn file_url(path: &str) -> String {
+    let mut out = String::with_capacity(path.len() + 16);
+    if let Some(unc) = path.strip_prefix("\\\\") {
+        out.push_str("file://");
+        let normalized = unc.replace('\\', "/");
+        push_percent_encoded(&mut out, &normalized);
+    } else if is_windows_path(path) {
+        out.push_str("file:///");
+        let normalized = path.replace('\\', "/");
+        push_percent_encoded(&mut out, &normalized);
+    } else {
+        out.push_str("file://");
+        push_percent_encoded(&mut out, path);
+    }
     out
 }
 
 fn parent_of(path: &str) -> String {
-    match path.rfind('/') {
-        Some(0) => "/".to_string(),
-        Some(i) => path[..i].to_string(),
-        None => String::new(),
+    if is_windows_path(path) {
+        let sep = if path.contains('\\') { '\\' } else { '/' };
+        match path.rfind(sep) {
+            Some(2) if path.as_bytes().get(1) == Some(&b':') => path[..=2].to_string(),
+            Some(i) if i > 0 => path[..i].to_string(),
+            _ => String::new(),
+        }
+    } else {
+        match path.rfind('/') {
+            Some(0) => "/".to_string(),
+            Some(i) => path[..i].to_string(),
+            None => String::new(),
+        }
     }
 }
 
@@ -192,8 +226,13 @@ pub fn generate_html_file_list(title: &str, query: &str, base_dir: Option<&str>,
     for (idx, item) in files.iter().enumerate() {
         let parent = parent_of(&item.path);
         let folder_label = if !root_path.is_empty() && parent.starts_with(root_path) {
-            let rel = parent[root_path.len()..].trim_matches('/');
-            if rel.is_empty() { ".".to_string() } else { rel.to_string() }
+            let rest = &parent[root_path.len()..];
+            if rest.is_empty() || root_path.ends_with(['/', '\\']) || rest.starts_with(['/', '\\']) {
+                let rel = rest.trim_matches(['/', '\\']);
+                if rel.is_empty() { ".".to_string() } else { rel.to_string() }
+            } else {
+                parent
+            }
         } else {
             parent
         };
@@ -280,4 +319,111 @@ function filterRows(v){{
         root_span = root_span,
         rows = rows,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_file_type_query_handles_en_vi_and_nfd_vietnamese() {
+        let q1 = parse_file_type_query("video files");
+        assert_eq!(q1.kind, Some(FileKind::Video));
+        assert!(q1.remaining_tokens.is_empty());
+        assert!(q1.extensions_csv.contains("mp4"));
+
+        let q2 = parse_file_type_query("video files 2024");
+        assert_eq!(q2.kind, Some(FileKind::Video));
+        assert_eq!(q2.remaining_tokens, vec!["2024"]);
+
+        let q_prefix = parse_file_type_query("tệp phim tết");
+        assert_eq!(q_prefix.kind, Some(FileKind::Video));
+        assert_eq!(q_prefix.remaining_tokens, vec!["tết"]);
+
+        // NFD decomposed Vietnamese ("ảnh", "tệp phim", "nhạc") must match identically to NFC
+        let q_nfd_single = parse_file_type_query("a\u{0309}nh");
+        assert_eq!(q_nfd_single.kind, Some(FileKind::Image));
+        assert!(q_nfd_single.remaining_tokens.is_empty());
+
+        let q_nfd_multi = parse_file_type_query("te\u{0323}\u{0302}p a\u{0309}nh 2025");
+        assert_eq!(q_nfd_multi.kind, Some(FileKind::Image));
+        assert_eq!(q_nfd_multi.remaining_tokens, vec!["2025"]);
+
+        // Ordinary names containing type keywords must stay plain filename searches
+        let q_name = parse_file_type_query("Tuan Anh");
+        assert_eq!(q_name.kind, None);
+        assert_eq!(q_name.remaining_tokens, vec!["tuan", "anh"]);
+
+        let q_word = parse_file_type_query("word count");
+        assert_eq!(q_word.kind, None);
+        assert_eq!(q_word.remaining_tokens, vec!["word", "count"]);
+
+        let q_kind = parse_file_type_query("kind:pdf report");
+        assert_eq!(q_kind.kind, Some(FileKind::Document));
+        assert_eq!(q_kind.remaining_tokens, vec!["report"]);
+    }
+
+    #[test]
+    fn generate_m3u8_skips_dirs_icloud_and_strips_newlines() {
+        let items = vec![
+            ExportItem {
+                name: "Clip\nOne\r.mp4".into(),
+                path: "/tmp/Clip One.mp4".into(),
+                is_dir: false,
+                file_size: Some(100),
+            },
+            ExportItem {
+                name: ".Evicted.mp4.icloud".into(),
+                path: "/tmp/.Evicted.mp4.icloud".into(),
+                is_dir: false,
+                file_size: Some(50),
+            },
+            ExportItem {
+                name: "Folder".into(),
+                path: "/tmp/Folder".into(),
+                is_dir: true,
+                file_size: None,
+            },
+        ];
+        let m3u8 = generate_m3u8(&items);
+        assert_eq!(m3u8, "#EXTM3U\n#EXTINF:-1,Clip One .mp4\n/tmp/Clip One.mp4\n");
+    }
+
+    #[test]
+    fn file_url_handles_posix_and_windows_paths() {
+        assert_eq!(
+            file_url("/tmp/Năm 2025/Clip #1 & <b>.mp4"),
+            "file:///tmp/N%C4%83m%202025/Clip%20%231%20&%20%3Cb%3E.mp4"
+        );
+        assert_eq!(
+            file_url(r"C:\Users\Phi\Đà Lạt\clip #1.mp4"),
+            "file:///C:/Users/Phi/%C4%90%C3%A0%20L%E1%BA%A1t/clip%20%231.mp4"
+        );
+        assert_eq!(
+            file_url(r"\\nas\Media\clip 1.mp4"),
+            "file://nas/Media/clip%201.mp4"
+        );
+    }
+
+    #[test]
+    fn generate_html_escapes_xss_and_handles_windows_base_dir() {
+        let items = vec![ExportItem {
+            name: r#"A&B <script>"x"</script>.mp4"#.into(),
+            path: r#"C:\Videos\Sub\A&B <script>"x"</script>.mp4"#.into(),
+            is_dir: false,
+            file_size: Some(1536),
+        }];
+        let html = generate_html_file_list(
+            "<img src=x onerror=alert(1)>",
+            "<script>alert(1)</script>",
+            Some(r"C:\Videos"),
+            &items,
+        );
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(!html.contains("<img src=x"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(html.contains("<td class=\"folder\">Sub</td>"));
+        assert!(html.contains("<td class=\"size\">1.50 KB</td>"));
+        assert!(html.contains("href=\"file:///C:/Videos/Sub/"));
+    }
 }

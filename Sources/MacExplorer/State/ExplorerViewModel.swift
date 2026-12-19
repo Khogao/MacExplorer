@@ -236,6 +236,7 @@ public final class ExplorerViewModel: ObservableObject {
     var aiTask: Task<Void, Never>?
     var aiSummaryTask: Task<Void, Never>?
     var volumeObservers: [NSObjectProtocol] = []
+    var diskArbitrationMonitor: DiskArbitrationMonitor?
 
     public var palette: Palette {
         Palette.forMode(themeMode)
@@ -282,6 +283,11 @@ public final class ExplorerViewModel: ObservableObject {
                 }
             }
             volumeObservers.append(token)
+        }
+        diskArbitrationMonitor = DiskArbitrationMonitor { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.refreshVolumes()
+            }
         }
     }
 }
