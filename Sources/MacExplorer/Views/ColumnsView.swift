@@ -133,10 +133,7 @@ private struct ColumnEntryRowView: View {
         let isRenaming = (vm.renameState?.target == entry.path)
         let rowFill: Color = isFocused ? palette.bgSelected : (isAncestor ? palette.bgHover : Color.clear)
         HStack(spacing: 6) {
-            Image(systemName: entry.kind.sfSymbol)
-                .font(.system(size: 12.5))
-                .foregroundStyle(palette.color(for: entry.kind))
-                .frame(width: 16)
+            EntryIconView(entry: entry, iconSize: 16, symbolSize: 12.5, frameWidth: 16, palette: palette)
 
             if isRenaming {
                 TextField("", text: Binding(

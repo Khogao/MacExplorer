@@ -95,32 +95,90 @@ public actor PreviewEngine {
     private static let maxHexBytes = 4096
     private static let maxImagePixels = 1600
     private static let maxZipEntries = 2000
+    private static let remoteMetadataTimeoutSeconds: TimeInterval = 4.0
+    private static let remoteContentTimeoutSeconds: TimeInterval = 5.0
+    private static let maxRemoteTranscodeBytes: UInt64 = 256 * 1024 * 1024
+    private static let networkTimeoutMessage = "Network preview timed out or share disconnected."
     static let ebookExtensions: Set<String> = ["epub", "fb2", "mobi", "azw", "azw3", "prc"]
+
+    private struct ResourceMeta: Sendable {
+        let isDirectory: Bool
+        let isPackage: Bool
+        let fileSize: UInt64
+    }
 
     public init() {}
 
     public func loadPreview(for url: URL) async -> PreviewPayload {
-        let fm = FileManager.default
-        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .fileSizeKey])
-        let isPackage = values?.isPackage ?? false
-        let isDir = (values?.isDirectory ?? false) && !isPackage
-        let fileSize = UInt64(max(0, values?.fileSize ?? 0))
+        let isRemote = RemoteVolumeGuard.isNetworkFilesystem(at: url)
+        do {
+            return try await performLoadPreview(for: url, isRemote: isRemote)
+        } catch RemoteVolumeError.timedOut, RemoteVolumeError.volumeDisconnected {
+            return .error(url: url, message: Self.networkTimeoutMessage)
+        } catch let err as RemoteVolumeError {
+            return .error(url: url, message: err.localizedDescription)
+        } catch {
+            return .error(url: url, message: error.localizedDescription)
+        }
+    }
+
+    private func performLoadPreview(for url: URL, isRemote: Bool) async throws -> PreviewPayload {
+        let meta: ResourceMeta
+        if isRemote {
+            meta = try await RemoteVolumeGuard.runOffPool(
+                timeoutSeconds: Self.remoteMetadataTimeoutSeconds,
+                at: url
+            ) {
+                let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .fileSizeKey])
+                return ResourceMeta(
+                    isDirectory: values.isDirectory ?? false,
+                    isPackage: values.isPackage ?? false,
+                    fileSize: UInt64(max(0, values.fileSize ?? 0))
+                )
+            }
+        } else {
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .fileSizeKey])
+            meta = ResourceMeta(
+                isDirectory: values?.isDirectory ?? false,
+                isPackage: values?.isPackage ?? false,
+                fileSize: UInt64(max(0, values?.fileSize ?? 0))
+            )
+        }
+
+        let isPackage = meta.isPackage
+        let isDir = meta.isDirectory && !isPackage
+        let fileSize = meta.fileSize
+        let ext = url.pathExtension.lowercased()
 
         // E-books first: Apple Books keeps an EPUB as an unpacked `.epub` folder (often a package).
-        if Self.ebookExtensions.contains(url.pathExtension.lowercased()),
-           let book = await loadEbookPreview(url: url, isFolder: values?.isDirectory ?? false) {
-            return .ebook(url: url, book: book, fileSize: fileSize)
+        if Self.ebookExtensions.contains(ext) {
+            let book = try await runAsyncWithTimeout(
+                seconds: Self.remoteContentTimeoutSeconds,
+                isNetwork: isRemote
+            ) {
+                await self.loadEbookPreview(url: url, isFolder: meta.isDirectory)
+            }
+            if let book {
+                return .ebook(url: url, book: book, fileSize: fileSize)
+            }
         }
 
         if isDir {
-            return loadDirectoryPreview(url: url)
+            if isRemote {
+                return try await RemoteVolumeGuard.runOffPool(
+                    timeoutSeconds: Self.remoteMetadataTimeoutSeconds,
+                    at: url
+                ) {
+                    try Self.loadDirectoryPreview(url: url, throwing: true)
+                }
+            }
+            return try Self.loadDirectoryPreview(url: url, throwing: false)
         }
 
-        if let cloudMeta = FileSystemWorker.parseICloudPlaceholder(rawName: url.lastPathComponent, url: url) {
+        if !isRemote, let cloudMeta = FileSystemWorker.parseICloudPlaceholder(rawName: url.lastPathComponent, url: url) {
             return .cloudPlaceholder(url: url, displayName: cloudMeta.displayName, fileSize: cloudMeta.fileSize)
         }
 
-        let ext = url.pathExtension.lowercased()
         if isPackage {
             let isPhotos = (ext == "photoslibrary" || ext == "migratedphotolibrary")
             let typeLabel: String
@@ -138,7 +196,7 @@ public actor PreviewEngine {
 
         // 1. Live Rendered Web / SVG (WKWebView) with source toggle
         if ext == "html" || ext == "htm" || ext == "svg" {
-            let (rawText, truncated) = readBoundedUTF8(url: url, maxBytes: Self.maxTextBytes) ?? ("", false)
+            let (rawText, truncated) = (try await Self.readBoundedUTF8Guarded(url: url, maxBytes: Self.maxTextBytes, isRemote: isRemote)) ?? ("", false)
             let lines = rawText.components(separatedBy: .newlines)
             return .web(url: url, rawLines: lines, truncated: truncated, fileSize: fileSize, label: ext == "svg" ? "SVG Vector" : "Live HTML")
         }
@@ -155,12 +213,22 @@ public actor PreviewEngine {
         //    Tier 4: Universal Media (MKV/MPG/MPEG/VOB/MTS/M2TS/AVI/WMV/FLV/VID/WMA/APE/WV/DSF/etc.)
         //            -> AVFoundation check or ffmpeg hardware-transcoded cached preview -> fallback QLPreviewView
         if UniversalMediaEngine.nativeAVVideoExts.contains(ext) {
-            let meta = await loadMediaMetadata(url: url, isVideo: true)
-            return .media(url: url, isVideo: true, fileSize: fileSize, metadata: meta)
+            let metaInfo = try await runAsyncWithTimeout(
+                seconds: Self.remoteContentTimeoutSeconds,
+                isNetwork: isRemote
+            ) {
+                await self.loadMediaMetadata(url: url, isVideo: true)
+            }
+            return .media(url: url, isVideo: true, fileSize: fileSize, metadata: metaInfo)
         }
         if UniversalMediaEngine.nativeAVAudioExts.contains(ext) {
-            let meta = await loadMediaMetadata(url: url, isVideo: false)
-            return .media(url: url, isVideo: false, fileSize: fileSize, metadata: meta)
+            let metaInfo = try await runAsyncWithTimeout(
+                seconds: Self.remoteContentTimeoutSeconds,
+                isNetwork: isRemote
+            ) {
+                await self.loadMediaMetadata(url: url, isVideo: false)
+            }
+            return .media(url: url, isVideo: false, fileSize: fileSize, metadata: metaInfo)
         }
         if UniversalMediaEngine.webKitVideoExts.contains(ext) {
             return .webMedia(url: url, isVideo: true, fileSize: fileSize, formatLabel: "\(ext.uppercased()) Video")
@@ -169,7 +237,7 @@ public actor PreviewEngine {
             return .webMedia(url: url, isVideo: false, fileSize: fileSize, formatLabel: "\(ext.uppercased()) Audio")
         }
         if ext == "mpd" {
-            if let (text, truncated) = readBoundedUTF8(url: url, maxBytes: Self.maxTextBytes) {
+            if let (text, truncated) = try await Self.readBoundedUTF8Guarded(url: url, maxBytes: Self.maxTextBytes, isRemote: isRemote) {
                 let tracks = UniversalMediaEngine.parseDASHManifest(xml: text)
                 let lines = text.components(separatedBy: .newlines)
                 return .dashManifest(url: url, tracks: tracks, rawLines: lines, truncated: truncated, fileSize: fileSize)
@@ -177,10 +245,25 @@ public actor PreviewEngine {
         }
         if UniversalMediaEngine.universalVideoExts.contains(ext) || UniversalMediaEngine.universalAudioExts.contains(ext) {
             let isVid = UniversalMediaEngine.universalVideoExts.contains(ext)
+            if isRemote && fileSize > Self.maxRemoteTranscodeBytes {
+                let label = "\(ext.isEmpty ? "Media" : ext.uppercased()) \(isVid ? "Video" : "Audio")"
+                return .universalMediaFallback(
+                    url: url,
+                    isVideo: isVid,
+                    formatLabel: label,
+                    hasFFmpeg: UniversalMediaEngine.findExecutable("ffmpeg") != nil,
+                    fileSize: fileSize
+                )
+            }
             let universal = UniversalMediaEngine()
-            let info = await universal.prepareUniversalMedia(url: url, isVideo: isVid)
+            let info = try await runAsyncWithTimeout(
+                seconds: Self.remoteContentTimeoutSeconds,
+                isNetwork: isRemote
+            ) {
+                await universal.prepareUniversalMedia(url: url, isVideo: isVid)
+            }
             if let playable = info.playableURL {
-                let meta = MediaMetadata(
+                let mediaMeta = MediaMetadata(
                     title: url.deletingPathExtension().lastPathComponent,
                     artist: info.codecLabel,
                     album: info.formatLabel,
@@ -188,7 +271,7 @@ public actor PreviewEngine {
                     resolution: info.resolution,
                     artwork: nil
                 )
-                return .media(url: playable, isVideo: isVid, fileSize: fileSize, metadata: meta)
+                return .media(url: playable, isVideo: isVid, fileSize: fileSize, metadata: mediaMeta)
             }
             return .universalMediaFallback(
                 url: url,
@@ -215,7 +298,7 @@ public actor PreviewEngine {
 
         // 5. CSV / TSV Table Preview with source toggle
         if ext == "csv" || ext == "tsv" {
-            if let (text, truncated) = readBoundedUTF8(url: url, maxBytes: Self.maxTextBytes) {
+            if let (text, truncated) = try await Self.readBoundedUTF8Guarded(url: url, maxBytes: Self.maxTextBytes, isRemote: isRemote) {
                 let delimiter: Character = (ext == "tsv") ? "\t" : ","
                 let lines = text.components(separatedBy: .newlines)
                 let parsed = parseDelimitedRows(lines: lines, delimiter: delimiter, maxRows: 200)
@@ -227,7 +310,7 @@ public actor PreviewEngine {
 
         // 5b. Collapsible JSON Tree Preview with source toggle
         if ext == "json" {
-            if let (text, truncated) = readBoundedUTF8(url: url, maxBytes: Self.maxTextBytes),
+            if let (text, truncated) = try await Self.readBoundedUTF8Guarded(url: url, maxBytes: Self.maxTextBytes, isRemote: isRemote),
                let data = text.data(using: .utf8),
                let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) {
                 var budget = 1500
@@ -239,21 +322,36 @@ public actor PreviewEngine {
 
         // 6. Image via ImageIO (animated GIF support + EXIF camera metadata + bounded 1600px thumbnail)
         if kind == .image {
-            if ext == "gif", let src = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(src) > 1 {
-                let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
-                let w = (props?[kCGImagePropertyPixelWidth] as? Int) ?? 0
-                let h = (props?[kCGImagePropertyPixelHeight] as? Int) ?? 0
-                return .animatedImage(url: url, pixelWidth: w, pixelHeight: h, fileSize: fileSize)
-            }
-            if let payload = loadImageThumbnail(url: url, fileSize: fileSize) {
+            if isRemote {
+                if let payload = try await RemoteVolumeGuard.runOffPool(
+                    timeoutSeconds: Self.remoteContentTimeoutSeconds,
+                    at: url,
+                    operation: {
+                        Self.loadImagePayload(url: url, ext: ext, fileSize: fileSize)
+                    }
+                ) {
+                    return payload
+                }
+            } else if let payload = Self.loadImagePayload(url: url, ext: ext, fileSize: fileSize) {
                 return payload
             }
         }
 
         // 7. Archive & Disk Image inspection (.zip, .tar, .tgz, .tar.gz, .tar.bz2, .tar.xz, .iso) without extracting
         if ArchiveEngine.isSupportedArchive(url: url) {
-            let archiveEngine = ArchiveEngine()
-            if let listing = await archiveEngine.listContents(of: url) {
+            let listing: ArchiveListing?
+            if isRemote {
+                listing = try await RemoteVolumeGuard.runOffPool(
+                    timeoutSeconds: Self.remoteContentTimeoutSeconds,
+                    at: url
+                ) {
+                    Self.listArchiveContentsOffPool(of: url)
+                }
+            } else {
+                let archiveEngine = ArchiveEngine()
+                listing = await archiveEngine.listContents(of: url)
+            }
+            if let listing {
                 return .archive(
                     url: url,
                     formatLabel: listing.formatLabel,
@@ -266,14 +364,14 @@ public actor PreviewEngine {
 
         // 8. Markdown
         if kind == .markdown {
-            if let (text, truncated) = readBoundedUTF8(url: url, maxBytes: Self.maxTextBytes) {
+            if let (text, truncated) = try await Self.readBoundedUTF8Guarded(url: url, maxBytes: Self.maxTextBytes, isRemote: isRemote) {
                 return .markdown(url: url, raw: text, truncated: truncated, fileSize: fileSize)
             }
         }
 
         // 9. Code / Text (or small unknown files that are valid UTF-8)
         if kind == .code || (kind == .other && fileSize <= UInt64(Self.maxTextBytes)) {
-            if let (text, truncated) = readBoundedUTF8(url: url, maxBytes: Self.maxTextBytes) {
+            if let (text, truncated) = try await Self.readBoundedUTF8Guarded(url: url, maxBytes: Self.maxTextBytes, isRemote: isRemote) {
                 let lines = text.components(separatedBy: .newlines)
                 let lang = languageLabel(for: ext, filename: url.lastPathComponent)
                 return .code(url: url, language: lang, lines: lines, truncated: truncated, fileSize: fileSize)
@@ -281,10 +379,183 @@ public actor PreviewEngine {
         }
 
         // 10. Fallback: 4 KB Hex + ASCII dump
-        guard fm.isReadableFile(atPath: url.path) else {
+        if isRemote {
+            return try await RemoteVolumeGuard.runOffPool(
+                timeoutSeconds: Self.remoteContentTimeoutSeconds,
+                at: url
+            ) {
+                guard FileManager.default.isReadableFile(atPath: url.path) else {
+                    return .error(url: url, message: "Cannot read file (permission denied)")
+                }
+                return try Self.loadHexDump(url: url, fileSize: fileSize, kindLabel: kind.label, throwing: true)
+            }
+        }
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
             return .error(url: url, message: "Cannot read file (permission denied)")
         }
-        return loadHexDump(url: url, fileSize: fileSize, kindLabel: kind.label)
+        return (try? Self.loadHexDump(url: url, fileSize: fileSize, kindLabel: kind.label, throwing: false))
+            ?? .error(url: url, message: "Unable to read file bytes")
+    }
+
+    private final class AsyncTimeoutState<T: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<T, Error>?
+        private var workTask: Task<Void, Never>?
+        private var timerTask: Task<Void, Never>?
+        private var resumed = false
+        private var preCancelled = false
+
+        func attach(continuation: CheckedContinuation<T, Error>) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if preCancelled {
+                return false
+            }
+            self.continuation = continuation
+            return true
+        }
+
+        func attachTasks(work: Task<Void, Never>, timer: Task<Void, Never>) {
+            lock.lock()
+            if resumed || preCancelled {
+                lock.unlock()
+                work.cancel()
+                timer.cancel()
+                return
+            }
+            self.workTask = work
+            self.timerTask = timer
+            lock.unlock()
+        }
+
+        func cancelFromCaller() {
+            lock.lock()
+            preCancelled = true
+            guard !resumed else {
+                let w = workTask
+                let t = timerTask
+                workTask = nil
+                timerTask = nil
+                lock.unlock()
+                w?.cancel()
+                t?.cancel()
+                return
+            }
+            resumed = true
+            let cont = continuation
+            continuation = nil
+            let w = workTask
+            let t = timerTask
+            workTask = nil
+            timerTask = nil
+            lock.unlock()
+
+            w?.cancel()
+            t?.cancel()
+            cont?.resume(throwing: CancellationError())
+        }
+
+        func resumeOnce(with result: Result<T, Error>) {
+            lock.lock()
+            guard !resumed else {
+                lock.unlock()
+                return
+            }
+            resumed = true
+            let cont = continuation
+            continuation = nil
+            let w = workTask
+            let t = timerTask
+            workTask = nil
+            timerTask = nil
+            lock.unlock()
+
+            w?.cancel()
+            t?.cancel()
+            cont?.resume(with: result)
+        }
+    }
+
+    private func runAsyncWithTimeout<T: Sendable>(
+        seconds: TimeInterval,
+        isNetwork: Bool,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        guard isNetwork else {
+            return try await operation()
+        }
+        if Task.isCancelled {
+            throw CancellationError()
+        }
+        let state = AsyncTimeoutState<T>()
+        let nanos = UInt64(max(0.05, seconds) * 1_000_000_000)
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard state.attach(continuation: continuation) else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+
+                let workTask = Task.detached(priority: .userInitiated) {
+                    do {
+                        let value = try await operation()
+                        state.resumeOnce(with: .success(value))
+                    } catch {
+                        state.resumeOnce(with: .failure(error))
+                    }
+                }
+
+                let timerTask = Task.detached(priority: .userInitiated) {
+                    try? await Task.sleep(nanoseconds: nanos)
+                    guard !Task.isCancelled else { return }
+                    state.resumeOnce(with: .failure(RemoteVolumeError.timedOut))
+                }
+
+                state.attachTasks(work: workTask, timer: timerTask)
+            }
+        } onCancel: {
+            state.cancelFromCaller()
+        }
+    }
+
+    private nonisolated static func listArchiveContentsOffPool(of url: URL) -> ArchiveListing? {
+        let ext = url.pathExtension.lowercased()
+        let exe = (ext == "zip") ? "/usr/bin/zipinfo" : "/usr/bin/bsdtar"
+        let args = (ext == "zip") ? ["-1", url.path] : ["-tf", url.path]
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: exe)
+        proc.arguments = args
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+        } catch {
+            return nil
+        }
+        let killer = DispatchWorkItem {
+            if proc.isRunning {
+                proc.terminate()
+            }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5.2, execute: killer)
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        killer.cancel()
+        guard proc.terminationStatus == 0,
+              let output = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        let allLines = output
+            .split(separator: "\n")
+            .map(String.init)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return ArchiveListing(
+            formatLabel: ArchiveEngine.formatLabel(for: url),
+            entries: Array(allLines.prefix(Self.maxZipEntries)),
+            totalEntries: allLines.count
+        )
     }
 
     /// `nil` lets a folder that merely ends in `.epub` fall back to the normal folder/package preview.
@@ -333,13 +604,22 @@ public actor PreviewEngine {
         )
     }
 
-    private func loadDirectoryPreview(url: URL) -> PreviewPayload {
+    private nonisolated static func loadDirectoryPreview(url: URL, throwing: Bool) throws -> PreviewPayload {
         let fm = FileManager.default
-        guard let children = try? fm.contentsOfDirectory(
+        let children: [URL]
+        if throwing {
+            children = try fm.contentsOfDirectory(
+                at: url,
+                includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey],
+                options: [.skipsHiddenFiles]
+            )
+        } else if let listed = try? fm.contentsOfDirectory(
             at: url,
             includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey],
             options: [.skipsHiddenFiles]
-        ) else {
+        ) {
+            children = listed
+        } else {
             return .error(url: url, message: "Unable to read folder contents")
         }
 
@@ -423,7 +703,22 @@ public actor PreviewEngine {
         )
     }
 
-    private func loadImageThumbnail(url: URL, fileSize: UInt64) -> PreviewPayload? {
+    private struct BoundedTextResult: Sendable {
+        let text: String
+        let truncated: Bool
+    }
+
+    private nonisolated static func loadImagePayload(url: URL, ext: String, fileSize: UInt64) -> PreviewPayload? {
+        if ext == "gif", let src = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(src) > 1 {
+            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+            let w = (props?[kCGImagePropertyPixelWidth] as? Int) ?? 0
+            let h = (props?[kCGImagePropertyPixelHeight] as? Int) ?? 0
+            return .animatedImage(url: url, pixelWidth: w, pixelHeight: h, fileSize: fileSize)
+        }
+        return loadImageThumbnail(url: url, fileSize: fileSize)
+    }
+
+    private nonisolated static func loadImageThumbnail(url: URL, fileSize: UInt64) -> PreviewPayload? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
         let rawW = (props?[kCGImagePropertyPixelWidth] as? Int) ?? 0
@@ -468,24 +763,68 @@ public actor PreviewEngine {
         )
     }
 
-    private func readBoundedUTF8(url: URL, maxBytes: Int) -> (String, Bool)? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: maxBytes + 1) else { return nil }
+    private nonisolated static func readBoundedUTF8Guarded(
+        url: URL,
+        maxBytes: Int,
+        isRemote: Bool
+    ) async throws -> (String, Bool)? {
+        if isRemote {
+            let result = try await RemoteVolumeGuard.runOffPool(
+                timeoutSeconds: Self.remoteContentTimeoutSeconds,
+                at: url
+            ) {
+                try Self.readBoundedUTF8(url: url, maxBytes: maxBytes, throwing: true)
+            }
+            return result.map { ($0.text, $0.truncated) }
+        }
+        let result = try Self.readBoundedUTF8(url: url, maxBytes: maxBytes, throwing: false)
+        return result.map { ($0.text, $0.truncated) }
+    }
+
+    private nonisolated static func readBoundedUTF8(
+        url: URL,
+        maxBytes: Int,
+        throwing: Bool
+    ) throws -> BoundedTextResult? {
+        let handle: FileHandle
+        let data: Data
+        if throwing {
+            handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            data = try handle.read(upToCount: maxBytes + 1) ?? Data()
+        } else {
+            guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+            defer { try? h.close() }
+            guard let d = try? h.read(upToCount: maxBytes + 1) else { return nil }
+            data = d
+        }
         let truncated = data.count > maxBytes
         let slice = truncated ? data.prefix(maxBytes) : data
         // Reject binary files containing NUL bytes
         if slice.contains(0) { return nil }
         guard let str = String(data: slice, encoding: .utf8) else { return nil }
-        return (str, truncated)
+        return BoundedTextResult(text: str, truncated: truncated)
     }
 
-    private func loadHexDump(url: URL, fileSize: UInt64, kindLabel: String) -> PreviewPayload {
-        guard let handle = try? FileHandle(forReadingFrom: url),
-              let data = try? handle.read(upToCount: Self.maxHexBytes) else {
-            return .error(url: url, message: "Unable to read file bytes")
+    private nonisolated static func loadHexDump(
+        url: URL,
+        fileSize: UInt64,
+        kindLabel: String,
+        throwing: Bool
+    ) throws -> PreviewPayload {
+        let data: Data
+        if throwing {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            data = try handle.read(upToCount: Self.maxHexBytes) ?? Data()
+        } else {
+            guard let handle = try? FileHandle(forReadingFrom: url),
+                  let d = try? handle.read(upToCount: Self.maxHexBytes) else {
+                return .error(url: url, message: "Unable to read file bytes")
+            }
+            try? handle.close()
+            data = d
         }
-        try? handle.close()
 
         let bytes = [UInt8](data)
         var lines: [String] = []

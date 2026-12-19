@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod ebook;
+pub mod export;
 pub mod search;
 pub mod storage;
 
@@ -9,6 +10,14 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+fn to_c_string(s: String) -> *mut c_char {
+    let sanitized = if s.contains('\0') { s.replace('\0', "") } else { s };
+    match CString::new(sanitized) {
+        Ok(cs) => cs.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
 
 fn to_c_json<T: serde::Serialize>(val: &T) -> *mut c_char {
     let json = serde_json::to_string(val).unwrap_or_else(|_| "[]".to_string());
@@ -220,6 +229,65 @@ pub unsafe extern "C" fn explorer_core_extract_clean(
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Parses natural EN/VI file-type queries (returns JSON `FileTypeQuery`).
+///
+/// # Safety
+/// `query` must be NULL or a valid NUL-terminated UTF-8 C string.
+/// Free the returned string with `explorer_core_free_string`.
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_parse_file_type_query(query: *const c_char) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let q = from_c_str(query).unwrap_or_default();
+        to_c_json(&export::parse_file_type_query(&q))
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Generates a UTF-8 M3U8 playlist from a JSON array of `ExportItem` (returns raw M3U8 text).
+///
+/// # Safety
+/// `items_json` must be NULL or a valid NUL-terminated UTF-8 C string.
+/// Free the returned string with `explorer_core_free_string`.
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_generate_m3u8(items_json: *const c_char) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let items: Vec<export::ExportItem> = from_c_str(items_json)
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        to_c_string(export::generate_m3u8(&items))
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Generates a self-contained HTML5 file list from a JSON array of `ExportItem` (returns raw HTML text).
+///
+/// # Safety
+/// Each pointer argument must be NULL or a valid NUL-terminated UTF-8 C string.
+/// Free the returned string with `explorer_core_free_string`.
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_generate_html_list(
+    title: *const c_char,
+    query: *const c_char,
+    base_dir: *const c_char,
+    items_json: *const c_char,
+) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let title_str = from_c_str(title).unwrap_or_default();
+        let query_str = from_c_str(query).unwrap_or_default();
+        let base = from_c_str(base_dir).filter(|s| !s.is_empty());
+        let items: Vec<export::ExportItem> = from_c_str(items_json)
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        to_c_string(export::generate_html_file_list(
+            &title_str,
+            &query_str,
+            base.as_deref(),
+            &items,
+        ))
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,6 +376,14 @@ mod tests {
         assert!(with_icloud.iter().any(|h| h.name == "vacation.mp4"));
         assert!(!with_icloud.iter().any(|h| h.name.contains("hidden_secret")));
 
+        // Searching directly inside a dot-prefixed root (e.g. ~/.config or tempfile::tempdir()) must work
+        let dot_root = dir.join(".hidden_root");
+        fs::create_dir_all(&dot_root).unwrap();
+        fs::write(dot_root.join("inside.mp4"), vec![3u8; 32]).unwrap();
+        let in_dot_root = search::fast_dir_search(&dot_root, "", "mp4", 50, None);
+        assert_eq!(in_dot_root.len(), 1);
+        assert_eq!(in_dot_root[0].name, "inside.mp4");
+
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -359,6 +435,25 @@ mod tests {
             let p2 = explorer_core_extract_clean(std::ptr::null(), std::ptr::null());
             assert!(!p2.is_null());
             explorer_core_free_string(p2);
+
+            let p3 = explorer_core_parse_file_type_query(std::ptr::null());
+            assert!(!p3.is_null());
+            explorer_core_free_string(p3);
+
+            let p4 = explorer_core_generate_m3u8(std::ptr::null());
+            assert!(!p4.is_null());
+            assert_eq!(CStr::from_ptr(p4).to_str().unwrap(), "#EXTM3U\n");
+            explorer_core_free_string(p4);
+
+            let p5 = explorer_core_generate_html_list(
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+            assert!(!p5.is_null());
+            assert!(CStr::from_ptr(p5).to_str().unwrap().contains("<!DOCTYPE html>"));
+            explorer_core_free_string(p5);
 
             explorer_core_free_string(std::ptr::null_mut());
         }

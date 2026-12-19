@@ -518,10 +518,14 @@ pub fn fast_dir_search(
     let walker = WalkDir::new(root)
         .skip_hidden(false)
         .follow_links(false)
-        .process_read_dir(move |_depth, _path, _state, children| {
+        .process_read_dir(move |depth, _path, _state, children| {
             // Stop descending as soon as the caller cancels (user typed a newer query).
             if walk_cancel.as_ref().is_some_and(|f| f.load(Ordering::Relaxed)) {
                 children.clear();
+                return;
+            }
+            // Never filter out the search root itself even when its name starts with '.' (e.g. ~/.config, .tmp*).
+            if depth.is_none() {
                 return;
             }
             for entry in children.iter_mut().flatten() {

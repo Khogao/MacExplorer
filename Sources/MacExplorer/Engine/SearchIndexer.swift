@@ -325,78 +325,10 @@ public actor SearchIndexer {
     }
 
     /// Parses natural English / Vietnamese file-type queries such as `"video files"`, `"phim"`,
-    /// `"video files 2024"`, `"audio"`, `"images"`, `"ảnh"`, `"pdf"`, `"kind:video"`.
+    /// `"video files 2024"`, `"audio"`, `"images"`, `"ảnh"`, `"pdf"`, `"kind:video"` via the shared Rust core.
     public nonisolated static func parseFileTypeQuery(_ raw: String) -> (kind: FileKind?, remainingTokens: [String]) {
-        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let rawTokens = lower.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        guard !rawTokens.isEmpty else { return (nil, []) }
-
-        let noiseWords: Set<String> = ["file", "files", "tệp", "tep", "loại", "loai", "all", "tất", "cả"]
-        let kindMap: [String: FileKind] = [
-            "video": .video, "videos": .video, "phim": .video, "movie": .video, "movies": .video,
-            "clip": .video, "clips": .video, "kind:video": .video, "kind:movie": .video,
-            "audio": .audio, "music": .audio, "nhạc": .audio, "nhac": .audio,
-            "song": .audio, "songs": .audio, "kind:audio": .audio, "kind:music": .audio,
-            "image": .image, "images": .image, "photo": .image, "photos": .image,
-            "picture": .image, "pictures": .image, "ảnh": .image, "anh": .image,
-            "hình": .image, "hinh": .image, "kind:image": .image, "kind:photo": .image,
-            "pdf": .document, "pdfs": .document, "kind:pdf": .document,
-            "doc": .document, "docs": .document, "document": .document, "documents": .document,
-            "word": .document, "office": .document, "kind:doc": .document, "kind:document": .document,
-            "excel": .document, "spreadsheet": .document, "spreadsheets": .document,
-            "sheet": .document, "sheets": .document, "kind:excel": .document,
-            "markdown": .markdown, "md": .markdown, "kind:markdown": .markdown,
-            "archive": .archive, "archives": .archive, "zip": .archive, "nén": .archive, "kind:archive": .archive,
-            "code": .code, "source": .code, "script": .code, "scripts": .code, "kind:code": .code,
-        ]
-
-        // Filter by type only when intent is explicit: a `kind:` token, a "file/tệp/loại" marker, or a
-        // one-word query. Otherwise "Tuan Anh" or "word count" stay plain filename searches.
-        let intentMarkers: Set<String> = ["file", "files", "tệp", "tep", "loại", "loai"]
-        let explicitType = rawTokens.count == 1
-            || rawTokens.contains { $0.hasPrefix("kind:") || intentMarkers.contains($0) }
-        guard explicitType else { return (nil, rawTokens) }
-
-        var detectedKind: FileKind? = nil
-        var remaining: [String] = []
-        for tok in rawTokens {
-            if detectedKind == nil, let mapped = kindMap[tok] {
-                detectedKind = mapped
-            } else if detectedKind != nil, noiseWords.contains(tok) {
-                continue
-            } else {
-                remaining.append(tok)
-            }
-        }
-
-        // Handle "file video" / "tệp phim" where noise word came before the kind keyword
-        if detectedKind != nil {
-            remaining.removeAll { noiseWords.contains($0) }
-        }
-        return (detectedKind, remaining)
-    }
-
-    private nonisolated static func extensionsCSV(for kind: FileKind) -> String {
-        switch kind {
-        case .video:
-            return "mp4,mkv,avi,mov,webm,wmv,flv,m4v,mpg,mpeg,vob,mts,m2ts,vid,3gp,ogv,rmvb,asf,divx,m3u8,mpd"
-        case .audio:
-            return "mp3,wav,flac,ogg,m4a,aac,opus,aiff,aif,alac,caf,wma,ape,wv,dsf,mpc,ac3,dts,mid,midi"
-        case .image:
-            return "png,jpg,jpeg,gif,webp,bmp,ico,tif,tiff,svg,heic,heif,avif,raw,cr2,nef,arw,raf,dng,psd"
-        case .document:
-            return "pdf,doc,docx,xls,xlsx,ppt,pptx,pages,numbers,key,odt,rtf"
-        case .markdown:
-            return "md,markdown,mdx"
-        case .archive:
-            return "zip,7z,rar,tar,gz,tgz,xz,zst,bz2,dmg,pkg,iso"
-        case .code:
-            return "rs,py,js,jsx,ts,tsx,c,h,cpp,hpp,cc,m,mm,cs,go,java,kt,swift,rb,php,lua,zig,sh,bash,zsh,fish,ps1,bat,cmd,json,toml,yaml,yml,xml,plist,html,htm,css,scss,sql,ini,cfg,conf,env,txt,log,csv,tsv,gitignore,dockerfile,makefile,xcconfig,pbxproj,pine"
-        case .executable:
-            return "app,command,tool,dylib,framework,bundle"
-        case .directory, .other:
-            return ""
-        }
+        let parsed = RustCoreBridge.parseFileTypeQuery(raw)
+        return (parsed.fileKind, parsed.remaining_tokens)
     }
 
     /// Recursively searches a directory and all its subdirectories (including external NTFS/SMB volumes)
@@ -411,13 +343,13 @@ public actor SearchIndexer {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return ([], 0) }
 
-        let parsed = parseFileTypeQuery(trimmed)
-        let kindFilter = parsed.kind
-        let tokens = parsed.remainingTokens
+        let parsed = RustCoreBridge.parseFileTypeQuery(trimmed)
+        let kindFilter = parsed.fileKind
+        let tokens = parsed.remaining_tokens
         guard kindFilter != nil || !tokens.isEmpty else { return ([], 0) }
 
         // Fast path: multi-threaded Rust `jwalk` parallel directory search
-        let extsCSV = kindFilter.map(extensionsCSV(for:)) ?? ""
+        let extsCSV = parsed.extensions_csv
         if let rustHits = RustCoreBridge.fastDirSearchSync(
             at: rootDir,
             tokens: tokens.joined(separator: " "),

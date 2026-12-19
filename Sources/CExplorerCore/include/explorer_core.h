@@ -17,6 +17,9 @@ void explorer_core_cancel_token_cancel(void *token);
 void explorer_core_cancel_token_free(void *token);
 char *explorer_core_search_dir(const char *root_path, const char *tokens, const char *exts_csv, uint32_t max_results, const void *cancel_token);
 char *explorer_core_extract_clean(const char *archive_path, const char *dest_dir);
+char *explorer_core_parse_file_type_query(const char *query);
+char *explorer_core_generate_m3u8(const char *items_json);
+char *explorer_core_generate_html_list(const char *title, const char *query, const char *base_dir, const char *items_json);
 
 #ifdef __cplusplus
 }

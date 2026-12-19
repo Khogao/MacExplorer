@@ -246,6 +246,7 @@ public struct DriveInfo: Identifiable, Hashable, Sendable {
     public let deviceNode: String?
     /// Partition behind an anylinuxfs/loopback NFS mount (`/dev/disk5s3`); such volumes are local Linux disks, not network shares.
     public let linuxSourceDevice: String?
+    public let remoteURL: String?
 
     public init(
         name: String,
@@ -258,7 +259,8 @@ public struct DriveInfo: Identifiable, Hashable, Sendable {
         isNTFS: Bool = false,
         isReadOnly: Bool = false,
         deviceNode: String? = nil,
-        linuxSourceDevice: String? = nil
+        linuxSourceDevice: String? = nil,
+        remoteURL: String? = nil
     ) {
         self.name = name
         self.root = root
@@ -271,6 +273,7 @@ public struct DriveInfo: Identifiable, Hashable, Sendable {
         self.isReadOnly = isReadOnly
         self.deviceNode = deviceNode
         self.linuxSourceDevice = linuxSourceDevice
+        self.remoteURL = remoteURL
     }
 
     public var usedFraction: Double {
@@ -355,13 +358,18 @@ public struct TabState: Identifiable {
         if currentDir.path == "/" {
             return "Macintosh HD"
         }
+        if currentDir.standardizedFileURL == PowerToolsEngine.iCloudDriveURL() {
+            return "iCloud Drive"
+        }
         let name = currentDir.lastPathComponent
         return name.isEmpty ? currentDir.path : name
     }
 
     public var canGoBack: Bool { historyIndex > 0 }
     public var canGoForward: Bool { historyIndex + 1 < history.count }
-    public var canGoUp: Bool { currentDir.path != "/" }
+    public var canGoUp: Bool {
+        currentDir.path != "/" && currentDir.standardizedFileURL != PowerToolsEngine.iCloudDriveURL()
+    }
 
     @discardableResult
     public mutating func navigateTo(_ target: URL) -> UInt64 {
@@ -575,8 +583,24 @@ public func formatDate(_ date: Date?) -> String {
     return sharedDateFormatter.string(from: date)
 }
 
-public func breadcrumbSegments(for url: URL) -> [(String, URL)] {
+public func breadcrumbSegments(
+    for url: URL,
+    home: URL = FileManager.default.homeDirectoryForCurrentUser
+) -> [(String, URL)] {
     let std = url.standardizedFileURL
+    let cloudRoot = PowerToolsEngine.iCloudDriveURL(home: home)
+    if std.path == cloudRoot.path || std.path.hasPrefix(cloudRoot.path + "/") {
+        var segments: [(String, URL)] = [("iCloud Drive", cloudRoot)]
+        let suffix = String(std.path.dropFirst(cloudRoot.path.count))
+        var current = cloudRoot
+        for comp in suffix.split(separator: "/") where !comp.isEmpty {
+            let name = String(comp)
+            current = current.appendingPathComponent(name).standardizedFileURL
+            segments.append((name, current))
+        }
+        return segments
+    }
+
     let comps = std.pathComponents
     var segments: [(String, URL)] = []
     var current = URL(fileURLWithPath: "/")

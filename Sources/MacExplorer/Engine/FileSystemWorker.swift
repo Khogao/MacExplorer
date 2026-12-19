@@ -1,10 +1,20 @@
 import Foundation
 import AppKit
+import NetFS
 
 public actor FileSystemWorker {
     public init() {}
 
-    public func listDirectory(at url: URL) throws -> [FileEntry] {
+    public func listDirectory(at url: URL) async throws -> [FileEntry] {
+        if RemoteVolumeGuard.isNetworkFilesystem(at: url) {
+            return try await RemoteVolumeGuard.runOffPool(timeoutSeconds: 8.0, at: url) {
+                try Self.performListDirectory(at: url)
+            }
+        }
+        return try Self.performListDirectory(at: url)
+    }
+
+    private nonisolated static func performListDirectory(at url: URL) throws -> [FileEntry] {
         let fm = FileManager.default
         let keys: [URLResourceKey] = [
             .isDirectoryKey,
@@ -24,6 +34,10 @@ public actor FileSystemWorker {
         var results: [FileEntry] = []
         results.reserveCapacity(urls.count)
 
+        let dirPath = url.standardizedFileURL.path
+        let inICloudMobileDocs = dirPath.hasSuffix("/Library/Mobile Documents")
+            || dirPath.hasSuffix("/Library/Mobile Documents/com~apple~CloudDocs")
+
         for itemURL in urls {
             let values = try? itemURL.resourceValues(forKeys: Set(keys))
             let rawName = values?.name ?? itemURL.lastPathComponent
@@ -39,7 +53,8 @@ public actor FileSystemWorker {
             let modified = values?.contentModificationDate
             let created = values?.creationDate
             let isCloudOnly = cloudMeta != nil
-            let isHidden = isCloudOnly ? false : ((values?.isHidden ?? false) || name.hasPrefix(".") || name.hasPrefix("$"))
+            let isSystemICloudContainer = inICloudMobileDocs && isDir && PowerToolsEngine.isICloudContainerDirectoryName(rawName)
+            let isHidden = isCloudOnly ? false : ((values?.isHidden ?? false) || name.hasPrefix(".") || name.hasPrefix("$") || isSystemICloudContainer)
             let nativeTag = values?.tagNames.flatMap { FinderTag.fromNativeTagNames($0) }
 
             results.append(FileEntry(
@@ -104,7 +119,7 @@ public actor FileSystemWorker {
     }
 
     /// `linuxFsTypes`: mount path → fs type from `anylinuxfs status`, used to badge Linux volumes served over local NFS.
-    public func listVolumes(linuxFsTypes: [String: String] = [:]) -> [DriveInfo] {
+    public func listVolumes(linuxFsTypes: [String: String] = [:]) async -> [DriveInfo] {
         let keys: [URLResourceKey] = [
             .volumeNameKey,
             .volumeTotalCapacityKey,
@@ -117,7 +132,7 @@ public actor FileSystemWorker {
             .volumeIsInternalKey,
         ]
         guard let rawURLs = FileManager.default.mountedVolumeURLs(
-            includingResourceValuesForKeys: keys,
+            includingResourceValuesForKeys: nil,
             options: []
         ) else {
             return []
@@ -140,60 +155,123 @@ public actor FileSystemWorker {
 
         var drives: [DriveInfo] = []
         for url in urls {
-            let values = try? url.resourceValues(forKeys: Set(keys))
-            let name = values?.volumeName ?? url.lastPathComponent
-            let stat = NTFSManager.statVolume(at: url)
-            let capacity = Self.resolveVolumeCapacity(
-                totalResource: values?.volumeTotalCapacity.map { Int64($0) },
-                freeImportant: values?.volumeAvailableCapacityForImportantUsage,
-                freeStandard: values?.volumeAvailableCapacity.map { Int64($0) },
-                statTotal: stat.totalBytes,
-                statFree: stat.freeBytes
-            )
-            let total = capacity.totalBytes
-            let free = capacity.freeBytes
-            let rawFormat = values?.volumeLocalizedFormatDescription ?? "APFS"
-            let formatShort: String
-            if rawFormat.localizedCaseInsensitiveContains("APFS") {
-                formatShort = "APFS"
-            } else if rawFormat.localizedCaseInsensitiveContains("SMB") {
-                formatShort = "SMB"
-            } else if rawFormat.localizedCaseInsensitiveContains("ExFAT") {
-                formatShort = "ExFAT"
-            } else if rawFormat.localizedCaseInsensitiveContains("NTFS") {
-                formatShort = "NTFS"
-            } else if rawFormat.localizedCaseInsensitiveContains("HFS") {
-                formatShort = "HFS+"
+            if RemoteVolumeGuard.isNetworkFilesystem(at: url) {
+                if let drive = try? await RemoteVolumeGuard.runOffPool(timeoutSeconds: 4.0, at: url, operation: {
+                    Self.inspectVolume(at: url, keys: keys, linuxFsTypes: linuxFsTypes)
+                }) {
+                    drives.append(drive)
+                } else {
+                    let stat = NTFSManager.statVolume(at: url)
+                    let formatShort = Self.resolveFormatLabel(rawFormat: "", fsType: stat.fsType)
+                    drives.append(DriveInfo(
+                        name: url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent,
+                        root: url.standardizedFileURL,
+                        formatName: formatShort,
+                        totalBytes: stat.totalBytes,
+                        freeBytes: stat.freeBytes,
+                        isNetwork: true,
+                        isRemovable: false,
+                        isNTFS: false,
+                        isReadOnly: stat.isReadOnly,
+                        deviceNode: stat.deviceNode,
+                        linuxSourceDevice: nil,
+                        remoteURL: stat.deviceNode
+                    ))
+                }
             } else {
-                formatShort = String(rawFormat.prefix(8))
+                drives.append(Self.inspectVolume(at: url, keys: keys, linuxFsTypes: linuxFsTypes))
             }
-            let mountedFrom = stat.deviceNode ?? ""
-            let isLocalLinuxNFS = LinuxVolumeInfo.isLocalLinuxNFS(mountedFrom: mountedFrom, fsType: stat.fsType)
-            let linuxFsType = linuxFsTypes[url.standardizedFileURL.path]
-            let isLocal = (values?.volumeIsLocal ?? true) || isLocalLinuxNFS
-            // Fixed USB/Thunderbolt disks report removable = ejectable = false; only isInternal tells them apart.
-            let isRemovable = (values?.volumeIsRemovable ?? false) || (values?.volumeIsEjectable ?? false)
-                || values?.volumeIsInternal == false || isLocalLinuxNFS
-            let isNTFS = formatShort == "NTFS"
-                || (isLocalLinuxNFS && (linuxFsType?.lowercased().hasPrefix("ntfs") ?? false))
-                || (stat.fsType?.localizedCaseInsensitiveContains("ntfs") ?? false)
-                || (stat.fsType?.localizedCaseInsensitiveContains("fuse") ?? false && rawFormat.localizedCaseInsensitiveContains("ntfs"))
-            let isReadOnly = stat.isReadOnly
-            drives.append(DriveInfo(
-                name: name.isEmpty ? url.path : name,
-                root: url.standardizedFileURL,
-                formatName: isNTFS ? "NTFS" : (isLocalLinuxNFS ? (LinuxVolumeInfo.badge(fsType: linuxFsType) ?? "Linux") : formatShort),
-                totalBytes: total,
-                freeBytes: free,
-                isNetwork: !isLocal,
-                isRemovable: isRemovable,
-                isNTFS: isNTFS,
-                isReadOnly: isReadOnly,
-                deviceNode: isLocalLinuxNFS ? nil : stat.deviceNode,
-                linuxSourceDevice: isLocalLinuxNFS ? (LinuxVolumeInfo.anylinuxfsSourceDevice(mountedFrom: mountedFrom) ?? mountedFrom) : nil
-            ))
         }
         return drives
+    }
+
+    private nonisolated static func inspectVolume(
+        at url: URL,
+        keys: [URLResourceKey],
+        linuxFsTypes: [String: String]
+    ) -> DriveInfo {
+        let values = try? url.resourceValues(forKeys: Set(keys))
+        let name = values?.volumeName ?? url.lastPathComponent
+        let stat = NTFSManager.statVolume(at: url)
+        let capacity = Self.resolveVolumeCapacity(
+            totalResource: values?.volumeTotalCapacity.map { Int64($0) },
+            freeImportant: values?.volumeAvailableCapacityForImportantUsage,
+            freeStandard: values?.volumeAvailableCapacity.map { Int64($0) },
+            statTotal: stat.totalBytes,
+            statFree: stat.freeBytes
+        )
+        let total = capacity.totalBytes
+        let free = capacity.freeBytes
+        let rawFormat = values?.volumeLocalizedFormatDescription ?? "APFS"
+        let formatShort = Self.resolveFormatLabel(rawFormat: rawFormat, fsType: stat.fsType)
+
+        let mountedFrom = stat.deviceNode ?? ""
+        let isLocalLinuxNFS = LinuxVolumeInfo.isLocalLinuxNFS(mountedFrom: mountedFrom, fsType: stat.fsType)
+        let linuxFsType = linuxFsTypes[url.standardizedFileURL.path]
+        let isLocal = (values?.volumeIsLocal ?? true) || isLocalLinuxNFS
+        let isNetwork = !isLocal
+        // Fixed USB/Thunderbolt disks report removable = ejectable = false; only isInternal tells them apart.
+        let isRemovable = (values?.volumeIsRemovable ?? false) || (values?.volumeIsEjectable ?? false)
+            || values?.volumeIsInternal == false || isLocalLinuxNFS
+        let isNTFS = formatShort == "NTFS"
+            || (isLocalLinuxNFS && (linuxFsType?.lowercased().hasPrefix("ntfs") ?? false))
+            || (stat.fsType?.localizedCaseInsensitiveContains("ntfs") ?? false)
+            || (stat.fsType?.localizedCaseInsensitiveContains("fuse") ?? false && rawFormat.localizedCaseInsensitiveContains("ntfs"))
+        let isReadOnly = stat.isReadOnly
+
+        let remoteURL: String?
+        if isNetwork {
+            let remountCF = NetFSCopyURLForRemountingVolume(url as CFURL)?.takeRetainedValue()
+            let remountStr = (remountCF as URL?)?.absoluteString
+            if let remountStr, !remountStr.isEmpty {
+                remoteURL = remountStr
+            } else {
+                remoteURL = stat.deviceNode
+            }
+        } else {
+            remoteURL = nil
+        }
+
+        return DriveInfo(
+            name: name.isEmpty ? url.path : name,
+            root: url.standardizedFileURL,
+            formatName: isNTFS ? "NTFS" : (isLocalLinuxNFS ? (LinuxVolumeInfo.badge(fsType: linuxFsType) ?? "Linux") : formatShort),
+            totalBytes: total,
+            freeBytes: free,
+            isNetwork: isNetwork,
+            isRemovable: isRemovable,
+            isNTFS: isNTFS,
+            isReadOnly: isReadOnly,
+            deviceNode: isLocalLinuxNFS ? nil : stat.deviceNode,
+            linuxSourceDevice: isLocalLinuxNFS ? (LinuxVolumeInfo.anylinuxfsSourceDevice(mountedFrom: mountedFrom) ?? mountedFrom) : nil,
+            remoteURL: remoteURL
+        )
+    }
+
+    public nonisolated static func resolveFormatLabel(rawFormat: String, fsType: String?) -> String {
+        let fsLower = (fsType ?? "").lowercased()
+        if rawFormat.localizedCaseInsensitiveContains("APFS") {
+            return "APFS"
+        }
+        if fsLower == "smbfs" || rawFormat.localizedCaseInsensitiveContains("SMB") {
+            return "SMB"
+        }
+        if fsLower == "nfs" || rawFormat.localizedCaseInsensitiveContains("NFS") {
+            return "NFS"
+        }
+        if fsLower == "webdav" || rawFormat.localizedCaseInsensitiveContains("WebDAV") {
+            return "WebDAV"
+        }
+        if rawFormat.localizedCaseInsensitiveContains("ExFAT") {
+            return "ExFAT"
+        }
+        if rawFormat.localizedCaseInsensitiveContains("NTFS") {
+            return "NTFS"
+        }
+        if rawFormat.localizedCaseInsensitiveContains("HFS") {
+            return "HFS+"
+        }
+        return rawFormat.isEmpty ? "Network" : String(rawFormat.prefix(8))
     }
 
     /// Resolves total & available bytes for a mounted volume.
@@ -339,7 +417,16 @@ public actor FileSystemWorker {
         return count
     }
 
-    public func getProperties(for url: URL) throws -> FileProperties {
+    public func getProperties(for url: URL) async throws -> FileProperties {
+        if RemoteVolumeGuard.isNetworkFilesystem(at: url) {
+            return try await RemoteVolumeGuard.runOffPool(timeoutSeconds: 8.0, at: url) {
+                try Self.performGetProperties(for: url)
+            }
+        }
+        return try Self.performGetProperties(for: url)
+    }
+
+    private nonisolated static func performGetProperties(for url: URL) throws -> FileProperties {
         let fm = FileManager.default
         let attrs = try fm.attributesOfItem(atPath: url.path)
         let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isHiddenKey])

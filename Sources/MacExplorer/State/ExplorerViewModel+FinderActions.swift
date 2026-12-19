@@ -107,19 +107,45 @@ extension ExplorerViewModel {
 
     public func createNewFile(stem: String = "Untitled", ext: String = "txt") {
         guard let dir = currentTab?.currentDir else { return }
-        let fm = FileManager.default
-        var target = dir.appendingPathComponent("\(stem).\(ext)")
-        var n = 2
-        while fm.fileExists(atPath: target.path) {
-            target = dir.appendingPathComponent("\(stem) \(n).\(ext)")
-            n += 1
-        }
-        do {
-            try Data().write(to: target, options: .atomic)
-            showToast("Created \(target.lastPathComponent)")
-            navigate(to: dir, selectAfterLoad: target)
-        } catch {
-            showToast("Cannot create file: \(error.localizedDescription)", isError: true)
+        let stdDir = dir.standardizedFileURL
+        let cleanStem = stem
+        let cleanExt = ext
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let createOperation: @Sendable () throws -> URL = {
+                let fm = FileManager.default
+                var target = stdDir.appendingPathComponent("\(cleanStem).\(cleanExt)")
+                var n = 2
+                while fm.fileExists(atPath: target.path) {
+                    target = stdDir.appendingPathComponent("\(cleanStem) \(n).\(cleanExt)")
+                    n += 1
+                }
+                try Data().write(to: target, options: .atomic)
+                return target.standardizedFileURL
+            }
+
+            do {
+                let created: URL
+                if RemoteVolumeGuard.isNetworkFilesystem(at: stdDir) {
+                    created = try await RemoteVolumeGuard.runOffPool(
+                        timeoutSeconds: 8.0,
+                        at: stdDir,
+                        operation: createOperation
+                    )
+                } else {
+                    created = try createOperation()
+                }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.showToast("Created \(created.lastPathComponent)")
+                    if self.currentTab?.currentDir.standardizedFileURL == stdDir {
+                        self.navigate(to: stdDir, selectAfterLoad: created)
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Cannot create file: \(error.localizedDescription)", isError: true)
+                }
+            }
         }
     }
 

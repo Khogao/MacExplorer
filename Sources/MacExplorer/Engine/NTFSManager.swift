@@ -1,4 +1,5 @@
 import Foundation
+import DiskArbitration
 import Darwin
 
 public enum NTFSBackend: String, Sendable {
@@ -306,10 +307,15 @@ public actor NTFSManager {
     /// Safely flushes and ejects an external/NTFS volume (handles both standard disks and anylinuxfs mounts).
     public func ejectVolume(drive: DriveInfo) async throws {
         let status = detectDriverStatus()
-        if drive.isNetwork || drive.linuxSourceDevice != nil, let anylinuxfs = status.anylinuxfsPath {
+        if drive.linuxSourceDevice != nil {
             let (code, _) = try runProcess(executable: "/sbin/umount", arguments: [drive.root.path])
             if code == 0 { return }
-            _ = try? runProcess(executable: anylinuxfs, arguments: ["stop"])
+            if let anylinuxfs = status.anylinuxfsPath {
+                _ = try? runProcess(executable: anylinuxfs, arguments: ["stop"])
+            }
+        } else if drive.isNetwork {
+            let (code, _) = try runProcess(executable: "/sbin/umount", arguments: [drive.root.path])
+            if code == 0 { return }
         }
 
         let target: String
@@ -343,6 +349,23 @@ public actor NTFSManager {
         return LinuxVolumeInfo.parseAnylinuxfsStatus(String(decoding: data, as: UTF8.self))
     }
 
+    /// Verifies that a BSD device node is syntactically safe and still present in devfs (`/dev/diskXsY`).
+    public nonisolated static func isDeviceNodeConnected(
+        _ deviceNode: String,
+        existsCheck: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> Bool {
+        isValidBSDDeviceNode(deviceNode) && existsCheck(deviceNode)
+    }
+
+    /// Confirms an external Linux partition is still physically attached right now (both `/dev` node and `diskutil`).
+    public func isLinuxPartitionConnected(_ partition: ExternalLinuxPartition) -> Bool {
+        guard Self.isDeviceNodeConnected(partition.deviceNode) else { return false }
+        guard let data = try? runProcessOutput(executable: "/usr/sbin/diskutil", arguments: ["list", "-plist", "external"]) else {
+            return false
+        }
+        return LinuxVolumeInfo.parsePartitions(plist: data).contains { $0.deviceNode == partition.deviceNode }
+    }
+
     /// Shown to the user before mounting, and exactly what runs (with administrator rights).
     public nonisolated static func linuxMountCommand(anylinuxfsPath: String, deviceNode: String, readOnly: Bool) -> String {
         readOnly ? "\(anylinuxfsPath) mount -o ro \(deviceNode)" : "\(anylinuxfsPath) mount \(deviceNode)"
@@ -350,12 +373,15 @@ public actor NTFSManager {
 
     /// Mounts a Linux partition (`ext4`/`Btrfs`/`XFS`) safely via `anylinuxfs` (zero raw block writes from app).
     public func mountLinuxPartition(_ partition: ExternalLinuxPartition, readOnly: Bool) async throws -> URL {
+        guard Self.isValidBSDDeviceNode(partition.deviceNode) else {
+            throw "Invalid BSD device node '\(partition.deviceNode)'."
+        }
+        guard Self.isDeviceNodeConnected(partition.deviceNode) else {
+            throw "Drive is no longer connected."
+        }
         let status = detectDriverStatus()
         guard let anylinuxfs = status.anylinuxfsPath else {
             throw "Install anylinuxfs to mount Linux partitions (\(status.installCommand))"
-        }
-        guard Self.isValidBSDDeviceNode(partition.deviceNode) else {
-            throw "Invalid BSD device node '\(partition.deviceNode)'."
         }
         let roFlag = readOnly ? " -o ro" : ""
         let sh = "/usr/bin/nohup '\(anylinuxfs)' mount\(roFlag) '\(partition.deviceNode)' >/dev/null 2>&1 </dev/null & sleep 2"
@@ -396,5 +422,94 @@ public actor NTFSManager {
         let errText = String(data: errData, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return (proc.terminationStatus, errText)
+    }
+}
+
+/// Watches macOS DiskArbitration for physical disk plug/unplug events (including unmounted Linux disks
+/// that never emit `NSWorkspace.didMountNotification` / `didUnmountNotification`).
+public final class DiskArbitrationMonitor: @unchecked Sendable {
+    private final class CallbackState: @unchecked Sendable {
+        let queue: DispatchQueue
+        private let lock = NSLock()
+        private var isActive = true
+        private var pendingWork: DispatchWorkItem?
+        private var onDiskChange: (@Sendable () -> Void)?
+
+        init(queue: DispatchQueue, onDiskChange: @escaping @Sendable () -> Void) {
+            self.queue = queue
+            self.onDiskChange = onDiskChange
+        }
+
+        func scheduleRefresh() {
+            lock.lock()
+            guard isActive, let handler = onDiskChange else {
+                lock.unlock()
+                return
+            }
+            pendingWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.stillActive() else { return }
+                handler()
+            }
+            pendingWork = work
+            lock.unlock()
+            queue.asyncAfter(deadline: .now() + .milliseconds(300), execute: work)
+        }
+
+        private func stillActive() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return isActive
+        }
+
+        func invalidate() {
+            lock.lock()
+            isActive = false
+            pendingWork?.cancel()
+            pendingWork = nil
+            onDiskChange = nil
+            lock.unlock()
+        }
+    }
+
+    private let queue = DispatchQueue(label: "com.khogao.MacExplorer.diskArbitration", qos: .utility)
+    private let session: DASession?
+    private let state: CallbackState
+    private let retainedContext: UnsafeMutableRawPointer?
+
+    public init(onDiskChange: @escaping @Sendable () -> Void) {
+        let state = CallbackState(queue: queue, onDiskChange: onDiskChange)
+        self.state = state
+        self.session = DASessionCreate(kCFAllocatorDefault)
+        guard let session else {
+            self.retainedContext = nil
+            return
+        }
+
+        // Retain `state` for the lifetime of the registered DiskArbitration callbacks; released
+        // asynchronously on `queue` in `deinit` after detaching the session (0 UAF, 0 deadlock).
+        let ctx = Unmanaged.passRetained(state).toOpaque()
+        self.retainedContext = ctx
+        let callback: DADiskAppearedCallback = { _, rawCtx in
+            guard let rawCtx else { return }
+            let s = Unmanaged<CallbackState>.fromOpaque(rawCtx).takeUnretainedValue()
+            s.scheduleRefresh()
+        }
+        DARegisterDiskAppearedCallback(session, nil, callback, ctx)
+        DARegisterDiskDisappearedCallback(session, nil, callback, ctx)
+        DASessionSetDispatchQueue(session, queue)
+    }
+
+    deinit {
+        state.invalidate()
+        if let session {
+            DASessionSetDispatchQueue(session, nil)
+        }
+        if let ctx = retainedContext {
+            let unmanaged = Unmanaged<CallbackState>.fromOpaque(ctx)
+            queue.async {
+                unmanaged.release()
+            }
+        }
     }
 }

@@ -4,9 +4,8 @@ Deferred work, newest first. Windows-specific notes live in `Rustplorer/TODOS.md
 
 ## Deferred (decided by anh Phi, 2026-12-19)
 
-- [ ] **D2 — move type-filter search and M3U8/HTML export into `rust-core`.**
-  Today they exist only in Swift (`SearchIndexer.parseFileTypeQuery`, `PowerToolsEngine.generateM3U8Playlist` / `generateHTMLFileList`).
-  Port to Rust with golden tests that mirror the Swift tests, switch Swift to call the FFI, then Rustplorer can use them.
+- [x] **D2 — move type-filter search and M3U8/HTML export into `rust-core`.**
+  Done in `rust-core/src/export.rs` + C FFI (`lib.rs`, `explorer_core.h`, `RustCoreBridge.swift`), verified 100% parity with Golden Parity Tests (`D2ExportParityTests`), and wired into `SearchIndexer` & `PowerToolsEngine`.
   Rustplorer keeps its own content search (richer: docx/xlsx text, ranking) — do **not** replace it with `fast_content_search`.
 - [ ] **Port `TransferQueueEngine` to Rust** (deferred 2026-12-18; after D2).
 

@@ -80,46 +80,6 @@ public enum FinderTag: String, CaseIterable, Hashable, Codable, Sendable {
     }
 }
 
-public struct NetworkLocation: Identifiable, Hashable, Codable, Sendable {
-    public var id: String { address.lowercased() }
-    public let label: String
-    public let address: String
-
-    public init(label: String, address: String) {
-        self.label = label
-        self.address = address
-    }
-}
-
-/// Normalizes macOS SMB (`smb://nas/share`) or Windows UNC (`\\nas\share`) to `smb://nas/share`.
-public func normalizeSMBAddress(_ raw: String) -> Result<String, String> {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.isEmpty {
-        return .failure("Network address cannot be empty")
-    }
-    var stripped = trimmed
-    for prefix in ["smb://", "SMB://", "\\\\", "//"] {
-        if stripped.hasPrefix(prefix) {
-            stripped = String(stripped.dropFirst(prefix.count))
-            break
-        }
-    }
-    let normalized = stripped.replacingOccurrences(of: "\\", with: "/")
-    let clean = normalized.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    let forbidden = CharacterSet(charactersIn: "*?\"<>|")
-    if clean.isEmpty || clean.rangeOfCharacter(from: forbidden) != nil || clean.rangeOfCharacter(from: .controlCharacters) != nil {
-        return .failure("Enter a valid NAS/SMB address like smb://192.168.1.10/Share")
-    }
-    let parts = clean.split(separator: "/").map(String.init).filter { !$0.isEmpty }
-    if parts.count < 2 {
-        return .failure("Include both server and share name (e.g. smb://192.168.1.10/Share)")
-    }
-    if parts.contains(".") || parts.contains("..") {
-        return .failure("Network address cannot contain '.' or '..' segments")
-    }
-    return .success("smb://" + parts.joined(separator: "/"))
-}
-
 extension String: @retroactive Error {}
 extension String: @retroactive LocalizedError {
     public var errorDescription: String? { self }
@@ -223,15 +183,99 @@ public final class UserStore {
     public var networkLocations: [NetworkLocation] { network }
 
     public func addNetworkLocation(label: String, address: String) throws {
-        if !network.contains(where: { $0.address.caseInsensitiveCompare(address) == .orderedSame }) {
-            network.append(NetworkLocation(label: label, address: address))
-            try saveNetwork()
+        let location = NetworkLocation(label: label, address: address)
+        try addNetworkLocation(location)
+    }
+
+    public func addNetworkLocation(_ location: NetworkLocation) throws {
+        let resolved = resolvedLocation(location)
+        let key = canonicalAddressKey(for: resolved.address, defaultProtocol: resolved.protocolKind)
+        if let idx = network.firstIndex(where: {
+            canonicalAddressKey(for: $0.address, defaultProtocol: $0.protocolKind) == key
+        }) {
+            let existingID = network[idx].id
+            network[idx] = NetworkLocation(
+                id: existingID,
+                label: resolved.label,
+                protocolKind: resolved.protocolKind,
+                address: resolved.address,
+                authMode: resolved.authMode,
+                username: resolved.username
+            )
+        } else {
+            network.append(resolved)
         }
+        try saveNetwork()
+    }
+
+    public func updateNetworkLocation(_ location: NetworkLocation) throws {
+        guard let idx = network.firstIndex(where: { $0.id == location.id }) else {
+            throw "Network location not found"
+        }
+        let resolved = resolvedLocation(location)
+        let key = canonicalAddressKey(for: resolved.address, defaultProtocol: resolved.protocolKind)
+        let duplicateExists = network.indices.contains { otherIdx in
+            otherIdx != idx && canonicalAddressKey(for: network[otherIdx].address, defaultProtocol: network[otherIdx].protocolKind) == key
+        }
+        if duplicateExists {
+            throw "A saved network location with this address already exists"
+        }
+        network[idx] = resolved
+        try saveNetwork()
+    }
+
+    public func removeNetworkLocation(id: UUID) throws {
+        network.removeAll { $0.id == id }
+        try saveNetwork()
     }
 
     public func removeNetworkLocation(address: String) throws {
-        network.removeAll { $0.address.caseInsensitiveCompare(address) == .orderedSame }
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetKey = canonicalAddressKey(for: trimmed, defaultProtocol: .smb)
+        network.removeAll {
+            $0.address.caseInsensitiveCompare(trimmed) == .orderedSame ||
+            canonicalAddressKey(for: $0.address, defaultProtocol: $0.protocolKind) == targetKey
+        }
         try saveNetwork()
+    }
+
+    private func resolvedLocation(_ location: NetworkLocation) -> NetworkLocation {
+        let trimmedAddress = location.address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if case .success(let normalized) = normalizeNetworkAddress(
+            trimmedAddress,
+            defaultProtocol: location.protocolKind,
+            allowServerOnly: true
+        ) {
+            let cleanUser = location.username?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedUser = (cleanUser?.isEmpty == false) ? cleanUser : normalized.extractedUsername
+            return NetworkLocation(
+                id: location.id,
+                label: location.label,
+                protocolKind: normalized.protocolKind,
+                address: normalized.canonicalURL,
+                authMode: location.authMode,
+                username: resolvedUser
+            )
+        }
+        return NetworkLocation(
+            id: location.id,
+            label: location.label,
+            protocolKind: location.protocolKind,
+            address: trimmedAddress,
+            authMode: location.authMode,
+            username: location.username
+        )
+    }
+
+    private func canonicalAddressKey(for address: String, defaultProtocol: NetworkProtocol) -> String {
+        if case .success(let normalized) = normalizeNetworkAddress(
+            address,
+            defaultProtocol: defaultProtocol,
+            allowServerOnly: true
+        ) {
+            return normalized.canonicalURL.lowercased()
+        }
+        return address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
     public func folderPreference(for url: URL) -> FolderViewPreference? {
@@ -268,13 +312,20 @@ public final class UserStore {
                 }
             }
         }
-        if let content = try? String(contentsOf: dir.appendingPathComponent("network.tsv"), encoding: .utf8) {
+        let networkJSONURL = dir.appendingPathComponent("network_locations.json")
+        if FileManager.default.fileExists(atPath: networkJSONURL.path) {
+            if let data = try? Data(contentsOf: networkJSONURL),
+               let decoded = try? JSONDecoder().decode([NetworkLocation].self, from: data) {
+                network = decoded
+            }
+        } else if let content = try? String(contentsOf: dir.appendingPathComponent("network.tsv"), encoding: .utf8) {
             for line in content.split(separator: "\n") {
                 let parts = line.split(separator: "\t", maxSplits: 1)
                 if parts.count == 2, !parts[1].isEmpty {
                     network.append(NetworkLocation(label: String(parts[0]), address: String(parts[1])))
                 }
             }
+            try? saveNetwork()
         }
         if let data = try? Data(contentsOf: dir.appendingPathComponent("folder_prefs.json")),
            let decoded = try? JSONDecoder().decode([String: FolderViewPreference].self, from: data) {
@@ -300,11 +351,12 @@ public final class UserStore {
     }
 
     private func saveNetwork() throws {
-        let lines = network.map { loc in
-            let safeLabel = loc.label.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ")
-            return "\(safeLabel)\t\(loc.address)"
-        }.joined(separator: "\n")
-        try writeAtomic(filename: "network.tsv", content: lines + (lines.isEmpty ? "" : "\n"))
+        guard let dir = configDir else { return }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(network)
+        try data.write(to: dir.appendingPathComponent("network_locations.json"), options: .atomic)
     }
 
     private func saveFolderPrefs() throws {

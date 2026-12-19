@@ -69,6 +69,30 @@ public struct RustArchiveExtractResult: Codable, Sendable {
     public let error: String?
 }
 
+public struct RustFileTypeQuery: Codable, Sendable, Equatable {
+    public let kind: String?
+    public let remaining_tokens: [String]
+    public let extensions_csv: String
+
+    public var fileKind: FileKind? {
+        kind.flatMap(FileKind.init(rawValue:))
+    }
+}
+
+public struct RustExportItem: Codable, Sendable {
+    public let name: String
+    public let path: String
+    public let is_dir: Bool
+    public let file_size: UInt64?
+
+    public init(from item: SearchResultItem) {
+        self.name = item.name
+        self.path = item.url.standardizedFileURL.path
+        self.is_dir = item.isDir
+        self.file_size = item.fileSize
+    }
+}
+
 private struct RustStorageItemDTO: Codable, Sendable {
     let path: String
     let name: String
@@ -229,6 +253,55 @@ public enum RustCoreBridge {
                     return
                 }
                 continuation.resume(returning: res)
+            }
+        }
+    }
+
+    public static func parseFileTypeQuery(_ query: String) -> RustFileTypeQuery {
+        let json = query.withCString { cQuery in
+            takeOwnedString(explorer_core_parse_file_type_query(cQuery))
+        }
+        guard let data = json.data(using: .utf8),
+              let parsed = try? JSONDecoder().decode(RustFileTypeQuery.self, from: data) else {
+            return RustFileTypeQuery(kind: nil, remaining_tokens: [], extensions_csv: "")
+        }
+        return parsed
+    }
+
+    public static func generateM3U8Playlist(items: [SearchResultItem]) -> String {
+        let payload = items.map(RustExportItem.init(from:))
+        guard let encoded = try? JSONEncoder().encode(payload),
+              let jsonStr = String(data: encoded, encoding: .utf8) else {
+            return "#EXTM3U\n"
+        }
+        return jsonStr.withCString { cItems in
+            guard let ptr = explorer_core_generate_m3u8(cItems) else { return "#EXTM3U\n" }
+            defer { explorer_core_free_string(ptr) }
+            return String(cString: ptr)
+        }
+    }
+
+    public static func generateHTMLFileList(
+        title: String,
+        query: String,
+        baseDir: URL?,
+        items: [SearchResultItem]
+    ) -> String {
+        let payload = items.map(RustExportItem.init(from:))
+        let jsonStr = (try? JSONEncoder().encode(payload))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let basePath = baseDir?.standardizedFileURL.path ?? ""
+        return title.withCString { cTitle in
+            query.withCString { cQuery in
+                basePath.withCString { cBase in
+                    jsonStr.withCString { cItems in
+                        guard let ptr = explorer_core_generate_html_list(cTitle, cQuery, cBase, cItems) else {
+                            return ""
+                        }
+                        defer { explorer_core_free_string(ptr) }
+                        return String(cString: ptr)
+                    }
+                }
             }
         }
     }

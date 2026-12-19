@@ -46,3 +46,16 @@ import Foundation
     #expect(DualPaneDiffBadge.label(for: .sizeDiff, isLeftPane: true) == "Different Size")
     #expect(DualPaneDiffBadge.label(for: .identical, isLeftPane: true) == nil)
 }
+
+@Test func diskThumbnailCacheLoadsAndCachesRealAppBundleIcon() async {
+    #expect(DiskThumbnailCache.supportsAppIcon(extLower: "app"))
+    #expect(DiskThumbnailCache.supportsAppIcon(extLower: "prefpane"))
+    #expect(!DiskThumbnailCache.supportsAppIcon(extLower: "png"))
+
+    let systemApp = URL(fileURLWithPath: "/System/Applications/Calculator.app")
+    guard FileManager.default.fileExists(atPath: systemApp.path) else { return }
+    let icon = await DiskThumbnailCache.shared.loadAppIcon(for: systemApp)
+    #expect(icon != nil)
+    #expect((icon?.size.width ?? 0) > 0)
+    #expect(DiskThumbnailCache.shared.cachedAppIcon(for: systemApp) != nil)
+}

@@ -93,6 +93,28 @@ public enum PowerToolsEngine {
         return (folderName, "cloud")
     }
 
+    /// Canonical user-visible iCloud Drive root (`~/Library/Mobile Documents/com~apple~CloudDocs`),
+    /// matching what macOS Finder displays (never the raw `Mobile Documents` container parent).
+    public static func iCloudDriveURL(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs").standardizedFileURL
+    }
+
+    /// True for Apple/app iCloud ubiquity container directories (`com.apple.*`, `com~apple~*`, `iCloud~*`,
+    /// or `<TEAMID>~<reverse-dns>~*`) that macOS Finder hides from the user's iCloud Drive view.
+    public static func isICloudContainerDirectoryName(_ name: String) -> Bool {
+        if name.hasPrefix("com.apple.") || name.hasPrefix("com~apple~") || name.hasPrefix("iCloud~") {
+            return true
+        }
+        let tildeParts = name.split(separator: "~", omittingEmptySubsequences: false)
+        if tildeParts.count >= 3,
+           let first = tildeParts.first,
+           !first.isEmpty,
+           first.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) {
+            return true
+        }
+        return false
+    }
+
     public static func detectCloudFolders() -> [CloudDriveItem] {
         let fm = FileManager.default
         let home = fm.homeDirectoryForCurrentUser
@@ -111,7 +133,7 @@ public enum PowerToolsEngine {
 
         // iCloud Drive — verify user is actually signed in to iCloud before showing leftover directory
         if fm.ubiquityIdentityToken != nil {
-            let iCloudURL = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+            let iCloudURL = iCloudDriveURL(home: home)
             addIfExists("iCloud Drive", symbol: "icloud", url: iCloudURL)
         }
 
@@ -310,18 +332,10 @@ public enum PowerToolsEngine {
 
     // MARK: - 7. Search Results Export (M3U8 Playlist & Interactive HTML Catalog)
 
-    /// Generates a UTF-8 M3U8 playlist (compatible with VLC, IINA, QuickTime, Infuse) from file search results.
-    /// Evicted `.icloud` placeholder stubs are skipped because media players cannot open them directly.
+    /// Generates a UTF-8 M3U8 playlist (compatible with VLC, IINA, QuickTime, Infuse) via the shared Rust core.
+    /// Evicted `.icloud` placeholder stubs and directories are skipped.
     public static func generateM3U8Playlist(items: [SearchResultItem]) -> String {
-        var lines: [String] = ["#EXTM3U"]
-        for item in items where !item.isDir && !isICloudPlaceholder(item.url) {
-            let safeTitle = item.name
-                .replacingOccurrences(of: "\r", with: " ")
-                .replacingOccurrences(of: "\n", with: " ")
-            lines.append("#EXTINF:-1,\(safeTitle)")
-            lines.append(item.url.standardizedFileURL.path)
-        }
-        return lines.joined(separator: "\n") + "\n"
+        RustCoreBridge.generateM3U8Playlist(items: items)
     }
 
     /// An evicted iCloud file: Finder keeps a hidden `.Name.ext.icloud` stub in its place.
@@ -444,107 +458,13 @@ public enum PowerToolsEngine {
     }
 
     /// Generates a self-contained HTML5 file catalog with clickable `file://` links, folder paths,
-    /// file sizes, live search filter, and automatic Light/Dark mode.
+    /// file sizes, live search filter, and automatic Light/Dark mode via the shared Rust core.
     public static func generateHTMLFileList(
         title: String,
         query: String,
         baseDir: URL?,
         items: [SearchResultItem]
     ) -> String {
-        let files = items.filter { !$0.isDir }
-        let totalBytes: UInt64 = files.reduce(0) { $0 + ($1.fileSize ?? 0) }
-        let rootPath = baseDir?.standardizedFileURL.path ?? ""
-
-        func esc(_ s: String) -> String {
-            s.replacingOccurrences(of: "&", with: "&amp;")
-                .replacingOccurrences(of: "<", with: "&lt;")
-                .replacingOccurrences(of: ">", with: "&gt;")
-                .replacingOccurrences(of: "\"", with: "&quot;")
-                .replacingOccurrences(of: "'", with: "&#39;")
-        }
-
-        var rows = ""
-        rows.reserveCapacity(files.count * 200)
-        for (idx, item) in files.enumerated() {
-            let parent = item.url.deletingLastPathComponent().standardizedFileURL.path
-            let folderLabel: String
-            if !rootPath.isEmpty, parent.hasPrefix(rootPath) {
-                let rel = String(parent.dropFirst(rootPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                folderLabel = rel.isEmpty ? "." : rel
-            } else {
-                folderLabel = parent
-            }
-            let ext = item.url.pathExtension.uppercased()
-            let sizeStr = item.fileSize.map { formatSize($0) } ?? "—"
-            let href = esc(item.url.standardizedFileURL.absoluteString)
-            rows += """
-            <tr>
-              <td class="num">\(idx + 1)</td>
-              <td class="name"><a href="\(href)">\(esc(item.name))</a></td>
-              <td class="folder">\(esc(folderLabel))</td>
-              <td class="ext">\(esc(ext.isEmpty ? "FILE" : ext))</td>
-              <td class="size">\(esc(sizeStr))</td>
-            </tr>\n
-            """
-        }
-
-        let safeTitle = esc(title.isEmpty ? "Search Results" : title)
-        let safeQuery = esc(query)
-        let safeRoot = esc(rootPath)
-        return """
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>\(safeTitle)</title>
-        <style>
-          :root { --bg:#f8f9fb; --card:#fff; --ink:#111827; --muted:#6b7280; --border:#e5e7eb; --accent:#2563eb; }
-          @media (prefers-color-scheme: dark) {
-            :root { --bg:#111318; --card:#1a1d24; --ink:#f3f4f6; --muted:#9ca3af; --border:#2b303b; --accent:#60a5fa; }
-          }
-          body { margin:0; padding:24px; font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif; background:var(--bg); color:var(--ink); }
-          .wrap { max-width:1120px; margin:0 auto; background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px 24px; }
-          h1 { margin:0 0 6px; font-size:20px; }
-          .meta { color:var(--muted); font-size:13px; margin-bottom:16px; display:flex; flex-wrap:wrap; gap:14px; }
-          input[type="search"] { width:100%; max-width:380px; padding:8px 12px; border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--ink); font-size:14px; margin-bottom:14px; }
-          table { width:100%; border-collapse:collapse; font-size:13.5px; }
-          th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); }
-          th { font-size:11.5px; text-transform:uppercase; letter-spacing:0.05em; color:var(--muted); }
-          td.num, td.size { font-variant-numeric:tabular-nums; color:var(--muted); white-space:nowrap; }
-          td.size, th.size { text-align:right; }
-          td.ext { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; color:var(--muted); }
-          td.folder { color:var(--muted); word-break:break-word; }
-          a { color:var(--accent); text-decoration:none; font-weight:500; }
-          a:hover { text-decoration:underline; }
-        </style>
-        </head>
-        <body>
-        <div class="wrap">
-          <h1>\(safeTitle)</h1>
-          <div class="meta">
-            <span>Query: <strong>\(safeQuery)</strong></span>
-            <span>Files: <strong>\(files.count)</strong></span>
-            <span>Total Size: <strong>\(esc(formatSize(totalBytes)))</strong></span>
-            \(safeRoot.isEmpty ? "" : "<span>Folder: <code>\(safeRoot)</code></span>")
-          </div>
-          <input type="search" id="q" placeholder="Filter list…" oninput="filterRows(this.value)">
-          <table>
-            <thead><tr><th>#</th><th>Name</th><th>Folder</th><th>Type</th><th class="size">Size</th></tr></thead>
-            <tbody id="rows">
-        \(rows)    </tbody>
-          </table>
-        </div>
-        <script>
-        function filterRows(v){
-          const q=v.toLowerCase().trim();
-          for(const tr of document.querySelectorAll('#rows tr')){
-            tr.style.display=!q||tr.textContent.toLowerCase().includes(q)?'':'none';
-          }
-        }
-        </script>
-        </body>
-        </html>
-        """
+        RustCoreBridge.generateHTMLFileList(title: title, query: query, baseDir: baseDir, items: items)
     }
 }

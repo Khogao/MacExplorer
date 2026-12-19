@@ -101,6 +101,10 @@ extension ExplorerViewModel {
         }
     }
 
+    public func goHome() {
+        navigate(to: FileManager.default.homeDirectoryForCurrentUser)
+    }
+
     public func reload() {
         columnCache.removeAll()
         columnRequested.removeAll()
@@ -138,13 +142,9 @@ extension ExplorerViewModel {
         editingAddress = false
         guard !raw.isEmpty else { return }
 
-        if raw.lowercased().hasPrefix("smb://") || raw.hasPrefix("\\\\") {
-            switch normalizeSMBAddress(raw) {
-            case .success(let smb):
-                MacSystemActions.openSMBAddress(smb)
-                showToast("Connecting to \(smb)…")
-            case .failure(let err):
-                showToast(err, isError: true)
+        if Self.looksLikeNetworkAddress(raw) {
+            Task { @MainActor [weak self] in
+                await self?.performAddressBarNetworkMount(raw)
             }
             return
         }
@@ -168,6 +168,82 @@ extension ExplorerViewModel {
                 }
             }
         }
+    }
+
+    public func performAddressBarNetworkMount(_ raw: String) async {
+        switch normalizeNetworkAddress(raw, defaultProtocol: .smb, allowServerOnly: false) {
+        case .failure(let err):
+            showToast(err, isError: true)
+        case .success(let norm):
+            let matchedSaved = networkLocations.first {
+                $0.address.caseInsensitiveCompare(norm.canonicalURL) == .orderedSame
+            }
+            let probeLocation = matchedSaved ?? NetworkLocation(
+                label: norm.host,
+                protocolKind: norm.protocolKind,
+                address: norm.canonicalURL,
+                authMode: .registered,
+                username: norm.extractedUsername
+            )
+
+            if let alreadyMounted = mountedDrive(for: probeLocation) {
+                navigate(to: alreadyMounted.root)
+                return
+            }
+
+            let effectiveAuthMode: NetworkAuthMode = norm.protocolKind.supportsCredentials
+                ? (matchedSaved?.authMode ?? .registered)
+                : .guest
+            let effectiveUser: String? = norm.extractedUsername ?? matchedSaved?.username
+            let savedPassword: String? = {
+                guard norm.protocolKind.supportsCredentials,
+                      effectiveAuthMode == .registered,
+                      let saved = matchedSaved else { return nil }
+                let acct = (effectiveUser ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return networkCredentialStore.loadPassword(for: saved.id, account: acct)
+            }()
+
+            showToast("Connecting to \(norm.canonicalURL)…")
+            do {
+                let mountPoint = try await networkMounter.mount(
+                    address: norm.canonicalURL,
+                    authMode: effectiveAuthMode,
+                    username: effectiveUser,
+                    password: savedPassword,
+                    allowSystemAuthUI: savedPassword == nil && effectiveAuthMode == .registered,
+                    timeoutSeconds: 15.0
+                )
+                if let matchedSaved {
+                    recordOptimisticMount(mountPoint: mountPoint, for: matchedSaved)
+                }
+                await refreshVolumesAsync()
+                navigate(to: mountPoint)
+                showToast("Connected to '\(mountPoint.lastPathComponent)'")
+            } catch let err as NetworkMountError where err == .cancelled {
+                return
+            } catch {
+                showToast(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    private static func looksLikeNetworkAddress(_ raw: String) -> Bool {
+        let lower = raw.lowercased()
+        let schemes = ["smb://", "nfs://", "webdav://", "webdavs://", "http://", "https://"]
+        if schemes.contains(where: { lower.hasPrefix($0) }) {
+            return true
+        }
+        if raw.hasPrefix("\\\\") || (raw.hasPrefix("//") && !raw.hasPrefix("///")) {
+            return true
+        }
+        if !raw.hasPrefix("/"), !raw.hasPrefix("~"), !raw.hasPrefix("."),
+           let colonSlash = raw.range(of: ":/") {
+            let hostPart = raw[..<colonSlash.lowerBound]
+            if !hostPart.isEmpty && !hostPart.contains("/") && (hostPart.count > 1 || hostPart.contains(".")) {
+                return true
+            }
+        }
+        return false
     }
 
     func loadDirectory(forTabID tabID: UInt64, genID: UInt64, url: URL, selectAfterLoad: URL? = nil) {
@@ -210,7 +286,11 @@ extension ExplorerViewModel {
                     guard let idx = self.tabs.firstIndex(where: { $0.id == tabID }),
                           self.tabs[idx].loadGen == genID else { return }
                     self.tabs[idx].loading = false
-                    self.tabs[idx].error = error.localizedDescription
+                    if let remoteErr = error as? RemoteVolumeError {
+                        self.tabs[idx].error = remoteErr.errorDescription
+                    } else {
+                        self.tabs[idx].error = error.localizedDescription
+                    }
                     self.tabs[idx].entries = []
                     self.tabs[idx].filteredEntries = []
                 }
@@ -219,28 +299,70 @@ extension ExplorerViewModel {
     }
 
     public func refreshVolumes() {
+        Task { @MainActor [weak self] in
+            await self?.refreshVolumesAsync()
+        }
+    }
+
+    public func refreshVolumesAsync() async {
         let worker = fsWorker
         let ntfs = ntfsManager
-        Task.detached(priority: .utility) {
+        let snapshot = await Task.detached(priority: .utility) {
             let linuxTypes = await ntfs.anylinuxfsMountTypes()
             let volumes = await worker.listVolumes(linuxFsTypes: linuxTypes)
             let driverStatus = await ntfs.detectDriverStatus()
             let mountedDevices = Set(volumes.compactMap(\.deviceNode) + volumes.compactMap(\.linuxSourceDevice))
             let linuxParts = await ntfs.listUnmountedLinuxPartitions(mountedDevices: mountedDevices)
             let clouds = PowerToolsEngine.detectCloudFolders()
-            await MainActor.run { [weak self] in
-                self?.drives = volumes
-                self?.ntfsDriverStatus = driverStatus
-                self?.linuxPartitions = linuxParts
-                self?.cloudDrives = clouds
-            }
+            return (volumes, driverStatus, linuxParts, clouds)
+        }.value
+
+        let (volumes, driverStatus, linuxParts, clouds) = snapshot
+        for (locID, drv) in sessionMountedDrives where drv.root.standardizedFileURL.path.hasPrefix("/Volumes/") {
+            sessionMountedDrives.removeValue(forKey: locID)
+        }
+        self.drives = volumes
+        self.ntfsDriverStatus = driverStatus
+        self.linuxPartitions = linuxParts
+        if let prompt = self.linuxMountPrompt,
+           !linuxParts.contains(where: { $0.deviceNode == prompt.deviceNode }) {
+            self.linuxMountPrompt = nil
+        }
+        self.cloudDrives = clouds
+    }
+
+    /// Sidebar click on a Linux partition: verify the physical device is still attached before
+    /// opening the in-app mount confirmation (never prompt admin for a disconnected drive).
+    public func requestMountLinuxPartition(_ partition: ExternalLinuxPartition) {
+        Task { @MainActor [weak self] in
+            await self?.requestMountLinuxPartitionAndVerify(partition)
         }
     }
 
-    /// Sidebar click on a Linux partition: open it if it is already mounted, else ask in-app before any password prompt.
-    public func requestMountLinuxPartition(_ partition: ExternalLinuxPartition) {
+    public func requestMountLinuxPartitionAndVerify(
+        _ partition: ExternalLinuxPartition,
+        isConnected: (@Sendable (ExternalLinuxPartition) async -> Bool)? = nil
+    ) async {
         if let drive = drives.first(where: { $0.linuxSourceDevice == partition.deviceNode || $0.deviceNode == partition.deviceNode }) {
             navigate(to: drive.root)
+            return
+        }
+        let connected: Bool
+        if let isConnected {
+            connected = await isConnected(partition)
+        } else {
+            let ntfs = ntfsManager
+            connected = await Task.detached(priority: .userInitiated) {
+                await ntfs.isLinuxPartitionConnected(partition)
+            }.value
+        }
+        guard connected else {
+            linuxPartitions.removeAll { $0.deviceNode == partition.deviceNode }
+            if linuxMountPrompt?.deviceNode == partition.deviceNode {
+                linuxMountPrompt = nil
+            }
+            refreshVolumes()
+            showToast("Drive is no longer connected", isError: false)
             return
         }
         linuxMountPrompt = partition
@@ -346,22 +468,37 @@ extension ExplorerViewModel {
     }
 
     public func ejectDrive(_ drive: DriveInfo) {
-        let ntfs = ntfsManager
-        let isViewingDrive = currentTab?.currentDir.path.hasPrefix(drive.root.path) ?? false
-        if isViewingDrive {
-            navigate(to: FileManager.default.homeDirectoryForCurrentUser)
+        Task { @MainActor [weak self] in
+            await self?.performEjectDrive(drive)
         }
-        Task.detached(priority: .userInitiated) {
+    }
+
+    public func performEjectDrive(_ drive: DriveInfo) async {
+        let stdRoot = drive.root.standardizedFileURL
+        resetOpenViewsInsideVolume(stdRoot)
+        for (locID, drv) in sessionMountedDrives where drv.root.standardizedFileURL == stdRoot {
+            sessionMountedDrives.removeValue(forKey: locID)
+        }
+
+        if drive.isNetwork && drive.linuxSourceDevice == nil {
+            let mounter = networkMounter
             do {
-                try await ntfs.ejectVolume(drive: drive)
-                await MainActor.run { [weak self] in
-                    self?.showToast("Safely ejected '\(drive.name)'")
-                    self?.refreshVolumes()
-                }
+                try await mounter.unmount(mountPoint: stdRoot)
+                showToast("Disconnected '\(drive.name)'")
+                await refreshVolumesAsync()
             } catch {
-                await MainActor.run { [weak self] in
-                    self?.showToast(error.localizedDescription, isError: true)
-                }
+                showToast(error.localizedDescription, isError: true)
+            }
+        } else {
+            let ntfs = ntfsManager
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try await ntfs.ejectVolume(drive: drive)
+                }.value
+                showToast("Safely ejected '\(drive.name)'")
+                await refreshVolumesAsync()
+            } catch {
+                showToast(error.localizedDescription, isError: true)
             }
         }
     }
