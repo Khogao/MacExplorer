@@ -725,10 +725,7 @@ public struct DualPaneSecondaryView: View {
                             let isSelected = vm.secondarySelectedPath == entry.path
                             let rowDiff = diffSummary?.rightStatuses[entry.path]
                             HStack(spacing: 8) {
-                                Image(systemName: entry.kind.sfSymbol)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(p.color(for: entry.kind))
-                                    .frame(width: 18)
+                                EntryIconView(entry: entry, iconSize: 16, symbolSize: 13, frameWidth: 18, palette: p)
                                 Text(entry.name)
                                     .font(AppFonts.ui(12.5, weight: isSelected ? .medium : .regular))
                                     .foregroundStyle(p.textPrimary)

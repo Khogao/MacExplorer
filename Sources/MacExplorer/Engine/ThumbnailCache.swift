@@ -1,21 +1,48 @@
 import Foundation
 import AppKit
+import SwiftUI
 import ImageIO
 import AVFoundation
 
-/// Fast, non-blocking thumbnail cache for disk images (EXIF-oriented via ImageIO)
-/// and native videos (via AVAssetImageGenerator) used by Grid View in regular folders.
+/// Fast, non-blocking thumbnail cache for disk images (EXIF-oriented via ImageIO),
+/// native videos (via AVAssetImageGenerator), and macOS `.app` bundle icons (via NSWorkspace).
 public final class DiskThumbnailCache: @unchecked Sendable {
     public static let shared = DiskThumbnailCache()
 
     private let cache = NSCache<NSString, NSImage>()
+    private let appIconCache = NSCache<NSString, NSImage>()
 
     private init() {
         cache.countLimit = 600
+        appIconCache.countLimit = 400
     }
 
     public static func supportsThumbnail(extLower: String) -> Bool {
         imageExtensions.contains(extLower) || videoExtensions.contains(extLower)
+    }
+
+    public static func supportsAppIcon(extLower: String) -> Bool {
+        extLower == "app" || extLower == "prefpane"
+    }
+
+    public func cachedAppIcon(for url: URL) -> NSImage? {
+        appIconCache.object(forKey: url.standardizedFileURL.path as NSString)
+    }
+
+    public func loadAppIcon(for url: URL) async -> NSImage? {
+        let std = url.standardizedFileURL
+        let key = std.path as NSString
+        if let hit = appIconCache.object(forKey: key) {
+            return hit
+        }
+        let icon: NSImage? = await Task.detached(priority: .userInitiated) {
+            let img = NSWorkspace.shared.icon(forFile: std.path)
+            return img.size.width > 0 ? img : nil
+        }.value
+        if let icon {
+            appIconCache.setObject(icon, forKey: key)
+        }
+        return icon
     }
 
     private static let imageExtensions: Set<String> = [
@@ -83,5 +110,97 @@ public final class DiskThumbnailCache: @unchecked Sendable {
             return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         }
         return nil
+    }
+}
+
+@MainActor
+private final class AppIconBox: ObservableObject {
+    @Published var image: NSImage?
+    var loadedPath: String?
+}
+
+/// Async, cached macOS app bundle icon view (CLT Swift 6 safe: uses `@StateObject`, zero `@State`).
+@MainActor
+public struct AppBundleIconView: View {
+    public let url: URL
+    public let size: CGFloat
+    public let fallbackSymbol: String
+    public let fallbackColor: Color
+
+    @StateObject private var box = AppIconBox()
+
+    public init(url: URL, size: CGFloat, fallbackSymbol: String, fallbackColor: Color) {
+        self.url = url
+        self.size = size
+        self.fallbackSymbol = fallbackSymbol
+        self.fallbackColor = fallbackColor
+    }
+
+    public var body: some View {
+        let icon = box.loadedPath == url.standardizedFileURL.path
+            ? box.image
+            : DiskThumbnailCache.shared.cachedAppIcon(for: url)
+        Group {
+            if let icon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: size, height: size)
+            } else {
+                Image(systemName: fallbackSymbol)
+                    .font(.system(size: size * 0.72, weight: .light))
+                    .foregroundStyle(fallbackColor)
+                    .frame(width: size, height: size)
+            }
+        }
+        .task(id: url) {
+            let path = url.standardizedFileURL.path
+            if box.loadedPath == path, box.image != nil { return }
+            if let hit = DiskThumbnailCache.shared.cachedAppIcon(for: url) {
+                box.loadedPath = path
+                box.image = hit
+                return
+            }
+            if let loaded = await DiskThumbnailCache.shared.loadAppIcon(for: url), !Task.isCancelled {
+                box.loadedPath = path
+                box.image = loaded
+            }
+        }
+    }
+}
+
+/// Renders the real macOS bundle icon for `.app`/`.prefpane` entries, falling back to SF Symbols for other kinds.
+@MainActor
+public struct EntryIconView: View {
+    public let entry: FileEntry
+    public let iconSize: CGFloat
+    public let symbolSize: CGFloat
+    public let frameWidth: CGFloat
+    public let palette: Palette
+
+    public init(entry: FileEntry, iconSize: CGFloat, symbolSize: CGFloat, frameWidth: CGFloat, palette: Palette) {
+        self.entry = entry
+        self.iconSize = iconSize
+        self.symbolSize = symbolSize
+        self.frameWidth = frameWidth
+        self.palette = palette
+    }
+
+    public var body: some View {
+        if !entry.isDir && DiskThumbnailCache.supportsAppIcon(extLower: entry.extensionLower) {
+            AppBundleIconView(
+                url: entry.path,
+                size: iconSize,
+                fallbackSymbol: entry.kind.sfSymbol,
+                fallbackColor: palette.color(for: entry.kind)
+            )
+            .frame(width: frameWidth)
+        } else {
+            Image(systemName: entry.kind.sfSymbol)
+                .font(.system(size: symbolSize))
+                .foregroundStyle(palette.color(for: entry.kind))
+                .frame(width: frameWidth)
+        }
     }
 }

@@ -376,6 +376,14 @@ mod tests {
         assert!(with_icloud.iter().any(|h| h.name == "vacation.mp4"));
         assert!(!with_icloud.iter().any(|h| h.name.contains("hidden_secret")));
 
+        // Searching directly inside a dot-prefixed root (e.g. ~/.config or tempfile::tempdir()) must work
+        let dot_root = dir.join(".hidden_root");
+        fs::create_dir_all(&dot_root).unwrap();
+        fs::write(dot_root.join("inside.mp4"), vec![3u8; 32]).unwrap();
+        let in_dot_root = search::fast_dir_search(&dot_root, "", "mp4", 50, None);
+        assert_eq!(in_dot_root.len(), 1);
+        assert_eq!(in_dot_root[0].name, "inside.mp4");
+
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -485,10 +485,7 @@ private struct FileRowView: View {
         switch col {
         case .name:
             HStack(spacing: 8) {
-                Image(systemName: entry.kind.sfSymbol)
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(palette.color(for: entry.kind))
-                    .frame(width: 18)
+                EntryIconView(entry: entry, iconSize: 17, symbolSize: 13.5, frameWidth: 18, palette: palette)
 
                 if isRenaming {
                     TextField("", text: Binding(
@@ -936,6 +933,14 @@ private struct GridItemCardView: View {
                         }
                     }
                     .frame(height: 76)
+                } else if !entry.isDir && DiskThumbnailCache.supportsAppIcon(extLower: entry.extensionLower) {
+                    AppBundleIconView(
+                        url: entry.path,
+                        size: 58,
+                        fallbackSymbol: entry.kind.sfSymbol,
+                        fallbackColor: palette.color(for: entry.kind)
+                    )
+                    .frame(width: 96, height: 76)
                 } else {
                     Image(systemName: entry.kind.sfSymbol)
                         .font(.system(size: 32, weight: .light))

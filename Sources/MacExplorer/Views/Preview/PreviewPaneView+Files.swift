@@ -146,9 +146,18 @@ extension PreviewPaneView {
     @ViewBuilder
     func packageInfoPreview(url: URL, typeLabel: String, isPhotosLibrary: Bool, palette p: Palette) -> some View {
         VStack(spacing: 14) {
-            Image(systemName: isPhotosLibrary ? "photo.on.rectangle.angled" : "shippingbox.fill")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(isPhotosLibrary ? p.image : p.accent)
+            if !isPhotosLibrary && DiskThumbnailCache.supportsAppIcon(extLower: url.pathExtension.lowercased()) {
+                AppBundleIconView(
+                    url: url,
+                    size: 64,
+                    fallbackSymbol: "app.dashed",
+                    fallbackColor: p.executable
+                )
+            } else {
+                Image(systemName: isPhotosLibrary ? "photo.on.rectangle.angled" : "shippingbox.fill")
+                    .font(.system(size: 40, weight: .light))
+                    .foregroundStyle(isPhotosLibrary ? p.image : p.accent)
+            }
 
             VStack(spacing: 4) {
                 Text(url.lastPathComponent)
