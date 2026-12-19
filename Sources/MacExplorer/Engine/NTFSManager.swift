@@ -307,10 +307,15 @@ public actor NTFSManager {
     /// Safely flushes and ejects an external/NTFS volume (handles both standard disks and anylinuxfs mounts).
     public func ejectVolume(drive: DriveInfo) async throws {
         let status = detectDriverStatus()
-        if drive.isNetwork || drive.linuxSourceDevice != nil, let anylinuxfs = status.anylinuxfsPath {
+        if drive.linuxSourceDevice != nil {
             let (code, _) = try runProcess(executable: "/sbin/umount", arguments: [drive.root.path])
             if code == 0 { return }
-            _ = try? runProcess(executable: anylinuxfs, arguments: ["stop"])
+            if let anylinuxfs = status.anylinuxfsPath {
+                _ = try? runProcess(executable: anylinuxfs, arguments: ["stop"])
+            }
+        } else if drive.isNetwork {
+            let (code, _) = try runProcess(executable: "/sbin/umount", arguments: [drive.root.path])
+            if code == 0 { return }
         }
 
         let target: String

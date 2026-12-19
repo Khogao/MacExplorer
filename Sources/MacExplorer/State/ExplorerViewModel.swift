@@ -20,6 +20,11 @@ public enum GlobalSearchMode: String, CaseIterable, Sendable {
     case content = "In-File Content"
 }
 
+public enum NASModalMode: Equatable, Sendable {
+    case add
+    case edit(NetworkLocation)
+}
+
 @MainActor
 public final class ExplorerViewModel: ObservableObject {
     @Published public var tabs: [TabState] = []
@@ -52,8 +57,37 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var newFolderModalOpen: Bool = false
     @Published public var newFolderDraft: String = "New Folder"
     @Published public var connectNASModalOpen: Bool = false
-    @Published public var nasLabelDraft: String = ""
-    @Published public var nasAddressDraft: String = "smb://"
+    @Published public var discoveredHosts: [DiscoveredNetworkHost] = []
+    @Published public var isScanningLAN: Bool = false
+    @Published public var nasModalMode: NASModalMode = .add
+    @Published public var nasModalProtocol: NetworkProtocol = .smb
+    @Published public var nasModalAddress: String = "smb://"
+    @Published public var nasModalLabel: String = ""
+    @Published public var nasModalAuthMode: NetworkAuthMode = .registered
+    @Published public var nasModalUsername: String = ""
+    @Published public var nasModalPassword: String = ""
+    @Published public var nasModalSavePassword: Bool = true
+    @Published public var nasDiscoveredShares: [RemoteShareItem] = []
+    @Published public var nasIsLoadingShares: Bool = false
+    @Published public var nasSharesAuthRequired: Bool = false
+    @Published public var nasShowHiddenShares: Bool = false
+    @Published public var nasIsConnecting: Bool = false
+    @Published public var nasModalError: String? = nil
+    @Published public var connectingLocationIDs: Set<UUID> = []
+
+    public var connectingLocationID: UUID? {
+        connectingLocationIDs.first
+    }
+
+    public var nasLabelDraft: String {
+        get { nasModalLabel }
+        set { nasModalLabel = newValue }
+    }
+
+    public var nasAddressDraft: String {
+        get { nasModalAddress }
+        set { nasModalAddress = newValue }
+    }
     @Published public var confirmPermDeletePaths: [URL]? = nil
     @Published public var propertiesModal: FileProperties? = nil
     @Published public var propertiesSHA256: String? = nil
@@ -226,7 +260,10 @@ public final class ExplorerViewModel: ObservableObject {
     let contentSearch = ContentSearchEngine()
     let previewEngine = PreviewEngine()
     let aiAssistant = AIAssistant()
-    public let userStore = UserStore()
+    public let userStore: UserStore
+    let networkDiscoverer: NetworkDiscovering
+    let networkMounter: NetworkMounting
+    let networkCredentialStore: NetworkCredentialStoring
 
     var nextTabID: UInt64 = 2
     var previewGen: UInt64 = 0
@@ -235,6 +272,13 @@ public final class ExplorerViewModel: ObservableObject {
     var toastTask: Task<Void, Never>?
     var aiTask: Task<Void, Never>?
     var aiSummaryTask: Task<Void, Never>?
+    var nasDiscoveryActive: Bool = false
+    var nasDiscoveryLifecycleTask: Task<Void, Never>? = nil
+    var nasDiscoveryTimeoutTask: Task<Void, Never>? = nil
+    var nasShareBrowseTask: Task<Void, Never>? = nil
+    var nasConnectTask: Task<Void, Never>? = nil
+    var nasResolveTask: Task<Void, Never>? = nil
+    var sessionMountedDrives: [UUID: DriveInfo] = [:]
     var volumeObservers: [NSObjectProtocol] = []
     var diskArbitrationMonitor: DiskArbitrationMonitor?
 
@@ -247,14 +291,25 @@ public final class ExplorerViewModel: ObservableObject {
         return tabs[activeTabIndex]
     }
 
-    public init(initialDir: URL? = nil) {
+    public init(
+        initialDir: URL? = nil,
+        userStore: UserStore? = nil,
+        networkDiscoverer: NetworkDiscovering? = nil,
+        networkMounter: NetworkMounting? = nil,
+        networkCredentialStore: NetworkCredentialStoring? = nil
+    ) {
+        self.userStore = userStore ?? UserStore()
+        self.networkDiscoverer = networkDiscoverer ?? NetworkDiscoveryEngine()
+        self.networkMounter = networkMounter ?? NetFSNetworkMountManager()
+        self.networkCredentialStore = networkCredentialStore ?? KeychainNetworkCredentialStore()
+
         let startDir = initialDir ?? FileManager.default.homeDirectoryForCurrentUser
         let first = TabState(id: 1, initialDir: startDir.standardizedFileURL)
         self.tabs = [first]
         self.activeTabIndex = 0
         self.quickAccess = defaultQuickAccess()
-        self.pinnedFolders = userStore.pinnedFolders
-        self.networkLocations = userStore.networkLocations
+        self.pinnedFolders = self.userStore.pinnedFolders
+        self.networkLocations = self.userStore.networkLocations
         if let savedTheme = UserDefaults.standard.string(forKey: "ui.themeMode"),
            let mode = ThemeMode(rawValue: savedTheme) {
             self.themeMode = mode

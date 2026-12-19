@@ -100,48 +100,71 @@ extension ExplorerViewModel {
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd HH-mm-ss"
         let stamp = fmt.string(from: Date())
-        let fm = FileManager.default
+        let stdDest = dest.standardizedFileURL
+
+        let payloadData: Data
+        let baseName: String
+        let ext: String
+        let kindLabel: String
 
         // 1. Check for image on clipboard
         if let img = NSImage(pasteboard: pb),
            let tiff = img.tiffRepresentation,
            let rep = NSBitmapImageRep(data: tiff),
            let pngData = rep.representation(using: .png, properties: [:]) {
-            var target = dest.appendingPathComponent("Pasted Image \(stamp).png")
-            var n = 2
-            while fm.fileExists(atPath: target.path) {
-                target = dest.appendingPathComponent("Pasted Image \(stamp) (\(n)).png")
-                n += 1
-            }
-            do {
-                try pngData.write(to: target, options: .atomic)
-                showToast("Saved clipboard image as \(target.lastPathComponent)")
-                navigate(to: dest, selectAfterLoad: target)
-            } catch {
-                showToast("Cannot save clipboard image: \(error.localizedDescription)", isError: true)
-            }
+            payloadData = pngData
+            baseName = "Pasted Image \(stamp)"
+            ext = "png"
+            kindLabel = "image"
+        } else if let text = pb.string(forType: .string),
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // 2. Check for plain text on clipboard
+            payloadData = Data(text.utf8)
+            baseName = "Pasted Text \(stamp)"
+            ext = "txt"
+            kindLabel = "text"
+        } else {
+            showToast("Clipboard is empty")
             return
         }
 
-        // 2. Check for plain text on clipboard
-        if let text = pb.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            var target = dest.appendingPathComponent("Pasted Text \(stamp).txt")
-            var n = 2
-            while fm.fileExists(atPath: target.path) {
-                target = dest.appendingPathComponent("Pasted Text \(stamp) (\(n)).txt")
-                n += 1
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let writeOperation: @Sendable () throws -> URL = {
+                let fm = FileManager.default
+                var target = stdDest.appendingPathComponent("\(baseName).\(ext)")
+                var n = 2
+                while fm.fileExists(atPath: target.path) {
+                    target = stdDest.appendingPathComponent("\(baseName) (\(n)).\(ext)")
+                    n += 1
+                }
+                try payloadData.write(to: target, options: .atomic)
+                return target.standardizedFileURL
             }
-            do {
-                try Data(text.utf8).write(to: target, options: .atomic)
-                showToast("Saved clipboard text as \(target.lastPathComponent)")
-                navigate(to: dest, selectAfterLoad: target)
-            } catch {
-                showToast("Cannot save clipboard text: \(error.localizedDescription)", isError: true)
-            }
-            return
-        }
 
-        showToast("Clipboard is empty")
+            do {
+                let createdURL: URL
+                if RemoteVolumeGuard.isNetworkFilesystem(at: stdDest) {
+                    createdURL = try await RemoteVolumeGuard.runOffPool(
+                        timeoutSeconds: 8.0,
+                        at: stdDest,
+                        operation: writeOperation
+                    )
+                } else {
+                    createdURL = try writeOperation()
+                }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.showToast("Saved clipboard \(kindLabel) as \(createdURL.lastPathComponent)")
+                    if self.currentTab?.currentDir.standardizedFileURL == stdDest {
+                        self.navigate(to: stdDest, selectAfterLoad: createdURL)
+                    }
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.showToast("Cannot save clipboard \(kindLabel): \(error.localizedDescription)", isError: true)
+                }
+            }
+        }
     }
 
     public func pasteInto(_ dest: URL) {

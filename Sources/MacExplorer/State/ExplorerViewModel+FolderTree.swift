@@ -156,33 +156,47 @@ extension ExplorerViewModel {
         treeLoadingPaths.insert(path)
         let showHidden = currentTab?.showHidden ?? false
         Task.detached(priority: .userInitiated) { [weak self] in
-            let fm = FileManager.default
-            let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isHiddenKey]
-            let rawURLs = (try? fm.contentsOfDirectory(
-                at: std,
-                includingPropertiesForKeys: keys,
-                options: []
-            )) ?? []
-            let inICloudMobileDocs = path.hasSuffix("/Library/Mobile Documents")
-                || path.hasSuffix("/Library/Mobile Documents/com~apple~CloudDocs")
-            var folders: [URL] = []
-            for item in rawURLs {
-                let name = item.lastPathComponent
-                if !showHidden && (name.hasPrefix(".") || name.hasPrefix("$")) {
-                    continue
+            let enumerateSubfolders: @Sendable () throws -> [URL] = {
+                let fm = FileManager.default
+                let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isHiddenKey]
+                let rawURLs = try fm.contentsOfDirectory(
+                    at: std,
+                    includingPropertiesForKeys: keys,
+                    options: []
+                )
+                let inICloudMobileDocs = path.hasSuffix("/Library/Mobile Documents")
+                    || path.hasSuffix("/Library/Mobile Documents/com~apple~CloudDocs")
+                var folders: [URL] = []
+                for item in rawURLs {
+                    let name = item.lastPathComponent
+                    if !showHidden && (name.hasPrefix(".") || name.hasPrefix("$")) {
+                        continue
+                    }
+                    if !showHidden && inICloudMobileDocs && PowerToolsEngine.isICloudContainerDirectoryName(name) {
+                        continue
+                    }
+                    guard let vals = try? item.resourceValues(forKeys: Set(keys)),
+                          vals.isDirectory == true,
+                          vals.isPackage != true else {
+                        continue
+                    }
+                    folders.append(item.standardizedFileURL)
                 }
-                if !showHidden && inICloudMobileDocs && PowerToolsEngine.isICloudContainerDirectoryName(name) {
-                    continue
-                }
-                guard let vals = try? item.resourceValues(forKeys: Set(keys)),
-                      vals.isDirectory == true,
-                      vals.isPackage != true else {
-                    continue
-                }
-                folders.append(item.standardizedFileURL)
+                folders.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+                return Array(folders.prefix(200))
             }
-            folders.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            let bounded = Array(folders.prefix(200))
+
+            let bounded: [URL]
+            if RemoteVolumeGuard.isNetworkFilesystem(at: std) {
+                bounded = (try? await RemoteVolumeGuard.runOffPool(
+                    timeoutSeconds: 4.0,
+                    at: std,
+                    operation: enumerateSubfolders
+                )) ?? []
+            } else {
+                bounded = (try? enumerateSubfolders()) ?? []
+            }
+
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.treeLoadingPaths.remove(path)
@@ -286,7 +300,25 @@ extension ExplorerViewModel {
         let worker = fsWorker
         let showHidden = currentTab?.showHidden ?? false
         Task.detached(priority: .userInitiated) {
-            let entries = (try? await worker.listDirectory(at: std)) ?? []
+            let entries: [FileEntry]
+            if RemoteVolumeGuard.isNetworkFilesystem(at: std) {
+                entries = (try? await withThrowingTaskGroup(of: [FileEntry].self) { group in
+                    group.addTask {
+                        try await worker.listDirectory(at: std)
+                    }
+                    group.addTask {
+                        try await Task.sleep(nanoseconds: 4_000_000_000)
+                        throw RemoteVolumeError.timedOut
+                    }
+                    guard let first = try await group.next() else {
+                        throw RemoteVolumeError.timedOut
+                    }
+                    group.cancelAll()
+                    return first
+                }) ?? []
+            } else {
+                entries = (try? await worker.listDirectory(at: std)) ?? []
+            }
             let filtered = entries
                 .filter { showHidden || !$0.isHidden }
                 .sorted { a, b in
@@ -294,7 +326,9 @@ extension ExplorerViewModel {
                     return a.name.localizedStandardCompare(b.name) == .orderedAscending
                 }
             await MainActor.run { [weak self] in
-                self?.columnCache[std] = filtered
+                guard let self else { return }
+                self.columnRequested.remove(std)
+                self.columnCache[std] = filtered
             }
         }
     }

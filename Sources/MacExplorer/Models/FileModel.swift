@@ -246,6 +246,7 @@ public struct DriveInfo: Identifiable, Hashable, Sendable {
     public let deviceNode: String?
     /// Partition behind an anylinuxfs/loopback NFS mount (`/dev/disk5s3`); such volumes are local Linux disks, not network shares.
     public let linuxSourceDevice: String?
+    public let remoteURL: String?
 
     public init(
         name: String,
@@ -258,7 +259,8 @@ public struct DriveInfo: Identifiable, Hashable, Sendable {
         isNTFS: Bool = false,
         isReadOnly: Bool = false,
         deviceNode: String? = nil,
-        linuxSourceDevice: String? = nil
+        linuxSourceDevice: String? = nil,
+        remoteURL: String? = nil
     ) {
         self.name = name
         self.root = root
@@ -271,6 +273,7 @@ public struct DriveInfo: Identifiable, Hashable, Sendable {
         self.isReadOnly = isReadOnly
         self.deviceNode = deviceNode
         self.linuxSourceDevice = linuxSourceDevice
+        self.remoteURL = remoteURL
     }
 
     public var usedFraction: Double {

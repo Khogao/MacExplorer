@@ -55,6 +55,8 @@ public final class DiskThumbnailCache: @unchecked Sendable {
         "mp4", "mov", "m4v", "3gp",
     ]
 
+    private static let maxRemoteImageBytes = 32 * 1024 * 1024
+
     public func cached(for url: URL) -> NSImage? {
         cache.object(forKey: url.path as NSString)
     }
@@ -68,10 +70,35 @@ public final class DiskThumbnailCache: @unchecked Sendable {
         guard Self.supportsThumbnail(extLower: ext) else { return nil }
 
         let generated: NSImage? = await Task.detached(priority: .utility) {
+            let isRemote = RemoteVolumeGuard.isNetworkFilesystem(at: url)
             if Self.imageExtensions.contains(ext) {
+                if isRemote {
+                    guard let fileSize = try? await RemoteVolumeGuard.runOffPool(
+                        timeoutSeconds: 4.0,
+                        at: url,
+                        operation: {
+                            try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                        }
+                    ), fileSize <= Self.maxRemoteImageBytes else {
+                        return nil
+                    }
+                    guard let cg = try? await RemoteVolumeGuard.runOffPool(
+                        timeoutSeconds: 4.0,
+                        at: url,
+                        operation: {
+                            Self.decodeImageCGThumbnail(url: url, maxPixelSize: maxPixelSize)
+                        }
+                    ) else {
+                        return nil
+                    }
+                    return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                }
                 return Self.decodeImageThumbnail(url: url, maxPixelSize: maxPixelSize)
             }
             if Self.videoExtensions.contains(ext) {
+                if isRemote {
+                    return nil
+                }
                 return await Self.decodeVideoPoster(url: url, maxPixelSize: maxPixelSize)
             }
             return nil
@@ -83,7 +110,7 @@ public final class DiskThumbnailCache: @unchecked Sendable {
         return generated
     }
 
-    private static func decodeImageThumbnail(url: URL, maxPixelSize: Int) -> NSImage? {
+    private static func decodeImageCGThumbnail(url: URL, maxPixelSize: Int) -> CGImage? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -91,7 +118,11 @@ public final class DiskThumbnailCache: @unchecked Sendable {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+
+    private static func decodeImageThumbnail(url: URL, maxPixelSize: Int) -> NSImage? {
+        guard let cg = decodeImageCGThumbnail(url: url, maxPixelSize: maxPixelSize) else {
             return nil
         }
         return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))

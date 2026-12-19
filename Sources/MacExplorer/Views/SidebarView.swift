@@ -7,11 +7,21 @@ public struct SidebarView: View {
         let p = vm.palette
         let currentDir = vm.currentTab?.currentDir
         let inPhotosLibrary = vm.currentTab?.isPhotosLibrary == true
+        let matchedNASDriveRoots: Set<URL> = Set(
+            vm.networkLocations.compactMap { vm.mountedDrive(for: $0)?.root.standardizedFileURL }
+        )
+        let inSavedNAS = !inPhotosLibrary && vm.activeTagView == nil && currentDir != nil && vm.networkLocations.contains { loc in
+            if let drive = vm.mountedDrive(for: loc), let dir = currentDir {
+                return NetworkLocationMatcher.isPath(dir, insideVolume: drive.root)
+            }
+            return false
+        }
         let matchedShortcut = !inPhotosLibrary && vm.activeTagView == nil && currentDir != nil && (
             vm.quickAccess.contains { $0.path.standardizedFileURL == currentDir }
             || vm.pinnedFolders.contains { $0.standardizedFileURL == currentDir }
             || vm.drives.contains { $0.root == currentDir }
             || vm.cloudDrives.contains { $0.path.standardizedFileURL == currentDir }
+            || inSavedNAS
         )
 
         ScrollView(.vertical, showsIndicators: false) {
@@ -254,7 +264,8 @@ public struct SidebarView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     sectionHeader("VOLUMES", palette: p)
                     ForEach(vm.drives) { drive in
-                        let isActive = vm.activeTagView == nil && currentDir == drive.root
+                        let suppressesNASHighlight = drive.isNetwork && matchedNASDriveRoots.contains(drive.root.standardizedFileURL)
+                        let isActive = vm.activeTagView == nil && !suppressesNASHighlight && currentDir == drive.root
                         Button {
                             vm.navigate(to: drive.root)
                         } label: {
@@ -416,11 +427,24 @@ public struct SidebarView: View {
                     }
                 }
 
-                // Network / NAS (SMB)
+                // Network / NAS (SMB / NFS / WebDAV)
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack {
+                    HStack(spacing: 4) {
                         sectionHeader("NETWORK / NAS", palette: p)
                         Spacer()
+                        Button {
+                            vm.refreshLANDiscovery()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(p.textMuted)
+                                .padding(4)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Scan LAN for Network Servers")
+                        .accessibilityLabel("Scan LAN for Network Servers")
+
                         Button {
                             vm.openConnectNASModal()
                         } label: {
@@ -428,39 +452,194 @@ public struct SidebarView: View {
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(p.accent)
                                 .padding(4)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("Connect to SMB / NAS Server")
-                        .accessibilityLabel("Connect to SMB or NAS Server")
+                        .help("Connect to Network / NAS Server")
+                        .accessibilityLabel("Connect to Network or NAS Server")
                     }
 
                     if vm.networkLocations.isEmpty {
-                        Text("Click + to add smb:// NAS")
+                        Text("Click + to add SMB, NFS, or WebDAV")
                             .font(AppFonts.ui(11))
                             .foregroundStyle(p.textMuted)
                             .padding(.horizontal, 8)
                     } else {
                         ForEach(vm.networkLocations) { loc in
-                            sidebarRow(
-                                icon: "server.rack",
-                                iconColor: p.markdown,
-                                title: loc.label,
-                                isActive: false,
-                                palette: p
-                            ) {
-                                MacSystemActions.openSMBAddress(loc.address)
-                                vm.showToast("Opening \(loc.address)…")
+                            let mounted = vm.mountedDrive(for: loc)
+                            let isMounted = mounted != nil
+                            let isConnecting = vm.connectingLocationIDs.contains(loc.id)
+                            let isActive = !inPhotosLibrary && vm.activeTagView == nil && (
+                                mounted.flatMap { drv in
+                                    currentDir.map { NetworkLocationMatcher.isPath($0, insideVolume: drv.root) }
+                                } ?? false
+                            )
+                            HStack(spacing: 4) {
+                                Button {
+                                    vm.connectOrOpenSavedNAS(loc)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: loc.protocolKind.sfSymbol)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(isMounted ? p.markdown : p.textSecondary)
+                                            .frame(width: 16)
+
+                                        if isConnecting {
+                                            ProgressView()
+                                                .controlSize(.mini)
+                                        } else if isMounted {
+                                            Circle()
+                                                .fill(p.success)
+                                                .frame(width: 6, height: 6)
+                                                .accessibilityLabel("Connected")
+                                        }
+
+                                        Text(loc.label)
+                                            .font(AppFonts.ui(12.5, weight: isActive ? .semibold : .regular))
+                                            .foregroundStyle(p.textPrimary)
+                                            .lineLimit(1)
+
+                                        Spacer(minLength: 4)
+
+                                        Text(loc.protocolKind.displayName)
+                                            .font(AppFonts.mono(9.5, weight: .semibold))
+                                            .foregroundStyle(p.textMuted)
+                                            .lineLimit(1)
+                                            .fixedSize()
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous)
+                                                    .fill(p.bgCard)
+                                            )
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                if isMounted {
+                                    Button {
+                                        vm.disconnectNetworkLocation(loc)
+                                    } label: {
+                                        Image(systemName: "eject.fill")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(p.textSecondary)
+                                            .frame(width: 20, height: 18)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Disconnect \(loc.label)")
+                                    .accessibilityLabel("Disconnect \(loc.label)")
+                                }
                             }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                                    .fill(isActive ? p.bgSelected : Color.clear)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                                    .stroke(isActive ? p.accent.opacity(0.6) : Color.clear, lineWidth: 1)
+                            )
+                            .contentShape(Rectangle())
                             .contextMenu {
-                                Button("Connect") { MacSystemActions.openSMBAddress(loc.address) }
-                                Button("Copy SMB Address") {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(loc.address, forType: .string)
+                                Button {
+                                    vm.connectOrOpenSavedNAS(loc)
+                                } label: {
+                                    Label(isMounted ? "Open" : "Connect", systemImage: isMounted ? "folder" : "bolt.horizontal")
+                                }
+                                if isMounted {
+                                    Button {
+                                        vm.connectOrOpenSavedNAS(loc, openInNewTab: true)
+                                    } label: {
+                                        Label("Open in New Tab", systemImage: "plus.rectangle.on.folder")
+                                    }
+                                    Button {
+                                        vm.disconnectNetworkLocation(loc)
+                                    } label: {
+                                        Label("Disconnect", systemImage: "eject")
+                                    }
                                 }
                                 Divider()
-                                Button("Remove", role: .destructive) {
-                                    vm.removeNetworkLocation(loc.address)
+                                Button {
+                                    vm.openEditNASModal(loc)
+                                } label: {
+                                    Label("Edit…", systemImage: "pencil")
                                 }
+                                Button {
+                                    vm.copyNetworkAddress(loc.address)
+                                } label: {
+                                    Label("Copy Address", systemImage: "link")
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    vm.removeNetworkLocation(loc)
+                                } label: {
+                                    Label("Remove", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+
+                    // Discovered on LAN subsection
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text("DISCOVERED ON LAN")
+                                .font(AppFonts.ui(9.5, weight: .semibold))
+                                .tracking(0.6)
+                                .foregroundStyle(p.textMuted)
+                            if vm.isScanningLAN {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.top, 4)
+
+                        if vm.discoveredHosts.isEmpty {
+                            Text(vm.isScanningLAN ? "Scanning LAN…" : "No LAN servers found")
+                                .font(AppFonts.ui(11))
+                                .foregroundStyle(p.textMuted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                        } else {
+                            ForEach(vm.discoveredHosts) { host in
+                                Button {
+                                    vm.openAddNASModal(prefillFrom: host)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: host.protocolKind.sfSymbol)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(p.accent)
+                                            .frame(width: 16)
+                                        Text(host.name)
+                                            .font(AppFonts.ui(12, weight: .regular))
+                                            .foregroundStyle(p.textPrimary)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        Text(host.protocolKind.displayName)
+                                            .font(AppFonts.mono(9.5, weight: .semibold))
+                                            .foregroundStyle(p.textMuted)
+                                            .lineLimit(1)
+                                            .fixedSize()
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous)
+                                                    .fill(p.bgCard)
+                                            )
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("Connect to \(host.name) (\(host.protocolKind.displayName))")
+                                .accessibilityLabel("Connect to \(host.name) via \(host.protocolKind.displayName)")
                             }
                         }
                     }
@@ -470,6 +649,12 @@ public struct SidebarView: View {
             .padding(.vertical, 12)
         }
         .background(SidebarVibrancyBackground())
+        .onAppear {
+            vm.startLANDiscovery()
+        }
+        .onDisappear {
+            vm.stopLANDiscovery()
+        }
     }
 
     private func folderTreeRow(

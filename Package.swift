@@ -35,6 +35,9 @@ let package = Package(
                 .linkedFramework("Photos"),
                 .linkedFramework("Vision"),
                 .linkedFramework("UniformTypeIdentifiers"),
+                .linkedFramework("NetFS"),
+                .linkedFramework("Network"),
+                .linkedFramework("Security"),
                 .linkedFramework("FoundationModels", .when(platforms: [.macOS])),
             ]
         ),

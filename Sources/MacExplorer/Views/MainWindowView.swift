@@ -4,7 +4,6 @@ public struct MainWindowView: View {
     @ObservedObject var vm: ExplorerViewModel
     @FocusState private var addressFieldFocused: Bool
     @FocusState private var newFolderFieldFocused: Bool
-    @FocusState private var nasAddressFieldFocused: Bool
     @StateObject private var sidebarResize = PreviewResizeBox()
     @StateObject private var previewResize = PreviewResizeBox()
 
@@ -128,7 +127,7 @@ public struct MainWindowView: View {
             }
 
             if vm.connectNASModalOpen {
-                connectNASModal(palette: p)
+                ConnectNASModalView(vm: vm)
             }
 
             if let paths = vm.confirmPermDeletePaths {
@@ -465,7 +464,7 @@ public struct MainWindowView: View {
                     Image(systemName: "folder")
                         .font(.system(size: 11.5))
                         .foregroundStyle(p.accent)
-                    TextField("Path or smb://server/share", text: $vm.addressDraft)
+                    TextField("Path or smb://, nfs://, https://server/share", text: $vm.addressDraft)
                         .textFieldStyle(.plain)
                         .font(AppFonts.mono(12))
                         .foregroundStyle(p.textPrimary)
@@ -906,41 +905,6 @@ public struct MainWindowView: View {
                 }
             }
             .frame(width: 340)
-        }
-    }
-
-    private func connectNASModal(palette p: Palette) -> some View {
-        modalBackdrop(palette: p, onDismiss: { vm.connectNASModalOpen = false }) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Connect to NAS / SMB")
-                    .font(AppFonts.ui(15, weight: .bold))
-                    .foregroundStyle(p.textPrimary)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Label (optional)").font(AppFonts.ui(11.5)).foregroundStyle(p.textSecondary)
-                    TextField("e.g. Home NAS", text: $vm.nasLabelDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .onExitCommand { vm.connectNASModalOpen = false }
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("SMB Address").font(AppFonts.ui(11.5)).foregroundStyle(p.textSecondary)
-                    TextField("smb://192.168.1.10/Share", text: $vm.nasAddressDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($nasAddressFieldFocused)
-                        .onAppear {
-                            DispatchQueue.main.async { nasAddressFieldFocused = true }
-                        }
-                        .onSubmit { vm.commitConnectNAS() }
-                        .onExitCommand { vm.connectNASModalOpen = false }
-                }
-                HStack {
-                    Spacer()
-                    Button("Cancel") { vm.connectNASModalOpen = false }
-                    Button("Connect") { vm.commitConnectNAS() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(p.accent)
-                }
-            }
-            .frame(width: 380)
         }
     }
 

@@ -25,11 +25,22 @@ public struct FileTableView: View {
         }
 
         if let err = tab.error {
+            let isOnLocalVolume = vm.drives.contains { drv in
+                !drv.isNetwork && drv.root.path != "/" && NetworkLocationMatcher.isPath(tab.currentDir, insideVolume: drv.root)
+            }
+            let isRemoteError = !isOnLocalVolume && (
+                tab.currentDir.path.hasPrefix("/Volumes/")
+                || err.localizedCaseInsensitiveContains("did not respond in time")
+                || err.localizedCaseInsensitiveContains("timed out")
+                || err.localizedCaseInsensitiveContains("disconnect")
+            )
+            let matchedNAS = isRemoteError ? vm.matchedNASLocation(for: tab.currentDir) : nil
             return AnyView(
                 VStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
+                    Image(systemName: isRemoteError ? "externaldrive.badge.exclamationmark" : "exclamationmark.triangle.fill")
                         .font(.system(size: 28))
                         .foregroundStyle(p.warning)
+                        .accessibilityHidden(true)
                     Text(err)
                         .font(AppFonts.ui(13))
                         .foregroundStyle(p.textSecondary)
@@ -37,7 +48,17 @@ public struct FileTableView: View {
                         .padding(.horizontal, 24)
                     HStack(spacing: 10) {
                         Button("Retry") { vm.reload() }
+                        if let matchedNAS {
+                            Button("Reconnect") {
+                                vm.connectOrOpenSavedNAS(matchedNAS)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(p.accent)
+                        }
                         Button("Go Up") { vm.goUp() }
+                        if isRemoteError {
+                            Button("Go Home") { vm.goHome() }
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
