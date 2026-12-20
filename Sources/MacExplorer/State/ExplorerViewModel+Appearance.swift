@@ -50,6 +50,30 @@ extension ExplorerViewModel {
         return uiFontOffset > 0 ? "+\(val) pt" : "\(val) pt"
     }
 
+    // MARK: - Thumbnail Size (Grid & Photos Library)
+
+    public static let thumbnailSizeRange: ClosedRange<CGFloat> = 84...240
+    public static let defaultThumbnailSize: CGFloat = 120
+
+    public func setThumbnailSize(_ size: CGFloat) {
+        let clamped = min(max(size.rounded(), Self.thumbnailSizeRange.lowerBound), Self.thumbnailSizeRange.upperBound)
+        guard clamped != thumbnailSize else { return }
+        thumbnailSize = clamped
+        UserDefaults.standard.set(Double(clamped), forKey: "ui.thumbnailSize")
+    }
+
+    public func increaseThumbnailSize() {
+        setThumbnailSize(thumbnailSize + 20)
+    }
+
+    public func decreaseThumbnailSize() {
+        setThumbnailSize(thumbnailSize - 20)
+    }
+
+    public func resetThumbnailSize() {
+        setThumbnailSize(Self.defaultThumbnailSize)
+    }
+
     public func setTheme(_ mode: ThemeMode) {
         themeMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: "ui.themeMode")

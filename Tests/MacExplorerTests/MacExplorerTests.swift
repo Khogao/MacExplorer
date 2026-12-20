@@ -791,3 +791,119 @@ private final class MergeResponder: @unchecked Sendable {
     #expect(diff.leftStatuses[URL(fileURLWithPath: "/L/size-diff.txt")] == .sizeDiff)
     #expect(diff.leftStatuses[URL(fileURLWithPath: "/L/same.txt")] == .identical)
 }
+
+@MainActor
+@Test func arrowKeyNavigationAcrossAllViewModes() throws {
+    // 1. Deterministic grid column count calculation
+    #expect(ExplorerViewModel.gridColumnCount(forWidth: 0) == 1)
+    #expect(ExplorerViewModel.gridColumnCount(forWidth: 140) == 1)
+    #expect(ExplorerViewModel.gridColumnCount(forWidth: 530) == 4) // (530 - 24 + 10) / 128 = 4
+    #expect(ExplorerViewModel.gridColumnCount(forWidth: 900) == 6) // (900 - 24 + 10) / 128 = 6
+
+    let tmpRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("MacExplorerArrowNavTest-\(UUID().uuidString)")
+    let subDir = tmpRoot.appendingPathComponent("FolderA")
+    try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmpRoot) }
+
+    let vm = ExplorerViewModel()
+    let now = Date()
+    var entries: [FileEntry] = [
+        FileEntry(
+            name: "FolderA",
+            path: subDir,
+            isDir: true,
+            size: 0,
+            modified: now,
+            created: now,
+            extensionLower: "",
+            kind: .directory,
+            isHidden: false
+        )
+    ]
+    for i in 1..<10 {
+        let name = String(format: "file_%02d.jpg", i)
+        entries.append(FileEntry(
+            name: name,
+            path: tmpRoot.appendingPathComponent(name),
+            isDir: false,
+            size: 1024,
+            modified: now,
+            created: now,
+            extensionLower: "jpg",
+            kind: .image,
+            isHidden: false
+        ))
+    }
+
+    vm.tabs[vm.activeTabIndex].currentDir = tmpRoot
+    vm.tabs[vm.activeTabIndex].entries = entries
+    vm.tabs[vm.activeTabIndex].filteredEntries = entries
+    vm.tabs[vm.activeTabIndex].viewMode = .grid
+    vm.gridColumnCount = 4
+    vm.selectRow(0)
+
+    // 2. Grid mode: Left/Right move ±1, Down/Up move ±gridColumnCount
+    #expect(vm.handleArrowKey(.right) == true)
+    #expect(vm.currentTab?.focusedIndex == 1)
+
+    #expect(vm.handleArrowKey(.down) == true)
+    #expect(vm.currentTab?.focusedIndex == 5)
+
+    #expect(vm.handleArrowKey(.left) == true)
+    #expect(vm.currentTab?.focusedIndex == 4)
+
+    #expect(vm.handleArrowKey(.up) == true)
+    #expect(vm.currentTab?.focusedIndex == 0)
+
+    // Shift + Right extends selection in Grid mode
+    #expect(vm.handleArrowKey(.right, shift: true) == true)
+    #expect(vm.currentTab?.focusedIndex == 1)
+    #expect(vm.currentTab?.selectedPaths.count == 2)
+
+    // 3. Details mode: Up/Down move ±1, Left/Right are unhandled
+    vm.tabs[vm.activeTabIndex].viewMode = .details
+    vm.selectRow(2)
+    #expect(vm.handleArrowKey(.down) == true)
+    #expect(vm.currentTab?.focusedIndex == 3)
+    #expect(vm.handleArrowKey(.up) == true)
+    #expect(vm.currentTab?.focusedIndex == 2)
+    #expect(vm.handleArrowKey(.left) == false)
+    #expect(vm.handleArrowKey(.right) == false)
+    #expect(vm.currentTab?.focusedIndex == 2)
+
+    // 4. Miller Columns mode: Up/Down move ±1, Right steps into dir only, Left goes up
+    vm.tabs[vm.activeTabIndex].viewMode = .columns
+    vm.selectRow(1) // file_01.jpg (not a dir)
+    #expect(vm.handleArrowKey(.right) == false)
+    #expect(vm.currentTab?.currentDir.standardizedFileURL == tmpRoot.standardizedFileURL)
+
+    vm.selectRow(0) // FolderA (dir)
+    #expect(vm.handleArrowKey(.right) == true)
+    #expect(vm.currentTab?.currentDir.standardizedFileURL == subDir.standardizedFileURL)
+
+    #expect(vm.handleArrowKey(.left) == true)
+    #expect(vm.currentTab?.currentDir.standardizedFileURL == tmpRoot.standardizedFileURL)
+
+    // 5. Thumbnail size resizing, clamping & column count scaling
+    let savedThumb = UserDefaults.standard.object(forKey: "ui.thumbnailSize")
+    defer {
+        if let savedThumb {
+            UserDefaults.standard.set(savedThumb, forKey: "ui.thumbnailSize")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "ui.thumbnailSize")
+        }
+    }
+    vm.resetThumbnailSize()
+    #expect(vm.thumbnailSize == ExplorerViewModel.defaultThumbnailSize)
+    vm.increaseThumbnailSize()
+    #expect(vm.thumbnailSize == 140)
+    vm.setThumbnailSize(999)
+    #expect(vm.thumbnailSize == ExplorerViewModel.thumbnailSizeRange.upperBound)
+    vm.setThumbnailSize(10)
+    #expect(vm.thumbnailSize == ExplorerViewModel.thumbnailSizeRange.lowerBound)
+    let smallCols = ExplorerViewModel.gridColumnCount(forWidth: 800, minCardWidth: 84)
+    let largeCols = ExplorerViewModel.gridColumnCount(forWidth: 800, minCardWidth: 220)
+    #expect(smallCols > largeCols)
+    vm.resetThumbnailSize()
+}

@@ -61,7 +61,7 @@ public final class DiskThumbnailCache: @unchecked Sendable {
         cache.object(forKey: url.path as NSString)
     }
 
-    public func loadThumbnail(for url: URL, maxPixelSize: Int = 280) async -> NSImage? {
+    public func loadThumbnail(for url: URL, maxPixelSize: Int = 440) async -> NSImage? {
         let key = url.path as NSString
         if let hit = cache.object(forKey: key) {
             return hit

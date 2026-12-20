@@ -673,6 +673,71 @@ public struct MainWindowView: View {
 
             Spacer()
 
+            if tab?.isPhotosLibrary == true || tab?.viewMode == .grid {
+                HStack(spacing: 6) {
+                    Button {
+                        vm.decreaseThumbnailSize()
+                    } label: {
+                        Image(systemName: "photo")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(
+                                vm.thumbnailSize <= ExplorerViewModel.thumbnailSizeRange.lowerBound
+                                    ? p.textMuted.opacity(0.45)
+                                    : p.textSecondary
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(vm.thumbnailSize <= ExplorerViewModel.thumbnailSizeRange.lowerBound)
+                    .help("Smaller thumbnails")
+                    .accessibilityLabel("Decrease Thumbnail Size")
+
+                    Slider(
+                        value: Binding(
+                            get: { vm.thumbnailSize },
+                            set: { vm.setThumbnailSize($0) }
+                        ),
+                        in: ExplorerViewModel.thumbnailSizeRange
+                    )
+                    .controlSize(.mini)
+                    .frame(width: 92)
+                    .help("Thumbnail size: \(Int(vm.thumbnailSize)) px")
+                    .accessibilityLabel("Thumbnail Size")
+
+                    Button {
+                        vm.increaseThumbnailSize()
+                    } label: {
+                        Image(systemName: "photo.fill")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(
+                                vm.thumbnailSize >= ExplorerViewModel.thumbnailSizeRange.upperBound
+                                    ? p.textMuted.opacity(0.45)
+                                    : p.textSecondary
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(vm.thumbnailSize >= ExplorerViewModel.thumbnailSizeRange.upperBound)
+                    .help("Larger thumbnails")
+                    .accessibilityLabel("Increase Thumbnail Size")
+
+                    if vm.thumbnailSize != ExplorerViewModel.defaultThumbnailSize {
+                        Button {
+                            vm.resetThumbnailSize()
+                        } label: {
+                            Text("\(Int(vm.thumbnailSize))px")
+                                .font(AppFonts.mono(10))
+                                .foregroundStyle(p.textMuted)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Click to reset thumbnail size to default (\(Int(ExplorerViewModel.defaultThumbnailSize))px)")
+                        .accessibilityLabel("Reset Thumbnail Size")
+                    }
+                }
+
+                Rectangle()
+                    .fill(p.border.opacity(0.75))
+                    .frame(width: 1, height: 12)
+            }
+
             HStack(spacing: 5) {
                 Circle()
                     .fill(vm.indexMode == .indexing ? p.warning : p.success)

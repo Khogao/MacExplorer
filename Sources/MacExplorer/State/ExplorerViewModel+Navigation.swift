@@ -94,9 +94,10 @@ extension ExplorerViewModel {
     public func goUp() {
         guard activeTabIndex < tabs.count else { return }
         activeTagView = nil
+        let previousDir = tabs[activeTabIndex].currentDir
         if let (url, gen) = tabs[activeTabIndex].goUp() {
             applySavedFolderPreference(for: url, tabIndex: activeTabIndex)
-            loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url)
+            loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url, selectAfterLoad: previousDir)
             clearPreview()
         }
     }

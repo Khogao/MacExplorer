@@ -314,30 +314,54 @@ public struct FileTableView: View {
     }
 
     private func gridView(tab: TabState, palette p: Palette) -> some View {
-        let cols = [GridItem(.adaptive(minimum: 118, maximum: 148), spacing: 10)]
-        return ScrollView(.vertical) {
-            LazyVGrid(columns: cols, spacing: 10) {
-                let _ = vm.tagVersion
-                ForEach(Array(tab.filteredEntries.enumerated()), id: \.element.id) { index, entry in
-                    GridItemCardView(
-                        vm: vm,
-                        entry: entry,
-                        index: index,
-                        isSelected: tab.selectedPaths.contains(entry.path),
-                        tag: vm.tag(for: entry.path),
-                        palette: p
-                    )
+        GeometryReader { geo in
+            let cardMinWidth = vm.thumbnailSize
+            let colCount = ExplorerViewModel.gridColumnCount(
+                forWidth: geo.size.width,
+                minCardWidth: cardMinWidth,
+                spacing: 10,
+                horizontalPadding: 24
+            )
+            let cols = Array(repeating: GridItem(.flexible(minimum: cardMinWidth), spacing: 10), count: colCount)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    LazyVGrid(columns: cols, spacing: 10) {
+                        let _ = vm.tagVersion
+                        ForEach(Array(tab.filteredEntries.enumerated()), id: \.element.id) { index, entry in
+                            GridItemCardView(
+                                vm: vm,
+                                entry: entry,
+                                index: index,
+                                cardWidth: cardMinWidth,
+                                isSelected: tab.selectedPaths.contains(entry.path),
+                                tag: vm.tag(for: entry.path),
+                                palette: p
+                            )
+                            .id(entry.id)
+                        }
+                    }
+                    .padding(12)
+                }
+                .background(p.bgCanvas)
+                .contextMenu {
+                    EmptyCanvasContextMenu(vm: vm)
+                }
+                .dropDestination(for: URL.self) { urls, _ in
+                    vm.dropMove(urls: urls, into: tab.currentDir)
+                    return true
+                }
+                .onAppear {
+                    vm.gridColumnCount = colCount
+                }
+                .onChange(of: colCount) { _, newCount in
+                    vm.gridColumnCount = newCount
+                }
+                .onChange(of: tab.focusedIndex) { _, newFocus in
+                    if let idx = newFocus, idx >= 0, idx < tab.filteredEntries.count {
+                        proxy.scrollTo(tab.filteredEntries[idx].id, anchor: nil)
+                    }
                 }
             }
-            .padding(12)
-        }
-        .background(p.bgCanvas)
-        .contextMenu {
-            EmptyCanvasContextMenu(vm: vm)
-        }
-        .dropDestination(for: URL.self) { urls, _ in
-            vm.dropMove(urls: urls, into: tab.currentDir)
-            return true
         }
     }
 
@@ -920,6 +944,7 @@ private struct GridItemCardView: View {
     @ObservedObject var vm: ExplorerViewModel
     let entry: FileEntry
     let index: Int
+    let cardWidth: CGFloat
     let isSelected: Bool
     let tag: FinderTag?
     let palette: Palette
@@ -931,6 +956,10 @@ private struct GridItemCardView: View {
         let isRenaming = (vm.renameState?.target == entry.path)
         let supportsThumb = !entry.isDir && DiskThumbnailCache.supportsThumbnail(extLower: entry.extensionLower)
         let isVideoThumb = entry.kind == .video && supportsThumb
+        let thumbW = max(64, cardWidth - 22)
+        let thumbH = (thumbW * 0.78).rounded()
+        let appIconSize = min(96, max(36, (thumbH * 0.76).rounded()))
+        let symbolSize = min(64, max(24, (thumbH * 0.42).rounded()))
         VStack(spacing: 6) {
             ZStack(alignment: .topTrailing) {
                 if let img = thumb.image {
@@ -938,7 +967,7 @@ private struct GridItemCardView: View {
                         Image(nsImage: img)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
-                            .frame(width: 96, height: 76)
+                            .frame(width: thumbW, height: thumbH)
                             .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
@@ -953,20 +982,20 @@ private struct GridItemCardView: View {
                                 .padding(4)
                         }
                     }
-                    .frame(height: 76)
+                    .frame(height: thumbH)
                 } else if !entry.isDir && DiskThumbnailCache.supportsAppIcon(extLower: entry.extensionLower) {
                     AppBundleIconView(
                         url: entry.path,
-                        size: 58,
+                        size: appIconSize,
                         fallbackSymbol: entry.kind.sfSymbol,
                         fallbackColor: palette.color(for: entry.kind)
                     )
-                    .frame(width: 96, height: 76)
+                    .frame(width: thumbW, height: thumbH)
                 } else {
                     Image(systemName: entry.kind.sfSymbol)
-                        .font(.system(size: 32, weight: .light))
+                        .font(.system(size: symbolSize, weight: .light))
                         .foregroundStyle(palette.color(for: entry.kind))
-                        .frame(width: 96, height: 76)
+                        .frame(width: thumbW, height: thumbH)
                 }
                 if let tag {
                     Circle()

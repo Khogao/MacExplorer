@@ -45,6 +45,10 @@ public final class ExplorerViewModel: ObservableObject {
 
     @Published public var themeMode: ThemeMode = .system
     @Published public var uiFontOffset: CGFloat = AppFonts.fontSizeOffset
+    @Published public var thumbnailSize: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: "ui.thumbnailSize")
+        return saved >= 84 ? min(240, max(84, CGFloat(saved))) : 120
+    }()
     @Published public var showSidebar: Bool = true
     @Published public var showPreviewPane: Bool = true
     @Published public var quickLookOpen: Bool = false
@@ -196,11 +200,16 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var photoAlbums: [PhotoAlbumSummary] = []
     @Published public var photoLoading: Bool = false
     @Published public var selectedPhotoAsset: PhotoAssetItem? = nil
+    @Published public var selectedPhotoIndex: Int? = nil
     @Published public var selectedPhotoFullImage: NSImage? = nil
     @Published public var selectedPhotoPlayerItem: AVPlayerItem? = nil
     @Published public var selectedPhotoLoading: Bool = false
     @Published public var selectedPhotoCloudProgress: Double? = nil
     var photoPreviewTask: Task<Void, Never>? = nil
+    var photoGridColumnCount: Int = 4
+
+    // Live grid column count (updated by FileTableView.gridView for 2D arrow navigation)
+    public var gridColumnCount: Int = 4
 
     // Miller Columns cache
     @Published public var columnCache: [URL: [FileEntry]] = [:]

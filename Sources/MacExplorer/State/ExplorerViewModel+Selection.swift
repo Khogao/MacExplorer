@@ -3,8 +3,27 @@ import SwiftUI
 import AppKit
 import AVFoundation
 
+public enum ArrowDirection: Sendable {
+    case left
+    case right
+    case up
+    case down
+}
+
 extension ExplorerViewModel {
     // MARK: - Selection & Sorting
+
+    /// Computes the exact column count for a responsive grid view so visual columns
+    /// and Up/Down arrow-key row strides always match 1:1.
+    public static func gridColumnCount(
+        forWidth width: CGFloat,
+        minCardWidth: CGFloat = 118,
+        spacing: CGFloat = 10,
+        horizontalPadding: CGFloat = 24
+    ) -> Int {
+        let usable = max(0, width - horizontalPadding)
+        return max(1, Int((usable + spacing) / (minCardWidth + spacing)))
+    }
 
     public func setFilterText(_ text: String) {
         guard activeTabIndex < tabs.count else { return }
@@ -54,6 +73,71 @@ extension ExplorerViewModel {
             nextRow = delta >= 0 ? 0 : count - 1
         }
         selectRow(nextRow, command: false, shift: extend)
+    }
+
+    /// Unified arrow-key navigation across all view modes (Details, Grid/Thumbnail, Miller Columns, Photos Library).
+    /// Returns `true` when the arrow key was handled.
+    @discardableResult
+    public func handleArrowKey(_ direction: ArrowDirection, shift: Bool = false) -> Bool {
+        guard let tab = currentTab else { return false }
+
+        // Photos Library grid mode
+        if tab.isPhotosLibrary {
+            let stride = max(1, photoGridColumnCount)
+            switch direction {
+            case .left:  movePhotoSelection(delta: -1)
+            case .right: movePhotoSelection(delta: 1)
+            case .up:    movePhotoSelection(delta: -stride)
+            case .down:  movePhotoSelection(delta: stride)
+            }
+            return true
+        }
+
+        switch tab.viewMode {
+        case .grid:
+            let stride = max(1, gridColumnCount)
+            switch direction {
+            case .left:  moveSelection(delta: -1, extend: shift)
+            case .right: moveSelection(delta: 1, extend: shift)
+            case .up:    moveSelection(delta: -stride, extend: shift)
+            case .down:  moveSelection(delta: stride, extend: shift)
+            }
+            return true
+
+        case .columns:
+            switch direction {
+            case .up:
+                moveSelection(delta: -1, extend: shift)
+                return true
+            case .down:
+                moveSelection(delta: 1, extend: shift)
+                return true
+            case .left:
+                if !shift && !quickLookOpen {
+                    goUp()
+                    return true
+                }
+                return false
+            case .right:
+                if !shift && !quickLookOpen, let focused = tab.focusedEntry, focused.isDir {
+                    navigate(to: focused.path)
+                    return true
+                }
+                return false
+            }
+
+        case .details:
+            switch direction {
+            case .up:
+                moveSelection(delta: -1, extend: shift)
+                return true
+            case .down:
+                moveSelection(delta: 1, extend: shift)
+                return true
+            case .left, .right:
+                return false
+            }
+        }
     }
 
     public func activateFocusedEntry() {

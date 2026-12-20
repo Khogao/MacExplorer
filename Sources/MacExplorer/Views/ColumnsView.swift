@@ -46,37 +46,47 @@ public struct ColumnsView: View {
                                         Rectangle().fill(p.border).frame(height: 1)
                                     }
 
-                                    ScrollView(.vertical) {
-                                        if entries.isEmpty && isLast {
-                                            VStack(spacing: 6) {
-                                                Image(systemName: tab.filterText.isEmpty ? "folder" : "line.3.horizontal.decrease.circle")
-                                                    .font(.system(size: 20))
-                                                    .foregroundStyle(p.textMuted.opacity(0.6))
-                                                Text(tab.filterText.isEmpty ? "Empty folder" : "No items match \"\(tab.filterText)\"")
-                                                    .font(AppFonts.ui(11.5))
-                                                    .foregroundStyle(p.textMuted)
-                                                    .multilineTextAlignment(.center)
-                                                    .padding(.horizontal, 8)
-                                            }
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.top, 36)
-                                        } else {
-                                            LazyVStack(spacing: 1) {
-                                                ForEach(entries) { entry in
-                                                    let isAncestor = (nextPath == entry.path)
-                                                    let isFocused = (tab.focusedEntry?.path == entry.path)
-                                                    ColumnEntryRowView(
-                                                        vm: vm,
-                                                        entry: entry,
-                                                        dirURL: dirURL,
-                                                        tab: tab,
-                                                        isFocused: isFocused,
-                                                        isAncestor: isAncestor,
-                                                        palette: p
-                                                    )
+                                    ScrollViewReader { vProxy in
+                                        ScrollView(.vertical) {
+                                            if entries.isEmpty && isLast {
+                                                VStack(spacing: 6) {
+                                                    Image(systemName: tab.filterText.isEmpty ? "folder" : "line.3.horizontal.decrease.circle")
+                                                        .font(.system(size: 20))
+                                                        .foregroundStyle(p.textMuted.opacity(0.6))
+                                                    Text(tab.filterText.isEmpty ? "Empty folder" : "No items match \"\(tab.filterText)\"")
+                                                        .font(AppFonts.ui(11.5))
+                                                        .foregroundStyle(p.textMuted)
+                                                        .multilineTextAlignment(.center)
+                                                        .padding(.horizontal, 8)
                                                 }
+                                                .frame(maxWidth: .infinity)
+                                                .padding(.top, 36)
+                                            } else {
+                                                LazyVStack(spacing: 1) {
+                                                    ForEach(entries) { entry in
+                                                        let isAncestor = (nextPath == entry.path)
+                                                        let isFocused = (tab.focusedEntry?.path == entry.path)
+                                                        ColumnEntryRowView(
+                                                            vm: vm,
+                                                            entry: entry,
+                                                            dirURL: dirURL,
+                                                            tab: tab,
+                                                            isFocused: isFocused,
+                                                            isAncestor: isAncestor,
+                                                            palette: p
+                                                        )
+                                                        .id(entry.id)
+                                                    }
+                                                }
+                                                .padding(4)
                                             }
-                                            .padding(4)
+                                        }
+                                        .onChange(of: tab.focusedIndex) { _, newFocus in
+                                            guard isLast,
+                                                  let focusIdx = newFocus,
+                                                  focusIdx >= 0,
+                                                  focusIdx < entries.count else { return }
+                                            vProxy.scrollTo(entries[focusIdx].id, anchor: nil)
                                         }
                                     }
                                 }

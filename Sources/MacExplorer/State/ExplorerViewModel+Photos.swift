@@ -65,8 +65,11 @@ extension ExplorerViewModel {
         }
     }
 
-    public func selectPhotoAsset(_ asset: PhotoAssetItem) {
+    public func selectPhotoAsset(_ asset: PhotoAssetItem, index: Int? = nil) {
         selectedPhotoAsset = asset
+        if let index {
+            selectedPhotoIndex = index
+        }
         selectedPhotoFullImage = PhotoLibraryEngine.shared.cachedThumbnail(for: asset.id)
         selectedPhotoPlayerItem = nil
         selectedPhotoLoading = true
@@ -109,10 +112,24 @@ extension ExplorerViewModel {
         }
     }
 
+    public func movePhotoSelection(delta: Int) {
+        guard photoTotalCount > 0 else { return }
+        let nextIndex: Int
+        if let cur = selectedPhotoIndex {
+            nextIndex = max(0, min(photoTotalCount - 1, cur + delta))
+        } else {
+            nextIndex = delta >= 0 ? 0 : photoTotalCount - 1
+        }
+        if let asset = PhotoLibraryEngine.shared.assetItem(at: nextIndex) {
+            selectPhotoAsset(asset, index: nextIndex)
+        }
+    }
+
     public func clearSelectedPhoto() {
         photoPreviewTask?.cancel()
         photoPreviewTask = nil
         selectedPhotoAsset = nil
+        selectedPhotoIndex = nil
         selectedPhotoFullImage = nil
         selectedPhotoPlayerItem = nil
         selectedPhotoLoading = false

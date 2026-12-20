@@ -326,8 +326,10 @@ final class KeyboardRouter {
 
         switch keyCode {
         case 49: // Space -> Quick Look
-            vm.toggleQuickLook()
-            return nil
+            if userMods.isEmpty {
+                vm.toggleQuickLook()
+                return nil
+            }
         case 24, 69: // '+' / '=' / Numpad '+' -> Zoom In
             if (userMods.isEmpty || userMods == [.shift]) && (vm.quickLookOpen || vm.showPreviewPane) {
                 vm.zoomInPreview()
@@ -343,12 +345,30 @@ final class KeyboardRouter {
                 vm.zoomFitPreview()
                 return nil
             }
-        case 125: // Down arrow (also live-updates Quick Look!)
-            vm.moveSelection(delta: 1, extend: mods.contains(.shift))
-            return nil
-        case 126: // Up arrow
-            vm.moveSelection(delta: -1, extend: mods.contains(.shift))
-            return nil
+        case 123: // Left arrow (Grid: previous card; Columns: parent folder; Photos: previous photo)
+            if userMods.isEmpty || userMods == [.shift] {
+                if vm.handleArrowKey(.left, shift: userMods.contains(.shift)) {
+                    return nil
+                }
+            }
+        case 124: // Right arrow (Grid: next card; Columns: step into folder; Photos: next photo)
+            if userMods.isEmpty || userMods == [.shift] {
+                if vm.handleArrowKey(.right, shift: userMods.contains(.shift)) {
+                    return nil
+                }
+            }
+        case 125: // Down arrow (Details/Columns: +1 row; Grid/Photos: +1 visual row; live-updates Quick Look)
+            if userMods.isEmpty || userMods == [.shift] {
+                if vm.handleArrowKey(.down, shift: userMods.contains(.shift)) {
+                    return nil
+                }
+            }
+        case 126: // Up arrow (Details/Columns: -1 row; Grid/Photos: -1 visual row)
+            if userMods.isEmpty || userMods == [.shift] {
+                if vm.handleArrowKey(.up, shift: userMods.contains(.shift)) {
+                    return nil
+                }
+            }
         case 36: // Return -> Open
             if !vm.quickLookOpen {
                 vm.activateFocusedEntry()

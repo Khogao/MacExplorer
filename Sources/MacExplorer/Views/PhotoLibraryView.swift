@@ -63,24 +63,48 @@ public struct PhotoLibraryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(p.bgCanvas)
             } else {
-                let cols = [GridItem(.adaptive(minimum: 128, maximum: 168), spacing: 8)]
-                ScrollView(.vertical) {
-                    LazyVGrid(columns: cols, spacing: 8) {
-                        ForEach(0..<vm.photoTotalCount, id: \.self) { index in
-                            if let asset = PhotoLibraryEngine.shared.assetItem(at: index) {
-                                PhotoGridCellView(
-                                    vm: vm,
-                                    asset: asset,
-                                    isSelected: vm.selectedPhotoAsset?.id == asset.id,
-                                    palette: p
-                                )
+                GeometryReader { geo in
+                    let cardMinWidth = vm.thumbnailSize
+                    let colCount = ExplorerViewModel.gridColumnCount(
+                        forWidth: geo.size.width,
+                        minCardWidth: cardMinWidth,
+                        spacing: 8,
+                        horizontalPadding: 24
+                    )
+                    let cols = Array(repeating: GridItem(.flexible(minimum: cardMinWidth), spacing: 8), count: colCount)
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical) {
+                            LazyVGrid(columns: cols, spacing: 8) {
+                                ForEach(0..<vm.photoTotalCount, id: \.self) { index in
+                                    if let asset = PhotoLibraryEngine.shared.assetItem(at: index) {
+                                        PhotoGridCellView(
+                                            vm: vm,
+                                            asset: asset,
+                                            index: index,
+                                            isSelected: vm.selectedPhotoAsset?.id == asset.id,
+                                            palette: p
+                                        )
+                                        .id(index)
+                                    }
+                                }
+                            }
+                            .id(vm.photoSnapshotVersion)
+                            .padding(12)
+                        }
+                        .background(p.bgCanvas)
+                        .onAppear {
+                            vm.photoGridColumnCount = colCount
+                        }
+                        .onChange(of: colCount) { _, newCount in
+                            vm.photoGridColumnCount = newCount
+                        }
+                        .onChange(of: vm.selectedPhotoIndex) { _, newIdx in
+                            if let idx = newIdx, idx >= 0, idx < vm.photoTotalCount {
+                                proxy.scrollTo(idx, anchor: nil)
                             }
                         }
                     }
-                    .id(vm.photoSnapshotVersion)
-                    .padding(12)
                 }
-                .background(p.bgCanvas)
             }
         }
     }
@@ -355,6 +379,7 @@ public struct PhotoLibraryView: View {
 private struct PhotoGridCellView: View {
     @ObservedObject var vm: ExplorerViewModel
     let asset: PhotoAssetItem
+    let index: Int
     let isSelected: Bool
     let palette: Palette
 
@@ -433,7 +458,7 @@ private struct PhotoGridCellView: View {
         .help(asset.filename)
         .accessibilityLabel(asset.filename)
         .onTapGesture {
-            vm.selectPhotoAsset(asset)
+            vm.selectPhotoAsset(asset, index: index)
         }
         .contextMenu {
             Button("Copy Image") {
