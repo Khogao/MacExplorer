@@ -113,6 +113,7 @@ extension ExplorerViewModel {
     public func setViewMode(_ mode: ViewMode) {
         guard activeTabIndex < tabs.count else { return }
         tabs[activeTabIndex].viewMode = mode
+        resignTextInputFocus()
         persistCurrentFolderPreference()
         if mode == .columns {
             ensureColumnsLoaded()

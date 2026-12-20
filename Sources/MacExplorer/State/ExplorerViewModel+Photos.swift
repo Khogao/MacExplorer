@@ -12,6 +12,8 @@ extension ExplorerViewModel {
         tabs[activeTabIndex].activeTag = nil
         editingAddress = false
         renameState = nil
+        folderTreeFocused = false
+        resignTextInputFocus()
         clearPreview()
         clearSelectedPhoto()
         photoAuthState = PhotoLibraryEngine.shared.currentAuthState()
@@ -66,6 +68,8 @@ extension ExplorerViewModel {
     }
 
     public func selectPhotoAsset(_ asset: PhotoAssetItem, index: Int? = nil) {
+        folderTreeFocused = false
+        resignTextInputFocus()
         selectedPhotoAsset = asset
         if let index {
             selectedPhotoIndex = index

@@ -558,6 +558,9 @@ public struct MainWindowView: View {
                 .font(AppFonts.ui(12))
                 .foregroundStyle(p.textPrimary)
                 .frame(width: 115)
+                .onSubmit {
+                    vm.resignTextInputFocus()
+                }
 
                 if !(vm.currentTab?.filterText.isEmpty ?? true) {
                     Button {

@@ -44,9 +44,21 @@ extension ExplorerViewModel {
         persistCurrentFolderPreference()
     }
 
+    /// Resigns AppKit firstResponder from any toolbar/read-only text view (such as the
+    /// auto-focused Filter TextField or selectable preview text) so keyboard navigation works immediately.
+    public func resignTextInputFocus() {
+        guard renameState == nil, !editingAddress else { return }
+        if let window = NSApp?.keyWindow,
+           let responder = window.firstResponder,
+           responder is NSTextView || responder is NSTextField {
+            window.makeFirstResponder(nil)
+        }
+    }
+
     public func selectRow(_ row: Int, command: Bool = false, shift: Bool = false) {
         guard activeTabIndex < tabs.count else { return }
         folderTreeFocused = false
+        resignTextInputFocus()
         if shift {
             tabs[activeTabIndex].selectRange(row: row)
         } else if command {
@@ -147,6 +159,7 @@ extension ExplorerViewModel {
 
     public func activateEntry(_ entry: FileEntry) {
         folderTreeFocused = false
+        resignTextInputFocus()
         if entry.isCloudOnly {
             downloadCloudItem(at: entry.path, displayName: entry.name)
         } else if entry.isDir {

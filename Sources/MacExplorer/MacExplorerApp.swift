@@ -16,6 +16,9 @@ struct MacExplorerApp: App {
                 .frame(minWidth: 960, minHeight: 620)
                 .onAppear {
                     KeyboardRouter.shared.attach(viewModel: vm)
+                    DispatchQueue.main.async {
+                        vm.resignTextInputFocus()
+                    }
                 }
         }
         .windowStyle(.titleBar)
@@ -156,9 +159,15 @@ struct MacExplorerApp: App {
     }
 
     @MainActor
-    private static func isEditingTextInput() -> Bool {
+    static func isEditingTextInput() -> Bool {
         guard let responder = NSApp.keyWindow?.firstResponder else { return false }
-        return responder is NSTextView || responder is NSTextField
+        if let tv = responder as? NSTextView {
+            return tv.isEditable
+        }
+        if let tf = responder as? NSTextField {
+            return tf.isEditable && tf.currentEditor() != nil
+        }
+        return false
     }
 }
 
@@ -257,6 +266,10 @@ final class KeyboardRouter {
                 vm.resolveTransferConflict(choice: .skip, applyToAll: false)
                 return nil
             }
+            if MacExplorerApp.isEditingTextInput() {
+                NSApp.keyWindow?.makeFirstResponder(nil)
+                return nil
+            }
             return event
         }
 
@@ -285,9 +298,8 @@ final class KeyboardRouter {
             return event
         }
 
-        // Do not intercept typing when a text input is focused
-        if let firstResponder = NSApp.keyWindow?.firstResponder,
-           firstResponder is NSTextView || firstResponder is NSTextField {
+        // Do not intercept typing when an editable text input is focused
+        if MacExplorerApp.isEditingTextInput() {
             return event
         }
 

@@ -24,6 +24,7 @@ extension ExplorerViewModel {
         activeTabIndex = index
         editingAddress = false
         renameState = nil
+        resignTextInputFocus()
         syncFolderTreeToCurrentDir()
         if tabs[index].viewMode == .columns {
             ensureColumnsLoaded()
@@ -60,6 +61,7 @@ extension ExplorerViewModel {
         clearSelectedPhoto()
         editingAddress = false
         renameState = nil
+        resignTextInputFocus()
         let tabID = tabs[activeTabIndex].id
         let gen = tabs[activeTabIndex].navigateTo(url)
         applySavedFolderPreference(for: url, tabIndex: activeTabIndex)
