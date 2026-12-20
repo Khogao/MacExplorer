@@ -226,7 +226,7 @@ final class KeyboardRouter {
                 return nil
             }
             if vm.connectNASModalOpen {
-                vm.connectNASModalOpen = false
+                vm.closeConnectNASModal()
                 return nil
             }
             if vm.confirmPermDeletePaths != nil {
@@ -329,17 +329,17 @@ final class KeyboardRouter {
             vm.toggleQuickLook()
             return nil
         case 24, 69: // '+' / '=' / Numpad '+' -> Zoom In
-            if vm.quickLookOpen || vm.showPreviewPane {
+            if (userMods.isEmpty || userMods == [.shift]) && (vm.quickLookOpen || vm.showPreviewPane) {
                 vm.zoomInPreview()
                 return nil
             }
         case 27, 78: // '-' / Numpad '-' -> Zoom Out
-            if vm.quickLookOpen || vm.showPreviewPane {
+            if userMods.isEmpty && (vm.quickLookOpen || vm.showPreviewPane) {
                 vm.zoomOutPreview()
                 return nil
             }
         case 29, 82: // '0' / Numpad '0' -> Fit All (100%)
-            if vm.quickLookOpen || vm.showPreviewPane {
+            if userMods.isEmpty && (vm.quickLookOpen || vm.showPreviewPane) {
                 vm.zoomFitPreview()
                 return nil
             }
@@ -360,7 +360,7 @@ final class KeyboardRouter {
                 return nil
             }
         case 51: // Backspace -> Go Up
-            if mods.isEmpty && !vm.quickLookOpen {
+            if userMods.isEmpty && !vm.quickLookOpen {
                 vm.goUp()
                 return nil
             }
