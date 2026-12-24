@@ -429,7 +429,7 @@ enum SyntaxHighlighter {
                     idx = line.index(after: idx)
                 }
                 if let range = Range(start..<idx, in: result) {
-                    result[range].foregroundColor = p.folder
+                    result[range].foregroundColor = p.document
                 }
             } else if ch.isLetter || ch == "_" {
                 let start = idx

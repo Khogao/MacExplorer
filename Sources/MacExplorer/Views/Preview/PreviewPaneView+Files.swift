@@ -39,7 +39,7 @@ extension PreviewPaneView {
                                 .frame(width: 14)
                             Text(item)
                                 .font(AppFonts.mono(11))
-                                .foregroundStyle(isFolder ? p.folder : p.textPrimary)
+                                .foregroundStyle(isFolder ? p.document : p.textPrimary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Spacer()

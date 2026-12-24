@@ -280,7 +280,7 @@ public struct AIOverlayView: View {
 
     private func opBadgeColor(_ kind: AIOpKind, palette p: Palette) -> Color {
         switch kind {
-        case .mkdir: return p.folder
+        case .mkdir: return p.document
         case .copy: return p.success
         case .rename: return p.accent
         case .move: return p.code

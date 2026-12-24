@@ -232,10 +232,48 @@ final class KeyboardRouter {
             }
         }
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] event in
             guard let self else { return event }
+            if event.type == .scrollWheel {
+                return self.handleScrollWheel(event: event)
+            }
             return self.handle(event: event)
         }
+    }
+
+    private func handleScrollWheel(event: NSEvent) -> NSEvent? {
+        guard let vm else { return event }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let userMods = mods.intersection([.command, .option, .control, .shift])
+        guard userMods == [.command] else { return event }
+
+        // Do not intercept while any modal/overlay/Quick Look is open
+        if vm.quickLookOpen || vm.searchOverlayOpen || vm.aiModalOpen || vm.aiSettingsOpen
+            || vm.newFolderModalOpen || vm.connectNASModalOpen || vm.confirmPermDeletePaths != nil
+            || vm.propertiesModal != nil || vm.ntfsSetupModalDrive != nil || vm.linuxMountPrompt != nil
+            || vm.storageModalOpen || vm.batchRenameModalOpen || vm.activeTransferConflict != nil {
+            return event
+        }
+
+        // Only resize thumbnails in Grid (⌘2) or Photos Library mode
+        guard vm.currentTab?.isPhotosLibrary == true || vm.currentTab?.viewMode == .grid else {
+            return event
+        }
+
+        // Let Preview pane keep its own scroll/zoom if pointer is over Preview pane
+        if vm.showPreviewPane, let win = event.window,
+           event.locationInWindow.x >= win.frame.width - vm.previewPaneWidth - 8 {
+            return event
+        }
+
+        let rawY = event.scrollingDeltaY
+        guard rawY != 0 else { return event }
+        let step: CGFloat = event.hasPreciseScrollingDeltas
+            ? (rawY * 0.45)
+            : (rawY > 0 ? 16 : -16)
+        guard abs(step) >= 0.5 else { return nil }
+        vm.setThumbnailSize((vm.thumbnailSize + step).rounded())
+        return nil
     }
 
     private func handle(event: NSEvent) -> NSEvent? {

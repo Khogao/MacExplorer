@@ -100,7 +100,7 @@ public struct Palette: Sendable {
             accent: Color.accentColor,
             folder: Color(nsColor: NSColor(name: nil) { appearance in
                 let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                return isDark ? .systemCyan : (.systemCyan.blended(withFraction: 0.38, of: .labelColor) ?? .systemTeal)
+                return isDark ? .systemCyan : (.systemCyan.blended(withFraction: 0.18, of: .systemBlue) ?? .systemCyan)
             }),
             code: Color(nsColor: .systemTeal),
             image: Color(nsColor: .systemPink),

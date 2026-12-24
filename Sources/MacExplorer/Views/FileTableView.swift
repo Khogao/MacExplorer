@@ -1158,7 +1158,7 @@ struct ThumbnailSizeControlView: View {
             )
             .controlSize(.mini)
             .frame(width: 96)
-            .help("Thumbnail size: \(Int(vm.thumbnailSize)) px")
+            .help("Thumbnail size: \(Int(vm.thumbnailSize)) px (or ⌘ + Scroll)")
             .accessibilityLabel("Thumbnail Size")
 
             Button {

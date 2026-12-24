@@ -144,7 +144,7 @@ extension PreviewPaneView {
 
     func jsonColor(_ kind: JSONLeafKind, palette p: Palette) -> Color {
         switch kind {
-        case .string: return p.folder
+        case .string: return p.document
         case .number: return p.accent
         case .bool: return p.markdown
         case .null: return p.textMuted
