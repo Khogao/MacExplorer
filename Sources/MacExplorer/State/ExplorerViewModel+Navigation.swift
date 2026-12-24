@@ -76,6 +76,7 @@ extension ExplorerViewModel {
             return
         }
         activeTagView = nil
+        resignTextInputFocus()
         if let (url, gen) = tabs[activeTabIndex].goBack() {
             applySavedFolderPreference(for: url, tabIndex: activeTabIndex)
             loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url)
@@ -86,6 +87,7 @@ extension ExplorerViewModel {
     public func goForward() {
         guard activeTabIndex < tabs.count else { return }
         activeTagView = nil
+        resignTextInputFocus()
         if let (url, gen) = tabs[activeTabIndex].goForward() {
             applySavedFolderPreference(for: url, tabIndex: activeTabIndex)
             loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url)
@@ -96,6 +98,7 @@ extension ExplorerViewModel {
     public func goUp() {
         guard activeTabIndex < tabs.count else { return }
         activeTagView = nil
+        resignTextInputFocus()
         let previousDir = tabs[activeTabIndex].currentDir
         if let (url, gen) = tabs[activeTabIndex].goUp() {
             applySavedFolderPreference(for: url, tabIndex: activeTabIndex)

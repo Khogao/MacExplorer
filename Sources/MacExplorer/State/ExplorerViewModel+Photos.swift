@@ -124,6 +124,7 @@ extension ExplorerViewModel {
         } else {
             nextIndex = delta >= 0 ? 0 : photoTotalCount - 1
         }
+        guard nextIndex != selectedPhotoIndex else { return }
         if let asset = PhotoLibraryEngine.shared.assetItem(at: nextIndex) {
             selectPhotoAsset(asset, index: nextIndex)
         }

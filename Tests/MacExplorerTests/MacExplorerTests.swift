@@ -906,4 +906,18 @@ private final class MergeResponder: @unchecked Sendable {
     let largeCols = ExplorerViewModel.gridColumnCount(forWidth: 800, minCardWidth: 220)
     #expect(smallCols > largeCols)
     vm.resetThumbnailSize()
+
+    // 6. Photos Library arrow-key routing & boundary guard (no-op at bounds)
+    vm.tabs[vm.activeTabIndex].isPhotosLibrary = true
+    vm.photoGridColumnCount = 4
+    vm.photoTotalCount = 3
+    vm.selectedPhotoIndex = 0
+    #expect(vm.handleArrowKey(.left) == true)
+    #expect(vm.selectedPhotoIndex == 0)
+    #expect(vm.handleArrowKey(.up) == true)
+    #expect(vm.selectedPhotoIndex == 0)
+    vm.selectedPhotoIndex = 2
+    #expect(vm.handleArrowKey(.right) == true)
+    #expect(vm.selectedPhotoIndex == 2)
+    vm.tabs[vm.activeTabIndex].isPhotosLibrary = false
 }

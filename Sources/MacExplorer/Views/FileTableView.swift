@@ -315,7 +315,7 @@ public struct FileTableView: View {
 
     private func gridView(tab: TabState, palette p: Palette) -> some View {
         GeometryReader { geo in
-            let cardMinWidth = vm.thumbnailSize
+            let cardMinWidth = min(vm.thumbnailSize, max(84, geo.size.width - 24))
             let colCount = ExplorerViewModel.gridColumnCount(
                 forWidth: geo.size.width,
                 minCardWidth: cardMinWidth,

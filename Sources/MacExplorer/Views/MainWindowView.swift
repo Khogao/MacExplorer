@@ -565,6 +565,7 @@ public struct MainWindowView: View {
                 if !(vm.currentTab?.filterText.isEmpty ?? true) {
                     Button {
                         vm.setFilterText("")
+                        vm.resignTextInputFocus()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 11))

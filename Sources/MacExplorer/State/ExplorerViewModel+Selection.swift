@@ -48,7 +48,7 @@ extension ExplorerViewModel {
     /// auto-focused Filter TextField or selectable preview text) so keyboard navigation works immediately.
     public func resignTextInputFocus() {
         guard renameState == nil, !editingAddress else { return }
-        if let window = NSApp?.keyWindow,
+        if let window = NSApp?.keyWindow ?? NSApp?.mainWindow,
            let responder = window.firstResponder,
            responder is NSTextView || responder is NSTextField {
             window.makeFirstResponder(nil)

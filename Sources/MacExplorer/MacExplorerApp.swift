@@ -107,7 +107,7 @@ struct MacExplorerApp: App {
                 .keyboardShortcut("z", modifiers: .command)
                 Divider()
                 Button("Copy") {
-                    if Self.isEditingTextInput() {
+                    if Self.shouldCopyResponderText() {
                         NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
                     } else {
                         vm.copySelection()
@@ -131,7 +131,7 @@ struct MacExplorerApp: App {
                 }
                 .keyboardShortcut("v", modifiers: .command)
                 Button("Select All") {
-                    if Self.isEditingTextInput() {
+                    if Self.shouldSelectAllResponderText() {
                         NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
                     } else {
                         vm.selectAll()
@@ -160,12 +160,32 @@ struct MacExplorerApp: App {
 
     @MainActor
     static func isEditingTextInput() -> Bool {
-        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        guard let responder = NSApp?.keyWindow?.firstResponder else { return false }
         if let tv = responder as? NSTextView {
             return tv.isEditable
         }
         if let tf = responder as? NSTextField {
             return tf.isEditable && tf.currentEditor() != nil
+        }
+        return false
+    }
+
+    @MainActor
+    private static func shouldCopyResponderText() -> Bool {
+        if isEditingTextInput() { return true }
+        if let tv = NSApp?.keyWindow?.firstResponder as? NSTextView,
+           tv.selectedRange().length > 0 {
+            return true
+        }
+        return false
+    }
+
+    @MainActor
+    private static func shouldSelectAllResponderText() -> Bool {
+        if isEditingTextInput() { return true }
+        if let tv = NSApp?.keyWindow?.firstResponder as? NSTextView,
+           tv.isSelectable {
+            return true
         }
         return false
     }
@@ -189,9 +209,28 @@ final class KeyboardRouter {
     static let shared = KeyboardRouter()
     private weak var vm: ExplorerViewModel?
     private var monitor: Any?
+    private var initialKeyObserver: NSObjectProtocol?
+    private var didResignInitialFocus: Bool = false
 
     func attach(viewModel: ExplorerViewModel) {
         self.vm = viewModel
+        if !didResignInitialFocus && initialKeyObserver == nil {
+            initialKeyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.didResignInitialFocus else { return }
+                    self.didResignInitialFocus = true
+                    if let obs = self.initialKeyObserver {
+                        NotificationCenter.default.removeObserver(obs)
+                        self.initialKeyObserver = nil
+                    }
+                    self.vm?.resignTextInputFocus()
+                }
+            }
+        }
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }

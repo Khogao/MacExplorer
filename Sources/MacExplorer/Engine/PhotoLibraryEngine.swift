@@ -326,7 +326,7 @@ public final class PhotoLibraryEngine: @unchecked Sendable {
     /// then upgrades to sharp high-quality thumbnail when ready.
     public func requestProgressiveThumbnail(
         for assetID: String,
-        targetSize: CGSize = CGSize(width: 280, height: 280),
+        targetSize: CGSize = CGSize(width: 440, height: 440),
         onUpdate: @escaping @Sendable (NSImage) -> Void
     ) -> PHImageRequestID? {
         if let cached = thumbCache.object(forKey: assetID as NSString) {
