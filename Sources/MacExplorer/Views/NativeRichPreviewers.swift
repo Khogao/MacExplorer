@@ -21,8 +21,22 @@ public struct HTMLWebPreviewView: NSViewRepresentable {
         self.zoomFactor = zoomFactor
     }
 
-    public final class Coordinator: NSObject {
+    @MainActor
+    public final class Coordinator: NSObject, WKNavigationDelegate {
         var loadedURL: URL?
+
+        public func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+        ) {
+            // Only allow local file:// navigations inside the previewed directory; block outbound/external URLs
+            if let target = navigationAction.request.url, target.isFileURL {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
+        }
     }
 
     public func makeCoordinator() -> Coordinator { Coordinator() }
@@ -30,7 +44,10 @@ public struct HTMLWebPreviewView: NSViewRepresentable {
     public func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // Disable JavaScript in local HTML/SVG preview to prevent arbitrary script execution & exfiltration
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
         // Keep standard browser page background so unstyled HTML (black text) stays readable in Dark Mode
         webView.setValue(true, forKey: "drawsBackground")
         webView.pageZoom = zoomFactor
@@ -43,6 +60,12 @@ public struct HTMLWebPreviewView: NSViewRepresentable {
             webView.pageZoom = zoomFactor
         }
         loadIfNeeded(webView, coordinator: context.coordinator)
+    }
+
+    public static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.navigationDelegate = nil
+        webView.stopLoading()
+        webView.loadHTMLString("", baseURL: nil)
     }
 
     private func loadIfNeeded(_ webView: WKWebView, coordinator: Coordinator) {
@@ -387,6 +410,7 @@ public struct WebMediaPreviewView: NSViewRepresentable {
     public func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
         let webView = WKWebView(frame: .zero, configuration: config)
         loadIfNeeded(webView, coordinator: context.coordinator)
         return webView

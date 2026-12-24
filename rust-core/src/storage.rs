@@ -134,6 +134,9 @@ pub fn find_duplicates(
         .into_iter()
         .flatten()
     {
+        if is_cancelled(&cancel) {
+            return Vec::new();
+        }
         if !entry.file_type().is_file() {
             continue;
         }
@@ -155,8 +158,14 @@ pub fn find_duplicates(
     let prefix_groups: Vec<(u64, Vec<PathBuf>)> = size_candidates
         .par_iter()
         .flat_map(|(size, paths)| {
+            if is_cancelled(&cancel) {
+                return Vec::new();
+            }
             let mut map: HashMap<[u8; 32], Vec<PathBuf>> = HashMap::new();
             for p in paths {
+                if is_cancelled(&cancel) {
+                    return Vec::new();
+                }
                 if let Some(h) = hash_prefix_64k(p) {
                     map.entry(h).or_default().push(p.clone());
                 }
@@ -172,8 +181,14 @@ pub fn find_duplicates(
     let mut groups: Vec<DuplicateGroup> = prefix_groups
         .par_iter()
         .flat_map(|(size, paths)| {
+            if is_cancelled(&cancel) {
+                return Vec::new();
+            }
             let mut map: HashMap<String, Vec<String>> = HashMap::new();
             for p in paths {
+                if is_cancelled(&cancel) {
+                    return Vec::new();
+                }
                 if let Some(hex) = hash_full_blake3(p) {
                     map.entry(hex)
                         .or_default()
@@ -196,6 +211,9 @@ pub fn find_duplicates(
         })
         .collect();
 
+    if is_cancelled(&cancel) {
+        return Vec::new();
+    }
     groups.sort_by_key(|g| std::cmp::Reverse(g.wasted_bytes));
     if max_groups > 0 && groups.len() > max_groups {
         groups.truncate(max_groups);

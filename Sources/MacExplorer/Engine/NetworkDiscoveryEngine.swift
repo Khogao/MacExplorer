@@ -120,12 +120,17 @@ public struct DefaultNetworkCommandRunner: NetworkCommandRunning {
         private var stderrData = Data()
         private var finished = false
         private var preCancelled = false
+        private var group: DispatchGroup?
+        private var procLeft = false
+        private var stdoutLeft = false
+        private var stderrLeft = false
 
         func attach(
             continuation: CheckedContinuation<(exitCode: Int32, stdout: String, stderr: String), Error>,
             process: Process,
             outHandle: FileHandle,
-            errHandle: FileHandle
+            errHandle: FileHandle,
+            group: DispatchGroup
         ) -> Bool {
             lock.lock()
             defer { lock.unlock() }
@@ -136,7 +141,51 @@ public struct DefaultNetworkCommandRunner: NetworkCommandRunning {
             self.process = process
             self.outHandle = outHandle
             self.errHandle = errHandle
+            self.group = group
             return true
+        }
+
+        func leaveProcess() {
+            lock.lock()
+            guard !procLeft, let g = group else {
+                lock.unlock()
+                return
+            }
+            procLeft = true
+            lock.unlock()
+            g.leave()
+        }
+
+        func leaveStdout() {
+            lock.lock()
+            guard !stdoutLeft, let g = group else {
+                lock.unlock()
+                return
+            }
+            stdoutLeft = true
+            lock.unlock()
+            g.leave()
+        }
+
+        func leaveStderr() {
+            lock.lock()
+            guard !stderrLeft, let g = group else {
+                lock.unlock()
+                return
+            }
+            stderrLeft = true
+            lock.unlock()
+            g.leave()
+        }
+
+        private func drainPendingGroupLeavesLocked() -> (DispatchGroup?, Int) {
+            guard let g = group else { return (nil, 0) }
+            var count = 0
+            if !procLeft { procLeft = true; count += 1 }
+            if !stdoutLeft { stdoutLeft = true; count += 1 }
+            if !stderrLeft { stderrLeft = true; count += 1 }
+            group = nil
+            return (g, count)
         }
 
         func attachTimer(_ timer: DispatchSourceTimer) {
@@ -166,7 +215,7 @@ public struct DefaultNetworkCommandRunner: NetworkCommandRunning {
             lock.unlock()
         }
 
-        func complete(exitCode: Int32) {
+        func complete(process proc: Process) {
             lock.lock()
             guard !finished else {
                 lock.unlock()
@@ -182,13 +231,17 @@ public struct DefaultNetworkCommandRunner: NetworkCommandRunning {
             outHandle = nil
             errHandle = nil
             process = nil
+            group = nil
             let outStr = String(decoding: stdoutData, as: UTF8.self)
             let errStr = String(decoding: stderrData, as: UTF8.self)
             lock.unlock()
 
+            let exitCode = proc.isRunning ? -1 : proc.terminationStatus
             activeTimer?.cancel()
             outH?.readabilityHandler = nil
             errH?.readabilityHandler = nil
+            try? outH?.close()
+            try? errH?.close()
             cont?.resume(returning: (exitCode: exitCode, stdout: outStr, stderr: errStr))
         }
 
@@ -222,13 +275,21 @@ public struct DefaultNetworkCommandRunner: NetworkCommandRunning {
             let errH = errHandle
             outHandle = nil
             errHandle = nil
+            let (pendingGroup, pendingLeaves) = drainPendingGroupLeavesLocked()
             lock.unlock()
 
             activeTimer?.cancel()
             outH?.readabilityHandler = nil
             errH?.readabilityHandler = nil
+            try? outH?.close()
+            try? errH?.close()
             if terminateProcess, let proc, proc.isRunning {
                 proc.terminate()
+            }
+            if let pendingGroup, pendingLeaves > 0 {
+                for _ in 0..<pendingLeaves {
+                    pendingGroup.leave()
+                }
             }
             cont?.resume(throwing: error)
         }
@@ -266,26 +327,32 @@ public struct DefaultNetworkCommandRunner: NetworkCommandRunning {
                 let outHandle = outPipe.fileHandleForReading
                 let errHandle = errPipe.fileHandleForReading
 
-                guard state.attach(
-                    continuation: continuation,
-                    process: proc,
-                    outHandle: outHandle,
-                    errHandle: errHandle
-                ) else {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-
                 let group = DispatchGroup()
                 group.enter() // process termination
                 group.enter() // stdout EOF
                 group.enter() // stderr EOF
 
+                guard state.attach(
+                    continuation: continuation,
+                    process: proc,
+                    outHandle: outHandle,
+                    errHandle: errHandle,
+                    group: group
+                ) else {
+                    try? outHandle.close()
+                    try? errHandle.close()
+                    group.leave()
+                    group.leave()
+                    group.leave()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+
                 outHandle.readabilityHandler = { handle in
                     let chunk = handle.availableData
                     if chunk.isEmpty {
                         handle.readabilityHandler = nil
-                        group.leave()
+                        state.leaveStdout()
                     } else {
                         state.appendStdout(chunk)
                     }
@@ -295,18 +362,18 @@ public struct DefaultNetworkCommandRunner: NetworkCommandRunning {
                     let chunk = handle.availableData
                     if chunk.isEmpty {
                         handle.readabilityHandler = nil
-                        group.leave()
+                        state.leaveStderr()
                     } else {
                         state.appendStderr(chunk)
                     }
                 }
 
                 proc.terminationHandler = { _ in
-                    group.leave()
+                    state.leaveProcess()
                 }
 
                 group.notify(queue: Self.runnerQueue) {
-                    state.complete(exitCode: proc.terminationStatus)
+                    state.complete(process: proc)
                 }
 
                 let timer = DispatchSource.makeTimerSource(queue: Self.runnerQueue)
@@ -724,6 +791,9 @@ public actor NetworkDiscoveryEngine: NetworkDiscovering {
 
         case .nfs:
             let targetHost = stripIPv6Brackets(cleanHost)
+            guard !targetHost.isEmpty, !targetHost.hasPrefix("-") else {
+                throw NetworkDiscoveryError.commandFailed("Invalid NFS host '\(cleanHost)'")
+            }
             let result = try await commandRunner.run(
                 executable: "/usr/bin/showmount",
                 arguments: ["-e", targetHost],

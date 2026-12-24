@@ -64,7 +64,7 @@ public struct PhotoLibraryView: View {
                 .background(p.bgCanvas)
             } else {
                 GeometryReader { geo in
-                    let cardMinWidth = vm.thumbnailSize
+                    let cardMinWidth = min(vm.thumbnailSize, max(84, geo.size.width - 24))
                     let colCount = ExplorerViewModel.gridColumnCount(
                         forWidth: geo.size.width,
                         minCardWidth: cardMinWidth,
@@ -140,38 +140,39 @@ public struct PhotoLibraryView: View {
         let userAlbums = vm.photoAlbums.filter { $0.group == .user }
         let sharedAlbums = vm.photoAlbums.filter { $0.group == .shared }
 
-        return HStack(spacing: 6) {
-            Button {
-                vm.closePhotosLibrary()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 10, weight: .bold))
-                    Text("Pictures")
-                        .font(AppFonts.ui(11.5, weight: .medium))
+        return VStack(spacing: 5) {
+            HStack(spacing: 6) {
+                Button {
+                    vm.closePhotosLibrary()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("Pictures")
+                            .font(AppFonts.ui(11.5, weight: .medium))
+                    }
+                    .foregroundStyle(p.textPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgCard))
+                    .overlay(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).stroke(p.border, lineWidth: 1))
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(p.textPrimary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgCard))
-                .overlay(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).stroke(p.border, lineWidth: 1))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Back to Pictures folder")
-            .accessibilityLabel("Back to Pictures folder")
+                .buttonStyle(.plain)
+                .help("Back to Pictures folder")
+                .accessibilityLabel("Back to Pictures folder")
 
-            Rectangle()
-                .fill(p.border.opacity(0.8))
-                .frame(width: 1, height: 16)
-                .padding(.horizontal, 2)
+                Rectangle()
+                    .fill(p.border.opacity(0.8))
+                    .frame(width: 1, height: 16)
+                    .padding(.horizontal, 2)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    filterChip(.all, palette: p)
-                    filterChip(.favorites, palette: p)
-                    filterChip(.videos, palette: p)
-                    filterChip(.screenshots, palette: p)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        filterChip(.all, palette: p)
+                        filterChip(.favorites, palette: p)
+                        filterChip(.videos, palette: p)
+                        filterChip(.screenshots, palette: p)
 
                     if !vm.photoAlbums.isEmpty {
                         Menu {
@@ -240,26 +241,6 @@ public struct PhotoLibraryView: View {
 
             Spacer(minLength: 4)
 
-            if vm.photoAuthState.isAccessible {
-                Text("\(vm.photoTotalCount.formatted()) items")
-                    .font(AppFonts.mono(10.5))
-                    .foregroundStyle(p.textMuted)
-                    .fixedSize()
-
-                Button {
-                    vm.reloadPhotosLibrary()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(p.textSecondary)
-                        .frame(width: 24, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Refresh Photos Library")
-                .accessibilityLabel("Refresh Photos Library")
-            }
-
             Button {
                 NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Photos.app"))
             } label: {
@@ -278,6 +259,33 @@ public struct PhotoLibraryView: View {
             .buttonStyle(.plain)
             .help("Open in Apple Photos app")
             .accessibilityLabel("Open in Apple Photos app")
+            }
+
+            if vm.photoAuthState.isAccessible {
+                HStack(spacing: 8) {
+                    Text("\(vm.photoTotalCount.formatted()) items")
+                        .font(AppFonts.mono(10.5))
+                        .foregroundStyle(p.textMuted)
+                        .fixedSize()
+
+                    Spacer(minLength: 4)
+
+                    ThumbnailSizeControlView(vm: vm, palette: p)
+
+                    Button {
+                        vm.reloadPhotosLibrary()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(p.textSecondary)
+                            .frame(width: 24, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Refresh Photos Library")
+                    .accessibilityLabel("Refresh Photos Library")
+                }
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -411,6 +419,7 @@ private struct PhotoGridCellView: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .padding(3.5)
+                                .background(Circle().fill(.ultraThinMaterial))
                                 .background(Circle().fill(Color.black.opacity(0.45)))
                         }
                         Spacer()
@@ -419,6 +428,7 @@ private struct PhotoGridCellView: View {
                                 .font(.system(size: 10))
                                 .foregroundStyle(.white)
                                 .padding(4)
+                                .background(Circle().fill(.ultraThinMaterial))
                                 .background(Circle().fill(Color.black.opacity(0.45)))
                         }
                     }
@@ -435,6 +445,7 @@ private struct PhotoGridCellView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
+                            .background(Capsule().fill(.ultraThinMaterial))
                             .background(Capsule().fill(Color.black.opacity(0.45)))
                         }
                     }

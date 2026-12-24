@@ -230,6 +230,7 @@ extension ExplorerViewModel {
 
     public func closeConnectNASModal() {
         cancelNASModalTasks()
+        nasModalPassword = ""
         connectNASModalOpen = false
     }
 

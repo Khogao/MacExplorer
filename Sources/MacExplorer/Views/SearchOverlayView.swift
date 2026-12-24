@@ -26,9 +26,8 @@ public struct SearchOverlayView: View {
                 VStack(alignment: .leading, spacing: 10) {
                 // Header status line
                 HStack(spacing: 8) {
-                    Text("INSTANT SEARCH")
-                        .font(AppFonts.ui(10.5, weight: .bold))
-                        .tracking(0.8)
+                    Text("Instant Search")
+                        .font(AppFonts.ui(12, weight: .semibold))
                         .foregroundStyle(p.accent)
                         .fixedSize()
 
@@ -41,14 +40,16 @@ public struct SearchOverlayView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 280)
+                    .frame(maxWidth: 280)
                     .labelsHidden()
+                    .accessibilityLabel("Search Scope")
 
                     if vm.searchMode == .filename {
                         Text("\(vm.indexedCount.formatted()) indexed")
                             .font(AppFonts.ui(11.5))
                             .foregroundStyle(p.textMuted)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     } else if let folder = vm.currentTab?.title {
                         Text("in \(folder)")
                             .font(AppFonts.ui(11.5))
@@ -63,18 +64,18 @@ public struct SearchOverlayView: View {
                             .font(AppFonts.mono(11))
                             .foregroundStyle(p.success)
                             .lineLimit(1)
-                            .fixedSize()
+                            .truncationMode(.tail)
                     }
 
                     Spacer(minLength: 4)
 
-                    Text("ESC")
+                    Text("Esc")
                         .font(AppFonts.mono(10))
                         .foregroundStyle(p.textMuted)
                         .fixedSize()
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(p.bgCanvas))
+                        .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgCanvas))
                 }
 
                 // Search input
@@ -119,6 +120,8 @@ public struct SearchOverlayView: View {
                                 .foregroundStyle(p.textMuted)
                         }
                         .buttonStyle(.plain)
+                        .help("Clear Search")
+                        .accessibilityLabel("Clear Search")
                     }
                 }
                 .padding(.horizontal, 10)

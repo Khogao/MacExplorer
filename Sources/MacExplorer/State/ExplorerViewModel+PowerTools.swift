@@ -142,13 +142,23 @@ extension ExplorerViewModel {
     }
 
     public func trashDuplicateFile(_ url: URL) {
-        do {
-            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-            showToast("Moved duplicate \(url.lastPathComponent) to Trash")
-            scanDuplicatesInStorageDir()
-            reload()
-        } catch {
-            showToast("Cannot trash \(url.lastPathComponent): \(error.localizedDescription)", isError: true)
+        let worker = fsWorker
+        let name = url.lastPathComponent
+        Task.detached(priority: .userInitiated) {
+            do {
+                _ = try await worker.trashItems([url])
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.showToast("Moved duplicate \(name) to Trash")
+                    self.scanDuplicatesInStorageDir()
+                    self.reload()
+                }
+            } catch {
+                let errText = error.localizedDescription
+                await MainActor.run { [weak self] in
+                    self?.showToast("Cannot trash \(name): \(errText)", isError: true)
+                }
+            }
         }
     }
 

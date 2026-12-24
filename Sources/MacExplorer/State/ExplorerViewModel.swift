@@ -354,4 +354,13 @@ public final class ExplorerViewModel: ObservableObject {
             }
         }
     }
+
+    isolated deinit {
+        let nc = NSWorkspace.shared.notificationCenter
+        for token in volumeObservers {
+            nc.removeObserver(token)
+        }
+        volumeObservers.removeAll()
+        diskArbitrationMonitor = nil
+    }
 }

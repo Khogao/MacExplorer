@@ -21,9 +21,8 @@ public struct AIOverlayView: View {
                     Image(systemName: "sparkles")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(p.accent)
-                    Text("AI FILE ASSISTANT")
-                        .font(AppFonts.ui(10, weight: .bold))
-                        .tracking(0.8)
+                    Text("AI File Assistant")
+                        .font(AppFonts.ui(12, weight: .semibold))
                         .foregroundStyle(p.accent)
 
                     Text(vm.aiConfig.provider.shortLabel)
@@ -114,10 +113,12 @@ public struct AIOverlayView: View {
                 .overlay(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous).stroke(p.borderControl, lineWidth: 1))
 
                 // Quick presets
-                HStack(spacing: 6) {
-                    presetChip("Organize by type", prompt: "Organize all files in this folder into clean subfolders by category (Documents, Images, Archives, Code, Media, Other). Keep existing folders untouched.", palette: p)
-                    presetChip("Clean filenames", prompt: "Rename files to clean kebab-case lowercase filenames without spaces while preserving extensions and numbers.", palette: p)
-                    presetChip("Tag PDFs Blue", prompt: "Tag all PDF files in this folder with the Blue Finder tag.", palette: p)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        presetChip("Organize by type", prompt: "Organize all files in this folder into clean subfolders by category (Documents, Images, Archives, Code, Media, Other). Keep existing folders untouched.", palette: p)
+                        presetChip("Clean filenames", prompt: "Rename files to clean kebab-case lowercase filenames without spaces while preserving extensions and numbers.", palette: p)
+                        presetChip("Tag PDFs Blue", prompt: "Tag all PDF files in this folder with the Blue Finder tag.", palette: p)
+                    }
                 }
 
                 if let err = vm.aiError {
@@ -188,7 +189,8 @@ public struct AIOverlayView: View {
                                         Text(op.kind.badge)
                                             .font(AppFonts.mono(10, weight: .bold))
                                             .foregroundStyle(opBadgeColor(op.kind, palette: p))
-                                            .frame(width: 52, alignment: .leading)
+                                            .frame(minWidth: 52, alignment: .leading)
+                                            .fixedSize(horizontal: true, vertical: false)
 
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(opDescription(op))

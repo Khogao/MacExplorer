@@ -378,19 +378,44 @@ public final class PhotoLibraryEngine: @unchecked Sendable {
             }
         }
 
-        return await withCheckedContinuation { cont in
+        final class ImageRequestState: @unchecked Sendable {
+            let lock = NSLock()
             var resumed = false
-            imageManager.requestImage(
-                for: asset,
-                targetSize: CGSize(width: maxDimension, height: maxDimension),
-                contentMode: .aspectFit,
-                options: opts
-            ) { img, info in
-                guard !resumed else { return }
-                let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                if isDegraded && img != nil { return }
-                resumed = true
-                cont.resume(returning: img)
+            var requestID: PHImageRequestID = PHInvalidImageRequestID
+        }
+        let reqState = ImageRequestState()
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                let reqID = imageManager.requestImage(
+                    for: asset,
+                    targetSize: CGSize(width: maxDimension, height: maxDimension),
+                    contentMode: .aspectFit,
+                    options: opts
+                ) { img, info in
+                    let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                    if isDegraded && img != nil { return }
+                    reqState.lock.lock()
+                    let shouldResume = !reqState.resumed
+                    if shouldResume { reqState.resumed = true }
+                    reqState.lock.unlock()
+                    if shouldResume {
+                        cont.resume(returning: img)
+                    }
+                }
+                reqState.lock.lock()
+                reqState.requestID = reqID
+                reqState.lock.unlock()
+                if Task.isCancelled {
+                    imageManager.cancelImageRequest(reqID)
+                }
+            }
+        } onCancel: {
+            reqState.lock.lock()
+            let id = reqState.requestID
+            reqState.lock.unlock()
+            if id != PHInvalidImageRequestID {
+                self.imageManager.cancelImageRequest(id)
             }
         }
     }
@@ -411,9 +436,37 @@ public final class PhotoLibraryEngine: @unchecked Sendable {
             }
         }
 
-        return await withCheckedContinuation { cont in
-            imageManager.requestPlayerItem(forVideo: asset, options: opts) { item, _ in
-                cont.resume(returning: item)
+        final class VideoRequestState: @unchecked Sendable {
+            let lock = NSLock()
+            var resumed = false
+            var requestID: PHImageRequestID = PHInvalidImageRequestID
+        }
+        let reqState = VideoRequestState()
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                let reqID = imageManager.requestPlayerItem(forVideo: asset, options: opts) { item, _ in
+                    reqState.lock.lock()
+                    let shouldResume = !reqState.resumed
+                    if shouldResume { reqState.resumed = true }
+                    reqState.lock.unlock()
+                    if shouldResume {
+                        cont.resume(returning: item)
+                    }
+                }
+                reqState.lock.lock()
+                reqState.requestID = reqID
+                reqState.lock.unlock()
+                if Task.isCancelled {
+                    imageManager.cancelImageRequest(reqID)
+                }
+            }
+        } onCancel: {
+            reqState.lock.lock()
+            let id = reqState.requestID
+            reqState.lock.unlock()
+            if id != PHInvalidImageRequestID {
+                self.imageManager.cancelImageRequest(id)
             }
         }
     }

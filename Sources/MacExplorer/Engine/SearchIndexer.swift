@@ -145,12 +145,13 @@ public actor SearchIndexer {
             }
         }
 
-        // 2. If in-memory results are sparse (< limit/2) and query >= 2 chars, supplement with macOS Spotlight (mdfind)
-        if scored.count < limit / 2 && trimmed.count >= 2 && !Task.isCancelled {
+        // 2. If in-memory results are sparse (< limit/2) and query has >= 2-char name tokens, supplement with macOS Spotlight (mdfind)
+        if scored.count < limit / 2 && trimmed.count >= 2 && !tokens.isEmpty && !Task.isCancelled {
             let spotlightResults = await Self.querySpotlight(tokens: tokens, limit: limit)
+            let firstToken = tokens.first ?? ""
             for item in spotlightResults {
                 if seenPaths.insert(item.url.path).inserted {
-                    let score = item.name.lowercased().hasPrefix(tokens[0]) ? 12 : 5
+                    let score = (!firstToken.isEmpty && item.name.lowercased().hasPrefix(firstToken)) ? 12 : 5
                     scored.append((score, item))
                 }
             }

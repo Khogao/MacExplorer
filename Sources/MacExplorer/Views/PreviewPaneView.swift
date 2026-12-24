@@ -93,10 +93,9 @@ public struct PreviewPaneView: View {
                     .accessibilityLabel("Delete Photo")
                 } else {
                 if isModal || vm.previewTargetURL == nil {
-                    Text(isModal ? "QUICK LOOK" : "PREVIEW")
-                        .font(AppFonts.ui(10.5, weight: .bold))
-                        .tracking(0.8)
-                        .foregroundStyle(p.accent)
+                    Text(isModal ? "Quick Look" : "Preview")
+                        .font(AppFonts.ui(12, weight: .semibold))
+                        .foregroundStyle(p.textSecondary)
                         .fixedSize()
                 }
 

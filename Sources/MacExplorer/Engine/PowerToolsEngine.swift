@@ -188,9 +188,14 @@ public enum PowerToolsEngine {
             let chunkSize = 1024 * 1024 // 1 MB chunks
             while true {
                 try Task.checkCancellation()
-                let data = try handle.read(upToCount: chunkSize) ?? Data()
-                if data.isEmpty { break }
-                hasher.update(data: data)
+                let chunkCount: Int = try autoreleasepool {
+                    let data = try handle.read(upToCount: chunkSize) ?? Data()
+                    if !data.isEmpty {
+                        hasher.update(data: data)
+                    }
+                    return data.count
+                }
+                if chunkCount == 0 { break }
             }
             let digest = hasher.finalize()
             return digest.map { String(format: "%02x", $0) }.joined()

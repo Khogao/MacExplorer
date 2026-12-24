@@ -86,7 +86,12 @@ public actor ArchiveEngine {
             if rustRes.ok {
                 return destFolder.standardizedFileURL
             }
-            if let err = rustRes.error, err.localizedCaseInsensitiveContains("Zip-Slip") {
+            if let err = rustRes.error,
+               err.localizedCaseInsensitiveContains("Zip-Slip")
+               || err.localizedCaseInsensitiveContains("Zip-Bomb")
+               || err.localizedCaseInsensitiveContains("safety ceiling")
+               || err.localizedCaseInsensitiveContains("exceeds safe entry limit") {
+                try? FileManager.default.removeItem(at: destFolder)
                 throw err
             }
             // Fallback to bsdtar if needed for exotic zip variants

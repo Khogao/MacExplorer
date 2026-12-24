@@ -48,6 +48,39 @@ public struct StorageBreakdownModalView: View {
                     }
                     Spacer()
 
+                    Button {
+                        if vm.storageShowDuplicatesTab {
+                            vm.scanDuplicatesInStorageDir()
+                        } else if let dir = vm.storageScanDir {
+                            vm.openStorageBreakdown(for: dir)
+                        }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(p.textSecondary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Rescan folder")
+                    .accessibilityLabel("Rescan folder")
+
+                    Button {
+                        vm.closeStorageModal()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(p.textSecondary)
+                            .padding(5)
+                            .background(Circle().fill(p.bgCard))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Close Storage Breakdown (Esc)")
+                    .accessibilityLabel("Close Storage Breakdown")
+                }
+
+                // Segmented mode switcher + live size/waste summary on dedicated row (no overflow at +4pt)
+                HStack(spacing: 10) {
                     HStack(spacing: 2) {
                         Button {
                             vm.storageShowDuplicatesTab = false
@@ -81,6 +114,8 @@ public struct StorageBreakdownModalView: View {
                     .padding(2)
                     .background(Capsule().fill(p.bgCard))
 
+                    Spacer()
+
                     if !vm.storageShowDuplicatesTab {
                         if vm.storageScanning {
                             ProgressView().controlSize(.small)
@@ -99,36 +134,6 @@ public struct StorageBreakdownModalView: View {
                                 .foregroundStyle(wasted > 0 ? p.warning : p.success)
                         }
                     }
-
-                    Button {
-                        if vm.storageShowDuplicatesTab {
-                            vm.scanDuplicatesInStorageDir()
-                        } else if let dir = vm.storageScanDir {
-                            vm.openStorageBreakdown(for: dir)
-                        }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(p.textSecondary)
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Rescan folder")
-                    .accessibilityLabel("Rescan folder")
-
-                    Button {
-                        vm.closeStorageModal()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(p.textSecondary)
-                            .padding(5)
-                            .background(Circle().fill(p.bgCard))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Close Storage Breakdown (Esc)")
-                    .accessibilityLabel("Close Storage Breakdown")
                 }
 
                 Divider().overlay(p.border)
@@ -328,7 +333,7 @@ public struct StorageBreakdownModalView: View {
                         }
                         .padding(.vertical, 2)
                     }
-                    .frame(height: 360)
+                    .frame(maxHeight: 360)
                 }
 
                 HStack {
@@ -481,6 +486,7 @@ public struct BatchRenameModalView: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    .accessibilityLabel("Letter Case Style")
                 }
 
                 Divider().overlay(p.border)
@@ -630,19 +636,12 @@ public struct DualPaneSecondaryView: View {
                 Button {
                     vm.copySelectedToSecondaryPane()
                 } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.right.doc.on.clipboard")
-                            .font(.system(size: 10.5))
-                        Text("Copy Here")
-                            .font(AppFonts.ui(10.5, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(p.accent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
-                    .fixedSize()
-                    .contentShape(Rectangle())
+                    Image(systemName: "arrow.right.doc.on.clipboard")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(p.accent)
+                        .frame(width: 24, height: 22)
+                        .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!hasLeftSelection)
@@ -823,60 +822,60 @@ public struct DualPaneSecondaryView: View {
                     .foregroundStyle(p.textMuted)
                 Spacer(minLength: 4)
             }
-            HStack(spacing: 6) {
-                Button {
-                    vm.dualPaneDiffOnlyChanges.toggle()
-                } label: {
-                    Text(vm.dualPaneDiffOnlyChanges ? "Diffs Only" : "Show All")
-                        .font(AppFonts.ui(10.5, weight: .medium))
-                        .foregroundStyle(vm.dualPaneDiffOnlyChanges ? Color.white : p.textPrimary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous)
-                                .fill(vm.dualPaneDiffOnlyChanges ? p.accent : p.bgCard)
-                        )
-                        .fixedSize()
-                }
-                .buttonStyle(.plain)
-                .help("Hide identical items in the right pane")
-                .accessibilityLabel("Toggle show differences only")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Button {
+                        vm.dualPaneDiffOnlyChanges.toggle()
+                    } label: {
+                        Text(vm.dualPaneDiffOnlyChanges ? "Diffs Only" : "Show All")
+                            .font(AppFonts.ui(10.5, weight: .medium))
+                            .foregroundStyle(vm.dualPaneDiffOnlyChanges ? Color.white : p.textPrimary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(
+                                RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous)
+                                    .fill(vm.dualPaneDiffOnlyChanges ? p.accent : p.bgCard)
+                            )
+                            .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .help("Hide identical items in the right pane")
+                    .accessibilityLabel("Toggle show differences only")
 
-                Spacer(minLength: 4)
+                    Button {
+                        vm.syncMissingToRightPane()
+                    } label: {
+                        Text("Copy Missing →")
+                            .font(AppFonts.ui(10.5, weight: .semibold))
+                            .foregroundStyle(p.accent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
+                            .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canPushRight)
+                    .opacity(canPushRight ? 1.0 : 0.45)
+                    .help("Copy items that exist only in the left folder into this folder")
+                    .accessibilityLabel("Copy missing items to right pane")
 
-                Button {
-                    vm.syncMissingToRightPane()
-                } label: {
-                    Text("Copy Missing →")
-                        .font(AppFonts.ui(10.5, weight: .semibold))
-                        .foregroundStyle(p.accent)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
-                        .fixedSize()
+                    Button {
+                        vm.syncMissingToLeftPane()
+                    } label: {
+                        Text("← Copy Missing")
+                            .font(AppFonts.ui(10.5, weight: .semibold))
+                            .foregroundStyle(p.accent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
+                            .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canPullLeft)
+                    .opacity(canPullLeft ? 1.0 : 0.45)
+                    .help("Copy items that exist only in this folder into the left folder")
+                    .accessibilityLabel("Copy missing items to left pane")
                 }
-                .buttonStyle(.plain)
-                .disabled(!canPushRight)
-                .opacity(canPushRight ? 1.0 : 0.45)
-                .help("Copy items that exist only in the left folder into this folder")
-                .accessibilityLabel("Copy missing items to right pane")
-
-                Button {
-                    vm.syncMissingToLeftPane()
-                } label: {
-                    Text("← Copy Missing")
-                        .font(AppFonts.ui(10.5, weight: .semibold))
-                        .foregroundStyle(p.accent)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
-                        .fixedSize()
-                }
-                .buttonStyle(.plain)
-                .disabled(!canPullLeft)
-                .opacity(canPullLeft ? 1.0 : 0.45)
-                .help("Copy items that exist only in this folder into the left folder")
-                .accessibilityLabel("Copy missing items to left pane")
             }
         }
         .padding(.horizontal, 10)

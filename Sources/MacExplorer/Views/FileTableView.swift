@@ -223,7 +223,7 @@ public struct FileTableView: View {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(p.textMuted)
-                        .frame(width: 28, height: 29)
+                        .frame(width: 28, height: 26 + max(0, AppFonts.fontSizeOffset) * 1.4)
                         .background(Color(nsColor: .windowBackgroundColor))
                         .overlay(alignment: .leading) {
                             Rectangle().fill(p.border.opacity(0.85)).frame(width: 1)
@@ -235,7 +235,7 @@ public struct FileTableView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(width: 28, height: 29)
+                .frame(width: 28, height: 26 + max(0, AppFonts.fontSizeOffset) * 1.4)
                 .help("Customize Columns (Add / Hide / Reset)")
                 .accessibilityLabel("Customize Columns")
             }
@@ -314,51 +314,74 @@ public struct FileTableView: View {
     }
 
     private func gridView(tab: TabState, palette p: Palette) -> some View {
-        GeometryReader { geo in
-            let cardMinWidth = min(vm.thumbnailSize, max(84, geo.size.width - 24))
-            let colCount = ExplorerViewModel.gridColumnCount(
-                forWidth: geo.size.width,
-                minCardWidth: cardMinWidth,
-                spacing: 10,
-                horizontalPadding: 24
-            )
-            let cols = Array(repeating: GridItem(.flexible(minimum: cardMinWidth), spacing: 10), count: colCount)
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    LazyVGrid(columns: cols, spacing: 10) {
-                        let _ = vm.tagVersion
-                        ForEach(Array(tab.filteredEntries.enumerated()), id: \.element.id) { index, entry in
-                            GridItemCardView(
-                                vm: vm,
-                                entry: entry,
-                                index: index,
-                                cardWidth: cardMinWidth,
-                                isSelected: tab.selectedPaths.contains(entry.path),
-                                tag: vm.tag(for: entry.path),
-                                palette: p
-                            )
-                            .id(entry.id)
+        VStack(spacing: 0) {
+            // Grid Control Bar (matches Details column header height for seamless ⌘1 ↔ ⌘2 transitions)
+            HStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    sortHeader("Name", key: .name, tab: tab, palette: p)
+                    sortHeader("Modified", key: .modified, tab: tab, palette: p)
+                    sortHeader("Size", key: .size, tab: tab, palette: p)
+                    sortHeader("Kind", key: .kind, tab: tab, palette: p)
+                }
+
+                Spacer(minLength: 8)
+
+                ThumbnailSizeControlView(vm: vm, palette: p)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .frame(minHeight: 29)
+            .background(p.bgToolbar)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(p.border).frame(height: 1)
+            }
+
+            GeometryReader { geo in
+                let cardMinWidth = min(vm.thumbnailSize, max(84, geo.size.width - 24))
+                let colCount = ExplorerViewModel.gridColumnCount(
+                    forWidth: geo.size.width,
+                    minCardWidth: cardMinWidth,
+                    spacing: 12,
+                    horizontalPadding: 24
+                )
+                let cols = Array(repeating: GridItem(.flexible(minimum: cardMinWidth), spacing: 12), count: colCount)
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        LazyVGrid(columns: cols, spacing: 12) {
+                            let _ = vm.tagVersion
+                            ForEach(Array(tab.filteredEntries.enumerated()), id: \.element.id) { index, entry in
+                                GridItemCardView(
+                                    vm: vm,
+                                    entry: entry,
+                                    index: index,
+                                    cardWidth: cardMinWidth,
+                                    isSelected: tab.selectedPaths.contains(entry.path),
+                                    tag: vm.tag(for: entry.path),
+                                    palette: p
+                                )
+                                .id(entry.id)
+                            }
                         }
+                        .padding(12)
                     }
-                    .padding(12)
-                }
-                .background(p.bgCanvas)
-                .contextMenu {
-                    EmptyCanvasContextMenu(vm: vm)
-                }
-                .dropDestination(for: URL.self) { urls, _ in
-                    vm.dropMove(urls: urls, into: tab.currentDir)
-                    return true
-                }
-                .onAppear {
-                    vm.gridColumnCount = colCount
-                }
-                .onChange(of: colCount) { _, newCount in
-                    vm.gridColumnCount = newCount
-                }
-                .onChange(of: tab.focusedIndex) { _, newFocus in
-                    if let idx = newFocus, idx >= 0, idx < tab.filteredEntries.count {
-                        proxy.scrollTo(tab.filteredEntries[idx].id, anchor: nil)
+                    .background(p.bgCanvas)
+                    .contextMenu {
+                        EmptyCanvasContextMenu(vm: vm)
+                    }
+                    .dropDestination(for: URL.self) { urls, _ in
+                        vm.dropMove(urls: urls, into: tab.currentDir)
+                        return true
+                    }
+                    .onAppear {
+                        vm.gridColumnCount = colCount
+                    }
+                    .onChange(of: colCount) { _, newCount in
+                        vm.gridColumnCount = newCount
+                    }
+                    .onChange(of: tab.focusedIndex) { _, newFocus in
+                        if let idx = newFocus, idx >= 0, idx < tab.filteredEntries.count {
+                            proxy.scrollTo(tab.filteredEntries[idx].id, anchor: nil)
+                        }
                     }
                 }
             }
@@ -379,8 +402,11 @@ public struct FileTableView: View {
                         .foregroundStyle(p.accent)
                 }
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help("Sort by \(title)")
+        .accessibilityLabel("Sort by \(title)")
     }
 }
 
@@ -502,6 +528,7 @@ private struct FileRowView: View {
                 .stroke(isFocused && isSelected ? palette.accent.opacity(0.8) : Color.clear, lineWidth: 1)
         )
         .contentShape(Rectangle())
+        .accessibilityLabel(entry.name)
         .onHover { hovering in
             hover.isHovered = hovering
         }
@@ -951,6 +978,7 @@ private struct GridItemCardView: View {
 
     @FocusState private var renameFocused: Bool
     @StateObject private var thumb = DiskThumbBox()
+    @StateObject private var hover = RowHoverBox()
 
     var body: some View {
         let isRenaming = (vm.renameState?.target == entry.path)
@@ -971,13 +999,15 @@ private struct GridItemCardView: View {
                             .clipShape(RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
-                                    .stroke(palette.border.opacity(0.6), lineWidth: 1)
+                                    .stroke(palette.imageOutline, lineWidth: 1)
                             )
+                            .shadow(color: Color.black.opacity(0.08), radius: 3, y: 1)
                         if isVideoThumb {
                             Image(systemName: "play.fill")
                                 .font(.system(size: 8.5))
                                 .foregroundStyle(.white)
                                 .padding(4)
+                                .background(Circle().fill(.ultraThinMaterial))
                                 .background(Circle().fill(Color.black.opacity(0.45)))
                                 .padding(4)
                         }
@@ -1019,14 +1049,14 @@ private struct GridItemCardView: View {
                 }
                 .onSubmit { vm.commitRename() }
                 .onExitCommand { vm.cancelRename() }
-                .frame(height: 32)
+                .frame(minHeight: 32)
             } else {
                 Text(entry.name)
                     .font(AppFonts.ui(12, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(palette.textPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                    .frame(height: 32, alignment: .top)
+                    .frame(minHeight: 32, alignment: .top)
             }
 
             HStack(spacing: 4) {
@@ -1045,13 +1075,17 @@ private struct GridItemCardView: View {
         .frame(maxWidth: .infinity)
         .background(
             RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
-                .fill(isSelected ? palette.bgSelected : palette.bgCard.opacity(0.45))
+                .fill(isSelected ? palette.bgSelected : (hover.isHovered ? palette.bgHover.opacity(0.45) : Color.clear))
         )
         .overlay(
             RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
-                .stroke(isSelected ? palette.accent : palette.border.opacity(0.6), lineWidth: isSelected ? 1.5 : 1)
+                .stroke(isSelected ? palette.accent : Color.clear, lineWidth: 1.5)
         )
         .contentShape(Rectangle())
+        .accessibilityLabel(entry.name)
+        .onHover { hovering in
+            hover.isHovered = hovering
+        }
         .help(entry.name)
         .accessibilityLabel(entry.name)
         .onTapGesture(count: 2) {
@@ -1086,5 +1120,76 @@ private struct GridItemCardView: View {
                 thumb.image = img
             }
         }
+    }
+}
+
+/// Shared thumbnail size slider control for Grid view and Photos Library header bars.
+@MainActor
+struct ThumbnailSizeControlView: View {
+    @ObservedObject var vm: ExplorerViewModel
+    let palette: Palette
+
+    var body: some View {
+        let atMin = vm.thumbnailSize <= ExplorerViewModel.thumbnailSizeRange.lowerBound
+        let atMax = vm.thumbnailSize >= ExplorerViewModel.thumbnailSizeRange.upperBound
+        let isDefault = vm.thumbnailSize == ExplorerViewModel.defaultThumbnailSize
+
+        HStack(spacing: 6) {
+            Button {
+                vm.decreaseThumbnailSize()
+            } label: {
+                Image(systemName: "photo")
+                    .font(.system(size: 10))
+                    .foregroundStyle(atMin ? palette.textMuted.opacity(0.45) : palette.textSecondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(atMin)
+            .help("Smaller thumbnails")
+            .accessibilityLabel("Decrease Thumbnail Size")
+
+            Slider(
+                value: Binding(
+                    get: { vm.thumbnailSize },
+                    set: { vm.setThumbnailSize($0) }
+                ),
+                in: ExplorerViewModel.thumbnailSizeRange
+            )
+            .controlSize(.mini)
+            .frame(width: 96)
+            .help("Thumbnail size: \(Int(vm.thumbnailSize)) px")
+            .accessibilityLabel("Thumbnail Size")
+
+            Button {
+                vm.increaseThumbnailSize()
+            } label: {
+                Image(systemName: "photo.fill")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(atMax ? palette.textMuted.opacity(0.45) : palette.textSecondary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(atMax)
+            .help("Larger thumbnails")
+            .accessibilityLabel("Increase Thumbnail Size")
+
+            Button {
+                vm.resetThumbnailSize()
+            } label: {
+                Text("\(Int(vm.thumbnailSize))px")
+                    .font(AppFonts.mono(10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(isDefault ? palette.textMuted : palette.accent)
+                    .frame(minWidth: 34, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isDefault)
+            .help("Thumbnail size \(Int(vm.thumbnailSize))px (Click to reset to \(Int(ExplorerViewModel.defaultThumbnailSize))px)")
+            .accessibilityLabel("Reset Thumbnail Size")
+        }
+        .fixedSize()
     }
 }

@@ -96,9 +96,12 @@ public struct Palette: Sendable {
             imageOutline: Color(nsColor: .separatorColor).opacity(0.7),
             textPrimary: Color(nsColor: .labelColor),
             textSecondary: Color(nsColor: .secondaryLabelColor),
-            textMuted: Color(nsColor: .secondaryLabelColor).opacity(0.82),
+            textMuted: Color(nsColor: .secondaryLabelColor),
             accent: Color.accentColor,
-            folder: Color(nsColor: .systemCyan),
+            folder: Color(nsColor: NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                return isDark ? .systemCyan : (.systemCyan.blended(withFraction: 0.38, of: .labelColor) ?? .systemTeal)
+            }),
             code: Color(nsColor: .systemTeal),
             image: Color(nsColor: .systemPink),
             markdown: Color(nsColor: .systemIndigo),
@@ -107,7 +110,10 @@ public struct Palette: Sendable {
             media: Color(nsColor: .systemPurple),
             executable: Color(nsColor: .secondaryLabelColor),
             success: Color(nsColor: .systemGreen),
-            warning: Color(nsColor: .systemOrange),
+            warning: Color(nsColor: NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                return isDark ? .systemOrange : (.systemOrange.blended(withFraction: 0.36, of: .labelColor) ?? .systemBrown)
+            }),
             danger: Color(nsColor: .systemRed)
         )
     }

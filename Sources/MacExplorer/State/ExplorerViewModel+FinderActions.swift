@@ -75,18 +75,20 @@ extension ExplorerViewModel {
             if paths.count == 1 {
                 proc.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", first.path, zipURL.path]
             } else {
-                // Multi-file ZIP using /usr/bin/zip -r -q in parent directory
+                // Multi-file ZIP using /usr/bin/zip -r -q in parent directory ("--" blocks option injection via filenames starting with "-")
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
                 proc.currentDirectoryURL = parent
-                proc.arguments = ["-r", "-q", zipURL.path] + paths.map(\.lastPathComponent)
+                proc.arguments = ["-r", "-q", zipURL.path, "--"] + paths.map(\.lastPathComponent)
             }
             let errPipe = Pipe()
             proc.standardError = errPipe
             do {
                 try proc.run()
+                // Drain stderr before waitUntilExit to prevent 64KB pipe-buffer deadlock
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
                 proc.waitUntilExit()
                 let ok = proc.terminationStatus == 0
-                let errMsg = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                let errMsg = String(data: errData, encoding: .utf8) ?? ""
                 let zipName = zipURL.lastPathComponent
                 await MainActor.run { [weak self] in
                     guard let self else { return }

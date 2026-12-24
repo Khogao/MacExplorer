@@ -102,6 +102,20 @@ public struct MainWindowView: View {
             }
             .background(p.bgCanvas)
 
+            // Floating Transfer Queue HUD (bottom-right, above status bar, below modal dialogs)
+            if !vm.transferJobs.isEmpty {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        TransferQueueHUDView(vm: vm)
+                    }
+                }
+                .padding(.trailing, 14)
+                .padding(.bottom, 40)
+                .allowsHitTesting(true)
+            }
+
             // Space Quick Look Modal
             if vm.quickLookOpen {
                 QuickLookModalOverlay(vm: vm)
@@ -157,20 +171,6 @@ public struct MainWindowView: View {
             if let conflict = vm.activeTransferConflict {
                 TransferConflictModalView(vm: vm, prompt: conflict)
                     .id(conflict.id)
-            }
-
-            // Floating Transfer Queue HUD (bottom-right, above status bar)
-            if !vm.transferJobs.isEmpty {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        TransferQueueHUDView(vm: vm)
-                    }
-                }
-                .padding(.trailing, 14)
-                .padding(.bottom, 40)
-                .allowsHitTesting(true)
             }
 
             // Toast notification (shifts to bottom-leading when Transfer HUD is visible so they never collide)
@@ -572,6 +572,8 @@ public struct MainWindowView: View {
                             .foregroundStyle(p.textMuted)
                     }
                     .buttonStyle(.plain)
+                    .help("Clear Filter")
+                    .accessibilityLabel("Clear Filter")
                 }
             }
             .padding(.horizontal, 8)
@@ -676,71 +678,6 @@ public struct MainWindowView: View {
             }
 
             Spacer()
-
-            if tab?.isPhotosLibrary == true || tab?.viewMode == .grid {
-                HStack(spacing: 6) {
-                    Button {
-                        vm.decreaseThumbnailSize()
-                    } label: {
-                        Image(systemName: "photo")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(
-                                vm.thumbnailSize <= ExplorerViewModel.thumbnailSizeRange.lowerBound
-                                    ? p.textMuted.opacity(0.45)
-                                    : p.textSecondary
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(vm.thumbnailSize <= ExplorerViewModel.thumbnailSizeRange.lowerBound)
-                    .help("Smaller thumbnails")
-                    .accessibilityLabel("Decrease Thumbnail Size")
-
-                    Slider(
-                        value: Binding(
-                            get: { vm.thumbnailSize },
-                            set: { vm.setThumbnailSize($0) }
-                        ),
-                        in: ExplorerViewModel.thumbnailSizeRange
-                    )
-                    .controlSize(.mini)
-                    .frame(width: 92)
-                    .help("Thumbnail size: \(Int(vm.thumbnailSize)) px")
-                    .accessibilityLabel("Thumbnail Size")
-
-                    Button {
-                        vm.increaseThumbnailSize()
-                    } label: {
-                        Image(systemName: "photo.fill")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(
-                                vm.thumbnailSize >= ExplorerViewModel.thumbnailSizeRange.upperBound
-                                    ? p.textMuted.opacity(0.45)
-                                    : p.textSecondary
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(vm.thumbnailSize >= ExplorerViewModel.thumbnailSizeRange.upperBound)
-                    .help("Larger thumbnails")
-                    .accessibilityLabel("Increase Thumbnail Size")
-
-                    if vm.thumbnailSize != ExplorerViewModel.defaultThumbnailSize {
-                        Button {
-                            vm.resetThumbnailSize()
-                        } label: {
-                            Text("\(Int(vm.thumbnailSize))px")
-                                .font(AppFonts.mono(10))
-                                .foregroundStyle(p.textMuted)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Click to reset thumbnail size to default (\(Int(ExplorerViewModel.defaultThumbnailSize))px)")
-                        .accessibilityLabel("Reset Thumbnail Size")
-                    }
-                }
-
-                Rectangle()
-                    .fill(p.border.opacity(0.75))
-                    .frame(width: 1, height: 12)
-            }
 
             HStack(spacing: 5) {
                 Circle()
@@ -993,6 +930,7 @@ public struct MainWindowView: View {
                 HStack {
                     Spacer()
                     Button("Cancel") { vm.confirmPermDeletePaths = nil }
+                        .keyboardShortcut(.cancelAction)
                     Button("Delete Permanently", role: .destructive) { vm.confirmPermanentDelete() }
                         .buttonStyle(.borderedProminent)
                         .tint(p.danger)
@@ -1014,6 +952,8 @@ public struct MainWindowView: View {
                         Image(systemName: "xmark").foregroundStyle(p.textMuted)
                     }
                     .buttonStyle(.plain)
+                    .help("Close Properties (Esc)")
+                    .accessibilityLabel("Close Properties")
                 }
                 Divider().overlay(p.border)
                 propRow("Name", props.name, palette: p)
@@ -1033,7 +973,7 @@ public struct MainWindowView: View {
                             .font(AppFonts.ui(12, weight: .semibold))
                             .foregroundStyle(p.textMuted)
                             .lineLimit(1)
-                            .frame(width: 108, alignment: .trailing)
+                            .frame(width: 128, alignment: .trailing)
                         if let hash = vm.propertiesSHA256 {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(hash)
@@ -1069,6 +1009,7 @@ public struct MainWindowView: View {
                     Spacer()
                     Button("Copy Path") { vm.copyPath(props.path) }
                     Button("Done") { vm.propertiesModal = nil }
+                        .keyboardShortcut(.cancelAction)
                         .buttonStyle(.borderedProminent)
                         .tint(p.accent)
                 }
@@ -1084,7 +1025,7 @@ public struct MainWindowView: View {
                 .font(AppFonts.ui(12, weight: .semibold))
                 .foregroundStyle(p.textMuted)
                 .lineLimit(1)
-                .frame(width: 108, alignment: .trailing)
+                .frame(width: 128, alignment: .trailing)
             Text(value)
                 .font(AppFonts.mono(11.5))
                 .foregroundStyle(p.textPrimary)

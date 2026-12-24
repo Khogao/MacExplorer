@@ -239,13 +239,13 @@ public actor NTFSManager {
             throw "Invalid BSD device node for volume '\(drive.name)'."
         }
 
-        let safeVolName = drive.name
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: "'", with: "")
-            .replacingOccurrences(of: "\"", with: "")
-            .replacingOccurrences(of: "\\", with: "")
+        // Strict allowlist for FUSE volname & /Volumes/<name> (blocks ',' mount-option injection and '..' traversal)
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 _.-")
+        let filtered = String(drive.name.unicodeScalars.filter { allowed.contains($0) })
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let mountName = safeVolName.isEmpty ? "NTFS_Volume" : safeVolName
+        let mountName = (filtered.isEmpty || filtered == "." || filtered == ".." || filtered.hasPrefix("."))
+            ? "NTFS_Volume"
+            : filtered
         let mountPoint = "/Volumes/\(mountName)"
 
         let sh: String

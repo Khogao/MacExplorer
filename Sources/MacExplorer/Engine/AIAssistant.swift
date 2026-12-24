@@ -298,9 +298,25 @@ public enum AIPlanParser {
         if relative.hasPrefix("/") || relative.hasPrefix("~") { return nil }
         let comps = relative.split(separator: "/").map(String.init)
         if comps.isEmpty || comps.contains(".") || comps.contains("..") { return nil }
-        let resolved = baseDir.appendingPathComponent(relative).standardizedFileURL
-        let basePrefix = baseDir.path.hasSuffix("/") ? baseDir.path : (baseDir.path + "/")
+        let stdBase = baseDir.standardizedFileURL
+        let resolved = stdBase.appendingPathComponent(relative).standardizedFileURL
+        let basePrefix = stdBase.path.hasSuffix("/") ? stdBase.path : (stdBase.path + "/")
         guard resolved.path.hasPrefix(basePrefix) else { return nil }
+
+        // Resolve symlinks on baseDir and the nearest existing ancestor of resolved to block symlink escape
+        let realBase = stdBase.resolvingSymlinksInPath().standardizedFileURL
+        let realBasePrefix = realBase.path.hasSuffix("/") ? realBase.path : (realBase.path + "/")
+        let fm = FileManager.default
+        var probe = resolved
+        while !fm.fileExists(atPath: probe.path) {
+            let parent = probe.deletingLastPathComponent()
+            if parent.path == probe.path { break }
+            probe = parent
+        }
+        let realProbe = probe.resolvingSymlinksInPath().standardizedFileURL
+        guard realProbe.path == realBase.path || realProbe.path.hasPrefix(realBasePrefix) else {
+            return nil
+        }
         return resolved
     }
 
@@ -688,8 +704,9 @@ public actor AIAssistant {
         }
 
         let systemPrompt = "You are MacExplorer Quick AI. Reply concisely in the user's language (Vietnamese or English) using short bullet points (3–6 bullets max). Focus on key facts, numbers, dates, or structure."
-        let prompt = (question?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? "Question: \(question!)\n\nFile: \(url.lastPathComponent)\n\n\(textSnippet)"
+        let trimmedQuestion = question?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = (trimmedQuestion.map { !$0.isEmpty } == true)
+            ? "Question: \(trimmedQuestion ?? "")\n\nFile: \(url.lastPathComponent)\n\n\(textSnippet)"
             : "Summarize this file concisely:\nFile: \(url.lastPathComponent)\n\n\(textSnippet)"
 
         return try await callLLM(

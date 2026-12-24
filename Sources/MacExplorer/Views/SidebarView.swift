@@ -266,66 +266,72 @@ public struct SidebarView: View {
                     ForEach(vm.drives) { drive in
                         let suppressesNASHighlight = drive.isNetwork && matchedNASDriveRoots.contains(drive.root.standardizedFileURL)
                         let isActive = vm.activeTagView == nil && !suppressesNASHighlight && currentDir == drive.root
-                        Button {
-                            vm.navigate(to: drive.root)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: drive.isNetwork ? "externaldrive.connected.to.line.below" : (drive.isRemovable ? "externaldrive" : "internaldrive"))
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(drive.isNetwork ? p.markdown : p.textSecondary)
-                                    Text(drive.name)
-                                        .font(AppFonts.ui(12.5, weight: isActive ? .semibold : .medium))
-                                        .foregroundStyle(p.textPrimary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Text(drive.badgeLabel)
-                                        .font(AppFonts.mono(9.5, weight: .semibold))
-                                        .foregroundStyle(drive.isNTFS ? (drive.isReadOnly ? p.warning : p.success) : p.textMuted)
-                                        .padding(.horizontal, 4)
-                                        .padding(.vertical, 1)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous)
-                                                .fill(p.bgCard)
-                                        )
-                                    if drive.root.path != "/" {
-                                        Button {
-                                            vm.ejectDrive(drive)
-                                        } label: {
-                                            Image(systemName: "eject.fill")
-                                                .font(.system(size: 10))
-                                                .foregroundStyle(p.textSecondary)
-                                                .frame(width: 20, height: 18)
-                                                .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help("Safe Eject \(drive.name)")
-                                        .accessibilityLabel("Safe Eject \(drive.name)")
+                        HStack(alignment: .top, spacing: 4) {
+                            Button {
+                                vm.navigate(to: drive.root)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: drive.isNetwork ? "externaldrive.connected.to.line.below" : (drive.isRemovable ? "externaldrive" : "internaldrive"))
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(drive.isNetwork ? p.markdown : p.textSecondary)
+                                        Text(drive.name)
+                                            .font(AppFonts.ui(12.5, weight: isActive ? .semibold : .medium))
+                                            .foregroundStyle(p.textPrimary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(drive.badgeLabel)
+                                            .font(AppFonts.mono(9.5, weight: .semibold))
+                                            .foregroundStyle(drive.isNTFS ? (drive.isReadOnly ? p.warning : p.success) : p.textMuted)
+                                            .fixedSize()
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous)
+                                                    .fill(p.bgCard)
+                                            )
+                                    }
+
+                                    if drive.totalBytes > 0 {
+                                        ProgressView(value: min(max(drive.usedFraction, 0), 1))
+                                            .progressViewStyle(.linear)
+                                            .tint(drive.usedFraction > 0.88 ? p.danger : p.accent)
+                                            .controlSize(.mini)
+                                            .allowsHitTesting(false)
+
+                                        Text("\(formatSize(drive.freeBytes)) free of \(formatSize(drive.totalBytes))")
+                                            .font(AppFonts.mono(10))
+                                            .foregroundStyle(p.textMuted)
                                     }
                                 }
-
-                                if drive.totalBytes > 0 {
-                                    ProgressView(value: min(max(drive.usedFraction, 0), 1))
-                                        .progressViewStyle(.linear)
-                                        .tint(drive.usedFraction > 0.88 ? p.danger : p.accent)
-                                        .controlSize(.mini)
-                                        .allowsHitTesting(false)
-
-                                    Text("\(formatSize(drive.freeBytes)) free of \(formatSize(drive.totalBytes))")
-                                        .font(AppFonts.mono(10))
-                                        .foregroundStyle(p.textMuted)
-                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
-                                    .fill(isActive ? p.bgSelected : Color.clear)
-                            )
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+
+                            if drive.root.path != "/" {
+                                Button {
+                                    vm.ejectDrive(drive)
+                                } label: {
+                                    Image(systemName: "eject.fill")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(p.textSecondary)
+                                        .frame(width: 20, height: 18)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("Safe Eject \(drive.name)")
+                                .accessibilityLabel("Safe Eject \(drive.name)")
+                            }
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                                .fill(isActive ? p.bgSelected : Color.clear)
+                        )
+                        .contentShape(Rectangle())
                         .dropDestination(for: URL.self) { urls, _ in
                             guard !drive.isReadOnly else { return false }
                             vm.dropMove(urls: urls, into: drive.root)
@@ -925,7 +931,7 @@ private struct FolderTreeResizeHandle: View {
             if hovering && !box.cursorPushed {
                 NSCursor.resizeUpDown.push()
                 box.cursorPushed = true
-            } else if !hovering && box.cursorPushed {
+            } else if !hovering && !box.isDragging && box.cursorPushed {
                 NSCursor.pop()
                 box.cursorPushed = false
             }
@@ -952,6 +958,10 @@ private struct FolderTreeResizeHandle: View {
                 .onEnded { _ in
                     box.dragStartHeight = nil
                     box.isDragging = false
+                    if !box.isHovered && box.cursorPushed {
+                        NSCursor.pop()
+                        box.cursorPushed = false
+                    }
                 }
         )
         .onTapGesture(count: 2) {

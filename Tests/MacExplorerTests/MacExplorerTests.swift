@@ -921,3 +921,36 @@ private final class MergeResponder: @unchecked Sendable {
     #expect(vm.selectedPhotoIndex == 2)
     vm.tabs[vm.activeTabIndex].isPhotosLibrary = false
 }
+
+@Test func securityAndReliabilityRegressionChecks() async throws {
+    let fm = FileManager.default
+    let tmpBase = fm.temporaryDirectory.appendingPathComponent("MacExplorerSecTest-\(UUID().uuidString)")
+    let outsideDir = fm.temporaryDirectory.appendingPathComponent("MacExplorerOutside-\(UUID().uuidString)")
+    try fm.createDirectory(at: tmpBase, withIntermediateDirectories: true)
+    try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+    defer {
+        try? fm.removeItem(at: tmpBase)
+        try? fm.removeItem(at: outsideDir)
+    }
+
+    // 1. AIPlanParser.safeResolve must block symlink escapes outside baseDir
+    let outsideSecret = outsideDir.appendingPathComponent("secret.txt")
+    try Data("top-secret".utf8).write(to: outsideSecret)
+    let escapeLink = tmpBase.appendingPathComponent("escape_dir")
+    try fm.createSymbolicLink(at: escapeLink, withDestinationURL: outsideDir)
+    #expect(AIPlanParser.safeResolve(relative: "escape_dir/secret.txt", inside: tmpBase) == nil)
+    #expect(AIPlanParser.safeResolve(relative: "escape_dir/new_file.txt", inside: tmpBase) == nil)
+    // Normal file inside baseDir must still resolve cleanly
+    #expect(AIPlanParser.safeResolve(relative: "normal.txt", inside: tmpBase) != nil)
+
+    // 2. PowerToolsEngine.computeSHA256 must compute exact digest cleanly
+    let sampleFile = tmpBase.appendingPathComponent("sample.bin")
+    try Data("abc".utf8).write(to: sampleFile)
+    let digest = try await PowerToolsEngine.computeSHA256(for: sampleFile)
+    #expect(digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+    // 3. SearchIndexer pure file-kind query (empty tokens) must not crash on Spotlight fallback
+    let indexer = SearchIndexer()
+    let searchOut = await indexer.search(query: "pdf", limit: 10)
+    #expect(searchOut.results.count <= 10)
+}
