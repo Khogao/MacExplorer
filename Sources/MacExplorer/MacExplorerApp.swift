@@ -260,10 +260,17 @@ final class KeyboardRouter {
             return event
         }
 
-        // Let Preview pane keep its own scroll/zoom if pointer is over Preview pane
-        if vm.showPreviewPane, let win = event.window,
-           event.locationInWindow.x >= win.frame.width - vm.previewPaneWidth - 8 {
-            return event
+        // Let Sidebar and Preview panes keep their own scroll/zoom if pointer is over them
+        if let win = event.window {
+            if win !== NSApp.mainWindow && win !== NSApp.keyWindow {
+                return event
+            }
+            if vm.showSidebar, event.locationInWindow.x <= vm.sidebarWidth + 8 {
+                return event
+            }
+            if vm.showPreviewPane, event.locationInWindow.x >= win.frame.width - vm.previewPaneWidth - 8 {
+                return event
+            }
         }
 
         let rawY = event.scrollingDeltaY
