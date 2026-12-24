@@ -2,6 +2,25 @@
 
 All notable changes to **MacExplorer** are documented in this file.
 
+## [0.2.1] — 2026-12-25
+
+### Added
+- **Unified Arrow-Key Navigation Across All View Modes:** Full `←`/`→`/`↑`/`↓` (+ `Shift` range extend) navigation across Details (`⌘1`), Grid/Thumbnail (`⌘2`), Miller Columns (`⌘3`, including Finder-style `←` parent highlight and `→` enter folder), and Photos Library, with deterministic 1:1 visual column stride (`gridColumnCount`) and `ScrollViewReader` auto-scroll.
+- **Grid Control Bar & Resizable Thumbnail Size (`84px–240px`):** Dedicated top control bar in Grid (`⌘2`) with quick sort (`Name`, `Modified`, `Size`, `Kind`) and live Thumbnail Size slider + click-to-reset `px` readout (also in Photos Library header), backed by `440px` Retina thumbnail decoding for both disk and PhotoKit assets.
+
+### Changed
+- **Frameless Grid Cards & WCAG 2.1 AA Polish:** Removed redundant outer card borders on unselected Grid items in favor of clean hover halos, subtle thumbnail elevation, dynamic Light/Dark accessible semantic colors (`textMuted`, `folder`, `warning`), frosted `.ultraThinMaterial` photo/video badges, sentence-case modal/preview headers, and `+4pt` overflow fixes across Dual-Pane, Photos Library, Storage Breakdown, Search, AI Overlay, Preview Image, and Properties modals.
+- **Accessibility & Focus Ergonomics:** Split nested `Button` inside Sidebar Volume eject rows, added 126 VoiceOver `.accessibilityLabel()` annotations, fixed `FolderTreeResizeHandle` mid-drag cursor pop, moved `TransferQueueHUD` below modal overlays, and ensured auto-focused `Filter…` / read-only Preview text never traps arrow keys while preserving `⌘C`/`⌘A` on highlighted Preview text.
+
+### Security & Reliability
+- **Hardened Command Execution & Sandboxes:** Added `--` argument separator to `/usr/bin/zip` (blocking `-T`/`-TT` option injection) and drained stderr before `waitUntilExit()`, blocked `-`-prefixed NFS hosts before `showmount`, disabled JavaScript & external navigation in local HTML/SVG `WKWebView` preview, restricted NTFS FUSE `volname`/mountpoint to a strict character allowlist, blocked Zip-Bomb fallback to `bsdtar`, and added symlink-escape checks in `AIPlanParser.safeResolve`.
+- **Memory, Concurrency & Crash Fixes:** Balanced `DispatchGroup.leave()` and closed pipe FDs on timeout/cancel in `DefaultNetworkCommandRunner`, added `autoreleasepool` chunking in `computeSHA256`, removed `NSWorkspace` observers in `ExplorerViewModel.isolated deinit`, cleared `nasModalPassword` on modal close, added `NSLock` + `withTaskCancellationHandler` in `PhotoLibraryEngine`, moved `trashDuplicateFile` off the main thread, guarded `SearchIndexer` Spotlight fallback against empty tokens, and added mid-flight cancellation checks in Rust `find_duplicates`.
+
+### Quality Gates
+- Rust Core (`RUSTFLAGS="-D warnings"` + `clippy`): 21/21 PASS
+- Swift 6 Unit & FFI Tests: 83/83 PASS (0 Swift warnings)
+- `qa_macos_app.py`: 10/10 PASS · `audit_macos27_ui.py`: 11/11 PASS
+
 ## [0.2.0] — 2026-12-21
 
 ### Added
