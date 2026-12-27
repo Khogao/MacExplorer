@@ -72,8 +72,63 @@ impl ThumbPackStore {
         h
     }
 
+    /// Fast content-prefix signature (`FileSig`, Arke/yazi-inspired) for deduplicating
+    /// identical/copied/hardlinked files in `thumbs-*.pack`.
+    /// Hashes `size`, `mtime_secs`, and up to 4 KiB from head + 4 KiB from tail.
+    pub fn compute_file_sig(path: &Path, mtime_secs: i64, size: u64) -> Option<u64> {
+        let mut f = File::open(path).ok()?;
+        let mut h: u64 = 0x517c_c1b7_2722_0a95;
+        // Domain tag so FileSig hashes never collide with path-based hash_key
+        for &b in b"FSIG1" {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        for b in size.to_le_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        for b in mtime_secs.to_le_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        let mut buf = [0u8; 4096];
+        let n_head = f.read(&mut buf).ok()?;
+        for &b in &buf[..n_head] {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        if size > 4096 {
+            let tail_pos = size.saturating_sub(4096);
+            if f.seek(SeekFrom::Start(tail_pos)).is_ok() {
+                let n_tail = f.read(&mut buf).unwrap_or(0);
+                for &b in &buf[..n_tail] {
+                    h ^= u64::from(b);
+                    h = h.wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+        }
+        Some(h)
+    }
+
     pub fn get(&self, key_hash: u64) -> Option<Vec<u8>> {
         let slot = self.entries.get(&key_hash)?;
+        self.read_slot(*slot)
+    }
+
+    /// Looks up by `key_hash` first; on miss, checks `sig_hash` and aliases `key_hash`
+    /// to the deduplicated slot without writing duplicate bytes to the pack file.
+    pub fn get_by_sig(&mut self, key_hash: u64, sig_hash: Option<u64>) -> Option<Vec<u8>> {
+        if let Some(&slot) = self.entries.get(&key_hash) {
+            return self.read_slot(slot);
+        }
+        let sig = sig_hash?;
+        let slot = *self.entries.get(&sig)?;
+        let data = self.read_slot(slot)?;
+        self.entries.insert(key_hash, slot);
+        Some(data)
+    }
+
+    fn read_slot(&self, slot: PackSlot) -> Option<Vec<u8>> {
         let mut f = File::open(self.pack_path(slot.seg)).ok()?;
         f.seek(SeekFrom::Start(slot.offset)).ok()?;
         let mut buf = vec![0u8; slot.len as usize];
@@ -82,8 +137,17 @@ impl ThumbPackStore {
     }
 
     pub fn put(&mut self, key_hash: u64, payload: &[u8]) -> bool {
+        self.put_with_sig(key_hash, None, payload)
+    }
+
+    pub fn put_with_sig(&mut self, key_hash: u64, sig_hash: Option<u64>, payload: &[u8]) -> bool {
         if payload.is_empty() || payload.len() > 2 * 1024 * 1024 {
             return false;
+        }
+        if let Some(&existing) = sig_hash.and_then(|sig| self.entries.get(&sig)) {
+            self.entries.insert(key_hash, existing);
+            self.save_index();
+            return true;
         }
         if self.active_len.saturating_add(payload.len() as u64) > self.segment_limit {
             self.active_seg = ((self.active_seg as usize + 1) % MAX_SEGMENTS) as u8;
@@ -108,14 +172,15 @@ impl ThumbPackStore {
             return false;
         };
         self.active_len = self.active_len.saturating_add(u64::from(len));
-        self.entries.insert(
-            key_hash,
-            PackSlot {
-                seg: self.active_seg,
-                offset,
-                len,
-            },
-        );
+        let slot = PackSlot {
+            seg: self.active_seg,
+            offset,
+            len,
+        };
+        self.entries.insert(key_hash, slot);
+        if let Some(sig) = sig_hash {
+            self.entries.insert(sig, slot);
+        }
         self.save_index();
         true
     }
@@ -196,6 +261,36 @@ mod tests {
         let reopened = ThumbPackStore::open_with_limit(tmp.clone(), 4096);
         let k2 = ThumbPackStore::hash_key("/tmp/b.jpg", 200, 5678);
         assert_eq!(reopened.get(k2).unwrap(), vec![0xCD; 3000]);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn filesig_dedup_shares_single_pack_slot_for_identical_files() {
+        let tmp = std::env::temp_dir().join(format!("macexplorer-filesig-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let file_a = tmp.join("copy_a.bin");
+        let file_b = tmp.join("copy_b.bin");
+        let content = vec![0x5A; 8192];
+        fs::write(&file_a, &content).unwrap();
+        fs::write(&file_b, &content).unwrap();
+
+        let sig_a = ThumbPackStore::compute_file_sig(&file_a, 100, 8192).unwrap();
+        let sig_b = ThumbPackStore::compute_file_sig(&file_b, 100, 8192).unwrap();
+        assert_eq!(sig_a, sig_b);
+
+        let mut store = ThumbPackStore::open_with_limit(tmp.join("pack"), 65_536);
+        let ka = ThumbPackStore::hash_key(&file_a.to_string_lossy(), 100, 8192);
+        let kb = ThumbPackStore::hash_key(&file_b.to_string_lossy(), 100, 8192);
+        let thumb_bytes = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0x03];
+        assert!(store.put_with_sig(ka, Some(sig_a), &thumb_bytes));
+        let len_after_first = store.active_len;
+
+        // Second identical file hits via FileSig without writing duplicate bytes
+        assert_eq!(store.get_by_sig(kb, Some(sig_b)), Some(thumb_bytes.clone()));
+        assert_eq!(store.active_len, len_after_first);
+
         let _ = fs::remove_dir_all(&tmp);
     }
 }
