@@ -24,6 +24,11 @@ struct MacExplorerApp: App {
         .windowStyle(.titleBar)
         .defaultSize(width: 1320, height: 840)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { vm.settingsModalOpen.toggle() }
+                    .keyboardShortcut(",", modifiers: .command)
+            }
+
             CommandGroup(replacing: .newItem) {
                 Button("New Tab") { vm.openNewTab() }
                     .keyboardShortcut("t", modifiers: .command)
@@ -251,7 +256,7 @@ final class KeyboardRouter {
         guard userMods == [.command] else { return event }
 
         // Do not intercept while any modal/overlay/Quick Look is open
-        if vm.quickLookOpen || vm.searchOverlayOpen || vm.aiModalOpen || vm.aiSettingsOpen
+        if vm.quickLookOpen || vm.searchOverlayOpen || vm.aiModalOpen || vm.aiSettingsOpen || vm.settingsModalOpen
             || vm.newFolderModalOpen || vm.connectNASModalOpen || vm.confirmPermDeletePaths != nil
             || vm.propertiesModal != nil || vm.ntfsSetupModalDrive != nil || vm.linuxMountPrompt != nil
             || vm.storageModalOpen || vm.batchRenameModalOpen || vm.activeTransferConflict != nil {
@@ -293,6 +298,10 @@ final class KeyboardRouter {
 
         // Escape always dismisses overlays/modals
         if keyCode == 53 {
+            if vm.settingsModalOpen {
+                vm.closeSettings()
+                return nil
+            }
             if vm.aiSettingsOpen {
                 vm.aiSettingsOpen = false
                 return nil
@@ -379,7 +388,7 @@ final class KeyboardRouter {
         }
 
         // Block file-list shortcuts while any modal dialog is open
-        if vm.aiModalOpen || vm.aiSettingsOpen || vm.newFolderModalOpen || vm.connectNASModalOpen
+        if vm.aiModalOpen || vm.aiSettingsOpen || vm.settingsModalOpen || vm.newFolderModalOpen || vm.connectNASModalOpen
             || vm.confirmPermDeletePaths != nil || vm.propertiesModal != nil || vm.ntfsSetupModalDrive != nil || vm.linuxMountPrompt != nil
             || vm.storageModalOpen || vm.batchRenameModalOpen || vm.activeTransferConflict != nil {
             return event

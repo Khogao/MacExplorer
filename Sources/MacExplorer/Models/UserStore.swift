@@ -110,6 +110,8 @@ public final class UserStore {
     private var folderPrefs: [String: FolderViewPreference] = [:]
     private let configDir: URL?
 
+    public var configDirectoryURL: URL? { configDir }
+
     public init(configDir: URL? = nil) {
         if let configDir {
             self.configDir = configDir

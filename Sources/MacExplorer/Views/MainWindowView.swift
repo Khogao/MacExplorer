@@ -135,6 +135,10 @@ public struct MainWindowView: View {
                 AISettingsModalView(vm: vm)
             }
 
+            if vm.settingsModalOpen {
+                SettingsModalView(vm: vm)
+            }
+
             // Modals
             if vm.newFolderModalOpen {
                 newFolderModal(palette: p)
@@ -211,9 +215,14 @@ public struct MainWindowView: View {
                     ForEach(Array(vm.tabs.enumerated()), id: \.element.id) { idx, tab in
                         let active = idx == vm.activeTabIndex
                         HStack(spacing: 6) {
-                            Image(systemName: "folder.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(active ? p.accent : p.folder.opacity(0.75))
+                            if vm.iconStyle == .windowsExplorer {
+                                WindowsExplorerIconView(isDir: true, kind: .directory, size: 13)
+                                    .opacity(active ? 1.0 : 0.72)
+                            } else {
+                                Image(systemName: "folder.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(active ? p.accent : p.folder.opacity(0.75))
+                            }
                             Text(tab.title)
                                 .font(AppFonts.ui(12, weight: active ? .semibold : .regular))
                                 .foregroundStyle(active ? p.textPrimary : p.textSecondary)
@@ -421,6 +430,15 @@ public struct MainWindowView: View {
                         help: "Open Terminal Here (⌘⌥T)"
                     ) {
                         vm.openTerminalHere()
+                    }
+
+                    iconToggleButton(
+                        symbol: "gearshape",
+                        active: vm.settingsModalOpen,
+                        palette: p,
+                        help: "Settings & Preferences (⌘,)"
+                    ) {
+                        vm.settingsModalOpen.toggle()
                     }
                 }
             }

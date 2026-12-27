@@ -10,7 +10,8 @@ extension ExplorerViewModel {
         let target = (dir ?? currentTab?.currentDir ?? FileManager.default.homeDirectoryForCurrentUser).standardizedFileURL
         let id = nextTabID
         nextTabID &+= 1
-        let tab = TabState(id: id, initialDir: target)
+        var tab = TabState(id: id, initialDir: target)
+        tab.showHidden = defaultShowHidden
         tabs.append(tab)
         activeTabIndex = tabs.count - 1
         activeTagView = nil

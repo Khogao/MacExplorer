@@ -81,6 +81,38 @@ extension ExplorerViewModel {
         showToast("Appearance: \(mode.label)")
     }
 
+    public func setIconStyle(_ style: IconStyle) {
+        guard iconStyle != style else { return }
+        iconStyle = style
+        UserDefaults.standard.set(style.rawValue, forKey: "ui.iconStyle")
+        showToast("Icons: \(style.label)")
+    }
+
+    public func setDefaultShowHidden(_ enabled: Bool) {
+        defaultShowHidden = enabled
+        UserDefaults.standard.set(enabled, forKey: "ui.defaultShowHidden")
+    }
+
+    public func setDefaultShowPreviewPane(_ enabled: Bool) {
+        defaultShowPreviewPane = enabled
+        UserDefaults.standard.set(enabled, forKey: "ui.defaultShowPreviewPane")
+    }
+
+    public func openSettings(category: SettingsCategory = .general) {
+        settingsCategory = category
+        settingsModalOpen = true
+    }
+
+    public func closeSettings() {
+        settingsModalOpen = false
+    }
+
+    public func reindexAllFromSettings() {
+        indexMode = .indexing
+        startBackgroundIndexer()
+        showToast("Re-indexing files in background…")
+    }
+
     func applySystemAppearance() {
         NSApp?.appearance = themeMode.nsAppearance
     }

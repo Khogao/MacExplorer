@@ -146,19 +146,18 @@ public struct FileTableView: View {
             let nonNameSum: CGFloat = columns.reduce(0) { acc, col in
                 acc + (col == .name ? 0 : vm.detailsColumns.width(for: col))
             }
-            let chromeOverhead: CGFloat = CGFloat(columns.count) * 8 + 44
-            let hasCustomNameW = vm.detailsColumns.widths[DetailsColumnID.name.rawValue] != nil
+            // Exact horizontal chrome: 12pt left + 12pt right padding (24pt) + 8pt resize handle per column
+            let chromeOverhead: CGFloat = CGFloat(columns.count) * 8 + 24
             let baseNameW = vm.detailsColumns.width(for: .name)
-            let nameW = hasCustomNameW
-                ? baseNameW
-                : max(baseNameW, geo.size.width - nonNameSum - chromeOverhead)
+            // Always let Name absorb leftover panel width so the rightmost column snaps flush to the Preview Pane
+            let nameW = max(baseNameW, geo.size.width - nonNameSum - chromeOverhead)
 
             let resolvedWidth: (DetailsColumnID) -> CGFloat = { col in
                 col == .name ? nameW : vm.detailsColumns.width(for: col)
             }
             let totalRowWidth = max(
                 geo.size.width,
-                columns.reduce(0) { $0 + resolvedWidth($1) + 8 } + 44
+                columns.reduce(0) { $0 + resolvedWidth($1) + 8 } + 24
             )
 
             ScrollView(.horizontal, showsIndicators: true) {
@@ -197,8 +196,6 @@ public struct FileTableView: View {
                                 )
                             }
                         }
-
-                        Spacer(minLength: 28)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
@@ -559,7 +556,6 @@ private struct FileRowView: View {
                     .frame(width: colW, alignment: col.isTrailingAligned ? .trailing : .leading)
                     .padding(.trailing, 8)
             }
-            Spacer(minLength: 24)
         }
         .opacity(dimmedByFolderDiff ? 0.5 : 1.0)
         .padding(.horizontal, 6)
@@ -1066,6 +1062,9 @@ private struct GridItemCardView: View {
                         fallbackColor: palette.color(for: entry.kind)
                     )
                     .frame(width: thumbW, height: thumbH)
+                } else if palette.iconStyle == .windowsExplorer {
+                    WindowsExplorerIconView(isDir: entry.isDir, kind: entry.kind, size: symbolSize)
+                        .frame(width: thumbW, height: thumbH)
                 } else {
                     Image(systemName: entry.kind.sfSymbol)
                         .font(.system(size: symbolSize, weight: .light))

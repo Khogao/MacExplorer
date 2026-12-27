@@ -59,3 +59,11 @@ import Foundation
     #expect((icon?.size.width ?? 0) > 0)
     #expect(DiskThumbnailCache.shared.cachedAppIcon(for: systemApp) != nil)
 }
+
+@Test func iconStyleAndSettingsCategoriesRoundTrip() {
+    #expect(IconStyle(rawValue: "finder") == .nativeFinder)
+    #expect(IconStyle(rawValue: "windows") == .windowsExplorer)
+    #expect(Palette.forMode(.dark).iconStyle == .nativeFinder)
+    #expect(Palette.forMode(.dark, iconStyle: .windowsExplorer).iconStyle == .windowsExplorer)
+    #expect(SettingsCategory.allCases.count == 5)
+}

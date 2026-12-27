@@ -25,6 +25,27 @@ public enum NASModalMode: Equatable, Sendable {
     case edit(NetworkLocation)
 }
 
+public enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
+    case general = "General"
+    case appearance = "Appearance & View"
+    case preview = "Preview"
+    case aiAgent = "AI File Agent"
+    case shortcuts = "Shortcuts"
+
+    public var id: String { rawValue }
+    public var label: String { rawValue }
+
+    public var sfSymbol: String {
+        switch self {
+        case .general: return "gearshape"
+        case .appearance: return "paintbrush"
+        case .preview: return "eye"
+        case .aiAgent: return "sparkles"
+        case .shortcuts: return "keyboard"
+        }
+    }
+}
+
 @MainActor
 public final class ExplorerViewModel: ObservableObject {
     @Published public var tabs: [TabState] = []
@@ -44,6 +65,22 @@ public final class ExplorerViewModel: ObservableObject {
     @Published public var tagVersion: Int = 0
 
     @Published public var themeMode: ThemeMode = .system
+    @Published public var iconStyle: IconStyle = {
+        if let raw = UserDefaults.standard.string(forKey: "ui.iconStyle"),
+           let style = IconStyle(rawValue: raw) {
+            return style
+        }
+        return .nativeFinder
+    }()
+    @Published public var defaultShowHidden: Bool = UserDefaults.standard.bool(forKey: "ui.defaultShowHidden")
+    @Published public var defaultShowPreviewPane: Bool = {
+        if UserDefaults.standard.object(forKey: "ui.defaultShowPreviewPane") == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: "ui.defaultShowPreviewPane")
+    }()
+    @Published public var settingsModalOpen: Bool = false
+    @Published public var settingsCategory: SettingsCategory = .general
     @Published public var uiFontOffset: CGFloat = AppFonts.fontSizeOffset
     @Published public var thumbnailSize: CGFloat = {
         let saved = UserDefaults.standard.double(forKey: "ui.thumbnailSize")
@@ -292,7 +329,7 @@ public final class ExplorerViewModel: ObservableObject {
     var diskArbitrationMonitor: DiskArbitrationMonitor?
 
     public var palette: Palette {
-        Palette.forMode(themeMode)
+        Palette.forMode(themeMode, iconStyle: iconStyle)
     }
 
     public var currentTab: TabState? {
@@ -313,9 +350,11 @@ public final class ExplorerViewModel: ObservableObject {
         self.networkCredentialStore = networkCredentialStore ?? KeychainNetworkCredentialStore()
 
         let startDir = initialDir ?? FileManager.default.homeDirectoryForCurrentUser
-        let first = TabState(id: 1, initialDir: startDir.standardizedFileURL)
+        var first = TabState(id: 1, initialDir: startDir.standardizedFileURL)
+        first.showHidden = UserDefaults.standard.bool(forKey: "ui.defaultShowHidden")
         self.tabs = [first]
         self.activeTabIndex = 0
+        self.showPreviewPane = self.defaultShowPreviewPane
         self.quickAccess = defaultQuickAccess()
         self.pinnedFolders = self.userStore.pinnedFolders
         self.networkLocations = self.userStore.networkLocations

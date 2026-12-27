@@ -297,6 +297,9 @@ public struct EntryIconView: View {
                 fallbackColor: palette.color(for: entry.kind)
             )
             .frame(width: frameWidth)
+        } else if palette.iconStyle == .windowsExplorer {
+            WindowsExplorerIconView(isDir: entry.isDir, kind: entry.kind, size: iconSize)
+                .frame(width: frameWidth)
         } else {
             Image(systemName: entry.kind.sfSymbol)
                 .font(.system(size: symbolSize))
