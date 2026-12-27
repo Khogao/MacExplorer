@@ -3,6 +3,7 @@ pub mod ebook;
 pub mod export;
 pub mod search;
 pub mod storage;
+pub mod thumb_pack;
 
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_void};
@@ -286,6 +287,71 @@ pub unsafe extern "C" fn explorer_core_generate_html_list(
         ))
     }))
     .unwrap_or(std::ptr::null_mut())
+}
+
+fn bytes_to_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// Reads a cached thumbnail payload (hex-encoded) from the segmented `thumbs-*.pack` store.
+///
+/// # Safety
+/// Pointer arguments must be NULL or valid NUL-terminated UTF-8 C strings.
+/// Free the returned string with `explorer_core_free_string`.
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_thumb_pack_get(
+    cache_dir: *const c_char,
+    path_str: *const c_char,
+    mtime_secs: i64,
+    size: u64,
+) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let (Some(dir), Some(path)) = (from_c_str(cache_dir), from_c_str(path_str)) else {
+            return std::ptr::null_mut();
+        };
+        let key = thumb_pack::ThumbPackStore::hash_key(&path, mtime_secs, size);
+        let payload = thumb_pack::with_pack_store(Path::new(&dir), |store| store.get(key));
+        match payload {
+            Some(bytes) => to_c_string(bytes_to_hex(&bytes)),
+            None => std::ptr::null_mut(),
+        }
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Appends a thumbnail payload into the segmented `thumbs-*.pack` store.
+///
+/// # Safety
+/// `cache_dir` and `path_str` must be valid NUL-terminated UTF-8 C strings;
+/// `data_ptr` must be valid for `data_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn explorer_core_thumb_pack_put(
+    cache_dir: *const c_char,
+    path_str: *const c_char,
+    mtime_secs: i64,
+    size: u64,
+    data_ptr: *const u8,
+    data_len: u32,
+) -> u8 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if data_ptr.is_null() || data_len == 0 {
+            return 0;
+        }
+        let (Some(dir), Some(path)) = (from_c_str(cache_dir), from_c_str(path_str)) else {
+            return 0;
+        };
+        let slice = std::slice::from_raw_parts(data_ptr, data_len as usize);
+        let key = thumb_pack::ThumbPackStore::hash_key(&path, mtime_secs, size);
+        let ok = thumb_pack::with_pack_store(Path::new(&dir), |store| store.put(key, slice));
+        u8::from(ok)
+    }))
+    .unwrap_or(0)
 }
 
 #[cfg(test)]

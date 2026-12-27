@@ -305,4 +305,40 @@ public enum RustCoreBridge {
             }
         }
     }
+
+    public static func thumbPackGet(cacheDir: URL, filePath: String, mtimeSecs: Int64, size: UInt64) -> Data? {
+        let dirPath = cacheDir.path
+        let hexStr: String? = dirPath.withCString { cDir in
+            filePath.withCString { cFile in
+                guard let ptr = explorer_core_thumb_pack_get(cDir, cFile, mtimeSecs, size) else {
+                    return nil
+                }
+                defer { explorer_core_free_string(ptr) }
+                return String(cString: ptr)
+            }
+        }
+        guard let hexStr, hexStr.count >= 2, hexStr.count.isMultiple(of: 2) else { return nil }
+        var out = Data(capacity: hexStr.count / 2)
+        var idx = hexStr.startIndex
+        while idx < hexStr.endIndex {
+            let next = hexStr.index(idx, offsetBy: 2)
+            guard let byte = UInt8(hexStr[idx..<next], radix: 16) else { return nil }
+            out.append(byte)
+            idx = next
+        }
+        return out
+    }
+
+    public static func thumbPackPut(cacheDir: URL, filePath: String, mtimeSecs: Int64, size: UInt64, data: Data) -> Bool {
+        guard !data.isEmpty, let count = UInt32(exactly: data.count) else { return false }
+        let dirPath = cacheDir.path
+        return dirPath.withCString { cDir in
+            filePath.withCString { cFile in
+                data.withUnsafeBytes { raw in
+                    guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return false }
+                    return explorer_core_thumb_pack_put(cDir, cFile, mtimeSecs, size, ptr, count) != 0
+                }
+            }
+        }
+    }
 }

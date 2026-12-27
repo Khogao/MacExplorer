@@ -953,4 +953,20 @@ private final class MergeResponder: @unchecked Sendable {
     let indexer = SearchIndexer()
     let searchOut = await indexer.search(query: "pdf", limit: 10)
     #expect(searchOut.results.count <= 10)
+
+    // 4. Shared Rust thumbs-*.pack store roundtrip via RustCoreBridge
+    let packDir = tmpBase.appendingPathComponent("thumb_pack")
+    let fakeJpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46])
+    #expect(RustCoreBridge.thumbPackPut(cacheDir: packDir, filePath: "/tmp/demo.jpg", mtimeSecs: 1_700_000_000, size: 4096, data: fakeJpeg))
+    #expect(RustCoreBridge.thumbPackGet(cacheDir: packDir, filePath: "/tmp/demo.jpg", mtimeSecs: 1_700_000_000, size: 4096) == fakeJpeg)
+    #expect(RustCoreBridge.thumbPackGet(cacheDir: packDir, filePath: "/tmp/demo.jpg", mtimeSecs: 1_700_000_001, size: 4096) == nil)
+
+    // 5. TransferQueueEngine byte-for-byte verification catches same-size corruption
+    let fileA = tmpBase.appendingPathComponent("a.bin")
+    let fileB = tmpBase.appendingPathComponent("b.bin")
+    try Data("12345678".utf8).write(to: fileA)
+    try Data("12345678".utf8).write(to: fileB)
+    #expect(TransferQueueEngine.verifyTreeByteEqual(src: fileA, dst: fileB))
+    try Data("1234567X".utf8).write(to: fileB)
+    #expect(!TransferQueueEngine.verifyTreeByteEqual(src: fileA, dst: fileB))
 }

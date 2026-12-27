@@ -11,10 +11,26 @@ public final class DiskThumbnailCache: @unchecked Sendable {
 
     private let cache = NSCache<NSString, NSImage>()
     private let appIconCache = NSCache<NSString, NSImage>()
+    private let stateLock = NSLock()
+    private var inFlightTasks: [String: Task<NSImage?, Never>] = [:]
+    private let packCacheDir: URL = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("MacExplorer/thumbs", isDirectory: true)
+    }()
 
     private init() {
         cache.countLimit = 600
         appIconCache.countLimit = 400
+    }
+
+    /// Cancels an in-flight thumbnail decode when a Grid card scrolls out of the viewport.
+    public func cancelLoad(for url: URL) {
+        let pathKey = url.path
+        let task: Task<NSImage?, Never>? = stateLock.withLock {
+            inFlightTasks.removeValue(forKey: pathKey)
+        }
+        task?.cancel()
     }
 
     public static func supportsThumbnail(extLower: String) -> Bool {
@@ -62,24 +78,48 @@ public final class DiskThumbnailCache: @unchecked Sendable {
     }
 
     public func loadThumbnail(for url: URL, maxPixelSize: Int = 440) async -> NSImage? {
-        let key = url.path as NSString
+        let pathKey = url.path
+        let key = pathKey as NSString
         if let hit = cache.object(forKey: key) {
             return hit
         }
         let ext = url.pathExtension.lowercased()
         guard Self.supportsThumbnail(extLower: ext) else { return nil }
 
-        let generated: NSImage? = await Task.detached(priority: .utility) {
+        // Reuse or spawn a cancellable viewport-priority decode task
+        let existingTask: Task<NSImage?, Never>? = stateLock.withLock {
+            inFlightTasks[pathKey]
+        }
+        if let existingTask {
+            return await existingTask.value
+        }
+
+        let packDir = packCacheDir
+        let task = Task<NSImage?, Never>.detached(priority: .utility) {
+            if Task.isCancelled { return nil }
             let isRemote = RemoteVolumeGuard.isNetworkFilesystem(at: url)
+
+            // Check persistent Rust thumbs-*.pack store for local files before decoding source
+            let metaVals = isRemote ? nil : (try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]))
+            let mtimeSecs = Int64(metaVals?.contentModificationDate?.timeIntervalSince1970 ?? 0)
+            let fileSize = UInt64(max(0, metaVals?.fileSize ?? 0))
+            if !isRemote, fileSize > 0,
+               let packedData = RustCoreBridge.thumbPackGet(cacheDir: packDir, filePath: pathKey, mtimeSecs: mtimeSecs, size: fileSize),
+               let img = NSImage(data: packedData) {
+                return img
+            }
+            if Task.isCancelled { return nil }
+
+            let decoded: NSImage?
             if Self.imageExtensions.contains(ext) {
                 if isRemote {
-                    guard let fileSize = try? await RemoteVolumeGuard.runOffPool(
+                    guard let remoteSize = try? await RemoteVolumeGuard.runOffPool(
                         timeoutSeconds: 4.0,
                         at: url,
                         operation: {
                             try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                         }
-                    ), fileSize <= Self.maxRemoteImageBytes else {
+                    ), remoteSize <= Self.maxRemoteImageBytes else {
                         return nil
                     }
                     guard let cg = try? await RemoteVolumeGuard.runOffPool(
@@ -91,23 +131,53 @@ public final class DiskThumbnailCache: @unchecked Sendable {
                     ) else {
                         return nil
                     }
-                    return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                    decoded = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                } else {
+                    decoded = Self.decodeImageThumbnail(url: url, maxPixelSize: maxPixelSize)
                 }
-                return Self.decodeImageThumbnail(url: url, maxPixelSize: maxPixelSize)
-            }
-            if Self.videoExtensions.contains(ext) {
+            } else if Self.videoExtensions.contains(ext) {
                 if isRemote {
-                    return nil
+                    decoded = nil
+                } else {
+                    decoded = await Self.decodeVideoPoster(url: url, maxPixelSize: maxPixelSize)
                 }
-                return await Self.decodeVideoPoster(url: url, maxPixelSize: maxPixelSize)
+            } else {
+                decoded = nil
             }
-            return nil
-        }.value
+
+            if !Task.isCancelled, !isRemote, fileSize > 0, let decoded,
+               let jpeg = Self.encodeJPEG(image: decoded) {
+                _ = RustCoreBridge.thumbPackPut(
+                    cacheDir: packDir,
+                    filePath: pathKey,
+                    mtimeSecs: mtimeSecs,
+                    size: fileSize,
+                    data: jpeg
+                )
+            }
+            return decoded
+        }
+
+        stateLock.withLock {
+            inFlightTasks[pathKey] = task
+        }
+        let generated = await task.value
+        stateLock.withLock {
+            if inFlightTasks[pathKey] == task {
+                inFlightTasks.removeValue(forKey: pathKey)
+            }
+        }
 
         if let generated {
             cache.setObject(generated, forKey: key)
         }
         return generated
+    }
+
+    private static func encodeJPEG(image: NSImage) -> Data? {
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff) else { return nil }
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85])
     }
 
     private static func decodeImageCGThumbnail(url: URL, maxPixelSize: Int) -> CGImage? {

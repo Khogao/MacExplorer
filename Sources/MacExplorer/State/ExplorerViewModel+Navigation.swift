@@ -32,8 +32,24 @@ extension ExplorerViewModel {
         syncPreviewWithFocus()
     }
 
+    /// Releases large file-entry arrays (>= 10k items) on a background utility thread
+    /// so `@MainActor` never stalls dropping tens of thousands of `URL`/`String` allocations.
+    static func freeAside(_ entries: inout [FileEntry]) {
+        guard entries.count >= 10_000 else {
+            entries.removeAll(keepingCapacity: false)
+            return
+        }
+        var stale: [FileEntry] = []
+        swap(&stale, &entries)
+        Task.detached(priority: .utility) {
+            _ = stale.count
+        }
+    }
+
     public func closeTab(index: Int) {
         guard tabs.count > 1, index >= 0, index < tabs.count else { return }
+        var stale = tabs[index].entries
+        Self.freeAside(&stale)
         tabs.remove(at: index)
         if index < activeTabIndex {
             activeTabIndex -= 1
@@ -271,6 +287,8 @@ extension ExplorerViewModel {
                         }
                     }
 
+                    var oldEntries = self.tabs[idx].entries
+                    Self.freeAside(&oldEntries)
                     self.tabs[idx].entries = entries
                     self.tabs[idx].loading = false
                     self.tabs[idx].error = nil

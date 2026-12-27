@@ -1106,6 +1106,11 @@ private struct GridItemCardView: View {
             vm.dropMove(urls: urls, into: entry.path)
             return true
         }
+        .onDisappear {
+            if supportsThumb {
+                DiskThumbnailCache.shared.cancelLoad(for: entry.path)
+            }
+        }
         .task(id: entry.path) {
             guard supportsThumb else { return }
             if thumb.loadedPath == entry.path.path, thumb.image != nil { return }

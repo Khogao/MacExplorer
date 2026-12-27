@@ -20,6 +20,8 @@ char *explorer_core_extract_clean(const char *archive_path, const char *dest_dir
 char *explorer_core_parse_file_type_query(const char *query);
 char *explorer_core_generate_m3u8(const char *items_json);
 char *explorer_core_generate_html_list(const char *title, const char *query, const char *base_dir, const char *items_json);
+char *explorer_core_thumb_pack_get(const char *cache_dir, const char *path_str, int64_t mtime_secs, uint64_t size);
+uint8_t explorer_core_thumb_pack_put(const char *cache_dir, const char *path_str, int64_t mtime_secs, uint64_t size, const uint8_t *data_ptr, uint32_t data_len);
 
 #ifdef __cplusplus
 }

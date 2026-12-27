@@ -399,6 +399,11 @@ public enum TransferQueueEngine {
                 }
             }
 
+            let isHeavyCrossVolume = !(allowAPFSClone && mode == .copy && Self.isSameVolume(src, itemDestDir))
+            let acquiredVolumeKey: String? = isHeavyCrossVolume
+                ? await DriveOperationQueue.shared.acquire(for: itemDestDir)
+                : nil
+
             do {
                 let ok = try await Self.streamCopyTree(
                     from: src,
@@ -413,6 +418,9 @@ public enum TransferQueueEngine {
                         emitProgress(currentName: fileName)
                     }
                 )
+                if let acquiredVolumeKey {
+                    await DriveOperationQueue.shared.release(acquiredVolumeKey)
+                }
                 if !ok || controller.isCancelled {
                     try? fm.removeItem(at: writeDest)
                     break
@@ -424,6 +432,14 @@ public enum TransferQueueEngine {
                 guard dstFiles == srcFiles && dstBytes == srcBytes else {
                     try? fm.removeItem(at: writeDest)
                     throw "Verification mismatch for '\(src.lastPathComponent)' (expected \(srcBytes) B, wrote \(dstBytes) B)."
+                }
+
+                // Extra byte-for-byte verification before deleting source on cross-volume Move (NTFS / NAS safety)
+                if mode == .cut {
+                    guard Self.verifyTreeByteEqual(src: src, dst: writeDest) else {
+                        try? fm.removeItem(at: writeDest)
+                        throw "Byte verification failed for '\(src.lastPathComponent)' — original file kept safely."
+                    }
                 }
 
                 if replacingExisting {
@@ -442,6 +458,9 @@ public enum TransferQueueEngine {
                 completedTop += 1
                 emitProgress(force: true, currentName: src.lastPathComponent)
             } catch {
+                if let acquiredVolumeKey {
+                    await DriveOperationQueue.shared.release(acquiredVolumeKey)
+                }
                 lastError = error.localizedDescription
                 try? fm.removeItem(at: writeDest)
             }
@@ -577,6 +596,84 @@ public enum TransferQueueEngine {
         let vb = try? b.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier
         guard let va, let vb else { return false }
         return va.isEqual(vb)
+    }
+
+    /// Physical-drive-aware gate: serializes heavy streaming transfers targeting the same
+    /// physical volume so external HDD/USB/NAS drives never thrash, while light operations
+    /// (Rename, Trash, same-volume atomic Move) and transfers on other drives run concurrently.
+    private actor DriveOperationQueue {
+        static let shared = DriveOperationQueue()
+        private var busyVolumes: Set<String> = []
+
+        func acquire(for destDir: URL) async -> String {
+            let key = Self.volumeKey(for: destDir)
+            while busyVolumes.contains(key) {
+                try? await Task.sleep(nanoseconds: 60_000_000)
+            }
+            busyVolumes.insert(key)
+            return key
+        }
+
+        func release(_ key: String) {
+            busyVolumes.remove(key)
+        }
+
+        private static func volumeKey(for url: URL) -> String {
+            if let vol = try? url.resourceValues(forKeys: [.volumeURLForRemountingKey, .volumeNameKey]) {
+                if let remount = vol.volumeURLForRemounting { return remount.absoluteString }
+                if let name = vol.volumeName { return "vol:\(name)" }
+            }
+            let std = url.standardizedFileURL.path
+            if std.hasPrefix("/Volumes/") {
+                let comps = std.split(separator: "/")
+                if comps.count >= 2 { return "/Volumes/\(comps[1])" }
+            }
+            return "root"
+        }
+    }
+
+    /// Streaming byte-for-byte verification (with 1 MB `autoreleasepool` chunks) used before
+    /// deleting sources on cross-volume Moves (e.g. to NTFS FSKit or SMB/NAS).
+    public static func verifyTreeByteEqual(src: URL, dst: URL) -> Bool {
+        let fm = FileManager.default
+        if isSpecialNonRegularFile(src) { return true }
+        let srcVals = try? src.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
+        let dstVals = try? dst.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey])
+        if srcVals?.isSymbolicLink == true {
+            return dstVals?.isSymbolicLink == true
+        }
+        if srcVals?.isDirectory == true {
+            guard dstVals?.isDirectory == true,
+                  let children = try? fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil) else {
+                return false
+            }
+            for child in children {
+                if !verifyTreeByteEqual(src: child, dst: dst.appendingPathComponent(child.lastPathComponent)) {
+                    return false
+                }
+            }
+            return true
+        }
+        guard srcVals?.fileSize == dstVals?.fileSize else { return false }
+        guard let h1 = try? FileHandle(forReadingFrom: src),
+              let h2 = try? FileHandle(forReadingFrom: dst) else {
+            return false
+        }
+        defer {
+            try? h1.close()
+            try? h2.close()
+        }
+        let verifyChunk = 1024 * 1024
+        while true {
+            let match: Int? = autoreleasepool {
+                let d1 = (try? h1.read(upToCount: verifyChunk)) ?? Data()
+                let d2 = (try? h2.read(upToCount: verifyChunk)) ?? Data()
+                if d1 != d2 { return nil }
+                return d1.count
+            }
+            guard let n = match else { return false }
+            if n == 0 { return true }
+        }
     }
 
     private static func uniqueDestination(for url: URL, fm: FileManager) -> URL {
