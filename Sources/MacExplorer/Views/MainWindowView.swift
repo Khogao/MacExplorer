@@ -23,8 +23,9 @@ public struct MainWindowView: View {
                     let maxSidebarW = min(340, max(200, geo.size.width * 0.30))
                     let clampedSidebarW = vm.showSidebar ? min(max(vm.sidebarWidth, 180), maxSidebarW) : 0
                     let reservedLeft = vm.showSidebar ? (clampedSidebarW + 8) : 0
-                    let maxPreviewW = max(290, min(geo.size.width * 0.72, geo.size.width - reservedLeft - 300))
-                    let clampedPreviewW = min(max(vm.previewPaneWidth, 290), maxPreviewW)
+                    let reservedCenter: CGFloat = vm.showSplitPane ? 480 : 300
+                    let maxPreviewW = max(260, min(geo.size.width * 0.72, geo.size.width - reservedLeft - reservedCenter))
+                    let clampedPreviewW = min(max(vm.previewPaneWidth, 260), maxPreviewW)
                     HStack(spacing: 0) {
                         if vm.showSidebar {
                             SidebarView(vm: vm)
