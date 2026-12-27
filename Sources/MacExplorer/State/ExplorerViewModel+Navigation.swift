@@ -71,7 +71,7 @@ extension ExplorerViewModel {
 
     public func navigate(to rawURL: URL, selectAfterLoad: URL? = nil) {
         guard activeTabIndex < tabs.count else { return }
-        let url = rawURL.standardizedFileURL
+        let url = ArchiveEngine.isVirtualURL(rawURL) ? rawURL : rawURL.standardizedFileURL
         activeTagView = nil
         tabs[activeTabIndex].isPhotosLibrary = false
         clearSelectedPhoto()
@@ -116,9 +116,15 @@ extension ExplorerViewModel {
         activeTagView = nil
         resignTextInputFocus()
         let previousDir = tabs[activeTabIndex].currentDir
+        let selectTarget: URL = {
+            if let (archiveURL, innerPath) = ArchiveEngine.parseVirtualURL(previousDir), innerPath.isEmpty {
+                return archiveURL
+            }
+            return previousDir
+        }()
         if let (url, gen) = tabs[activeTabIndex].goUp() {
             applySavedFolderPreference(for: url, tabIndex: activeTabIndex)
-            loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url, selectAfterLoad: previousDir)
+            loadDirectory(forTabID: tabs[activeTabIndex].id, genID: gen, url: url, selectAfterLoad: selectTarget)
             clearPreview()
         }
     }
@@ -269,13 +275,20 @@ extension ExplorerViewModel {
     }
 
     func loadDirectory(forTabID tabID: UInt64, genID: UInt64, url: URL, selectAfterLoad: URL? = nil) {
-        if tabID == currentTab?.id {
+        let isVirtualArchive = ArchiveEngine.isVirtualURL(url)
+        if tabID == currentTab?.id, !isVirtualArchive {
             syncFolderTreeToCurrentDir(targetDir: url)
         }
         let worker = fsWorker
+        let archive = archiveEngine
         Task.detached(priority: .userInitiated) {
             do {
-                let entries = try await worker.listDirectory(at: url)
+                let entries: [FileEntry]
+                if let (archiveURL, innerPath) = ArchiveEngine.parseVirtualURL(url) {
+                    entries = try await archive.listVirtualDirectory(archiveURL: archiveURL, innerPath: innerPath)
+                } else {
+                    entries = try await worker.listDirectory(at: url)
+                }
                 await MainActor.run { [weak self] in
                     guard let self else { return }
                     guard let idx = self.tabs.firstIndex(where: { $0.id == tabID }),

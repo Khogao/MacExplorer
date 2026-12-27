@@ -160,10 +160,38 @@ extension ExplorerViewModel {
     public func activateEntry(_ entry: FileEntry) {
         folderTreeFocused = false
         resignTextInputFocus()
+        if let (archiveURL, innerPath) = ArchiveEngine.parseVirtualURL(entry.path) {
+            if entry.isDir {
+                navigate(to: entry.path)
+            } else {
+                let archive = archiveEngine
+                let name = entry.name
+                showToast("Opening \(name) from \(archiveURL.lastPathComponent)…")
+                Task.detached(priority: .userInitiated) {
+                    do {
+                        let tmpDir = FileManager.default.temporaryDirectory
+                            .appendingPathComponent("MacExplorerArchiveOpen", isDirectory: true)
+                        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+                        let extracted = try await archive.extractSingleEntry(innerPath, from: archiveURL, into: tmpDir)
+                        await MainActor.run {
+                            MacSystemActions.openDefault(extracted)
+                        }
+                    } catch {
+                        let msg = error.localizedDescription
+                        await MainActor.run { [weak self] in
+                            self?.showToast("Cannot open \(name): \(msg)", isError: true)
+                        }
+                    }
+                }
+            }
+            return
+        }
         if entry.isCloudOnly {
             downloadCloudItem(at: entry.path, displayName: entry.name)
         } else if entry.isDir {
             navigate(to: entry.path)
+        } else if ArchiveEngine.isSupportedArchive(url: entry.path) {
+            navigate(to: ArchiveEngine.virtualURL(archiveURL: entry.path, innerPath: ""))
         } else if entry.extensionLower == "photoslibrary" || entry.extensionLower == "migratedphotolibrary" {
             openPhotosLibrary()
         } else {

@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 public struct ArchiveListing: Sendable {
     public let formatLabel: String
@@ -21,6 +22,174 @@ public actor ArchiveEngine {
         }
         let ext = url.pathExtension.lowercased()
         return ext == "zip" || ext == "tar" || ext == "tgz" || ext == "iso"
+    }
+
+    // MARK: - Virtual Archive URLs (Archives-as-Folders)
+
+    public nonisolated static func virtualURL(archiveURL: URL, innerPath: String = "") -> URL {
+        let stdArchive = archiveURL.standardizedFileURL
+        var comps = URLComponents()
+        comps.scheme = "archive"
+        comps.host = ""
+        comps.path = stdArchive.path
+        let cleanInner = innerPath
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if !cleanInner.isEmpty {
+            comps.queryItems = [URLQueryItem(name: "inner", value: cleanInner)]
+        }
+        return comps.url ?? stdArchive
+    }
+
+    public nonisolated static func isVirtualURL(_ url: URL) -> Bool {
+        url.scheme == "archive"
+    }
+
+    public nonisolated static func parseVirtualURL(_ url: URL) -> (archiveURL: URL, innerPath: String)? {
+        guard url.scheme == "archive" else { return nil }
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let archiveURL = URL(fileURLWithPath: comps.path).standardizedFileURL
+        let innerPath = comps.queryItems?
+            .first(where: { $0.name == "inner" })?
+            .value?
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
+        return (archiveURL, innerPath)
+    }
+
+    /// Lists direct children inside `archiveURL` at `innerPath` as virtual `FileEntry` items.
+    public func listVirtualDirectory(archiveURL: URL, innerPath: String = "") throws -> [FileEntry] {
+        guard let allEntries = listAllRawEntries(of: archiveURL) else {
+            throw "Cannot inspect archive '\(archiveURL.lastPathComponent)'."
+        }
+        let cleanInner = innerPath
+            .replacingOccurrences(of: "\\", with: "/")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let prefix = cleanInner.isEmpty ? "" : "\(cleanInner)/"
+
+        var dirNames = Set<String>()
+        var fileEntries: [String: String] = [:] // name -> full innerPath
+
+        for raw in allEntries {
+            guard Self.isSafeArchiveEntryPath(raw) else {
+                throw "Blocked unsafe archive entry (Zip-Slip protection): '\(raw)'"
+            }
+            let normalized = raw.replacingOccurrences(of: "\\", with: "/")
+            let isExplicitDir = normalized.hasSuffix("/")
+            let trimmed = normalized.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !trimmed.isEmpty else { continue }
+
+            // Skip AppleDouble / __MACOSX resource-fork clutter
+            if trimmed == "__MACOSX" || trimmed.hasPrefix("__MACOSX/") { continue }
+
+            guard prefix.isEmpty || trimmed.hasPrefix(prefix) else { continue }
+            let remainder = String(trimmed.dropFirst(prefix.count))
+            guard !remainder.isEmpty else { continue }
+
+            if let slashIdx = remainder.firstIndex(of: "/") {
+                let childDir = String(remainder[..<slashIdx])
+                if !childDir.isEmpty {
+                    dirNames.insert(childDir)
+                }
+            } else if isExplicitDir {
+                dirNames.insert(remainder)
+            } else {
+                fileEntries[remainder] = trimmed
+            }
+        }
+
+        // If a name appeared as both explicit dir and file, directory wins
+        for d in dirNames {
+            fileEntries.removeValue(forKey: d)
+        }
+
+        var results: [FileEntry] = []
+        results.reserveCapacity(dirNames.count + fileEntries.count)
+
+        for d in dirNames.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
+            let childInner = prefix.isEmpty ? d : "\(prefix)\(d)"
+            results.append(FileEntry(
+                name: d,
+                path: Self.virtualURL(archiveURL: archiveURL, innerPath: childInner),
+                isDir: true,
+                size: 0,
+                modified: nil,
+                created: nil,
+                extensionLower: "",
+                kind: classifyFile(isDir: true, extLower: ""),
+                isHidden: d.hasPrefix("."),
+                nativeTag: nil,
+                isCloudOnly: false
+            ))
+        }
+
+        for (name, fullInner) in fileEntries.sorted(by: { $0.key.localizedStandardCompare($1.key) == .orderedAscending }) {
+            let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
+            results.append(FileEntry(
+                name: name,
+                path: Self.virtualURL(archiveURL: archiveURL, innerPath: fullInner),
+                isDir: false,
+                size: 0,
+                modified: nil,
+                created: nil,
+                extensionLower: ext,
+                kind: classifyFile(isDir: false, extLower: ext),
+                isHidden: name.hasPrefix("."),
+                nativeTag: nil,
+                isCloudOnly: false
+            ))
+        }
+
+        return results
+    }
+
+    // MARK: - Quarantine Propagation (`com.apple.quarantine`)
+
+    public nonisolated static func readQuarantineXattr(at url: URL) -> Data? {
+        let attrName = "com.apple.quarantine"
+        let size = getxattr(url.path, attrName, nil, 0, 0, XATTR_NOFOLLOW)
+        guard size > 0 && size <= 8_192 else { return nil }
+        var data = Data(count: size)
+        let readBytes = data.withUnsafeMutableBytes { rawBuf -> Int in
+            guard let base = rawBuf.baseAddress else { return -1 }
+            return getxattr(url.path, attrName, base, size, 0, XATTR_NOFOLLOW)
+        }
+        guard readBytes > 0 else { return nil }
+        if readBytes < size { data.removeSubrange(readBytes..<size) }
+        return data
+    }
+
+    /// Propagates `com.apple.quarantine` from `archiveURL` onto `extractedRoot` and all extracted descendants.
+    /// If `setxattr` fails on a regular file, strips execute bits (`0o111`) as defense-in-depth.
+    public nonisolated static func propagateQuarantine(from archiveURL: URL, to extractedRoot: URL) {
+        guard let qData = readQuarantineXattr(at: archiveURL) else { return }
+        applyQuarantineData(qData, to: extractedRoot)
+        let fm = FileManager.default
+        if let enumerator = fm.enumerator(
+            at: extractedRoot,
+            includingPropertiesForKeys: [.isSymbolicLinkKey],
+            options: []
+        ) {
+            for case let childURL as URL in enumerator {
+                applyQuarantineData(qData, to: childURL)
+            }
+        }
+    }
+
+    public nonisolated static func applyQuarantineData(_ qData: Data, to targetURL: URL) {
+        let attrName = "com.apple.quarantine"
+        let rc = qData.withUnsafeBytes { rawBuf -> Int32 in
+            guard let base = rawBuf.baseAddress else { return -1 }
+            return setxattr(targetURL.path, attrName, base, qData.count, 0, XATTR_NOFOLLOW)
+        }
+        if rc != 0 {
+            // Defense-in-depth: strip execute bits on regular files if quarantine xattr cannot be written
+            var st = stat()
+            if lstat(targetURL.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG {
+                let stripped = st.st_mode & ~mode_t(0o111)
+                if stripped != st.st_mode {
+                    chmod(targetURL.path, stripped)
+                }
+            }
+        }
     }
 
     public nonisolated static func formatLabel(for url: URL) -> String {
@@ -84,6 +253,7 @@ public actor ArchiveEngine {
         if lower.hasSuffix(".zip") || lower.hasSuffix(".tar") || lower.hasSuffix(".tar.gz") || lower.hasSuffix(".tgz") {
             let rustRes = await RustCoreBridge.extractArchiveClean(archiveURL: archiveURL, destDir: destFolder)
             if rustRes.ok {
+                Self.propagateQuarantine(from: archiveURL, to: destFolder)
                 return destFolder.standardizedFileURL
             }
             if let err = rustRes.error,
@@ -115,6 +285,7 @@ public actor ArchiveEngine {
         guard code == 0 else {
             throw "Extract failed: \(stderr.isEmpty ? "exit \(code)" : stderr)"
         }
+        Self.propagateQuarantine(from: archiveURL, to: destFolder)
         return destFolder.standardizedFileURL
     }
 
@@ -158,6 +329,7 @@ public actor ArchiveEngine {
             }
         }
         try fm.moveItem(at: extracted, to: finalDest)
+        Self.propagateQuarantine(from: archiveURL, to: finalDest)
         return finalDest.standardizedFileURL
     }
 

@@ -15,6 +15,9 @@ public actor FileSystemWorker {
     }
 
     private nonisolated static func performListDirectory(at url: URL) throws -> [FileEntry] {
+        if let fastEntries = DarwinFastEnumerator.listDirectory(at: url) {
+            return fastEntries
+        }
         let fm = FileManager.default
         let keys: [URLResourceKey] = [
             .isDirectoryKey,

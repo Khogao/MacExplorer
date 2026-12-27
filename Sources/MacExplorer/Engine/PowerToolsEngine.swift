@@ -257,7 +257,10 @@ public enum PowerToolsEngine {
     // MARK: - 5. Storage Breakdown (Native Rust jwalk + rayon Parallel Scanner)
 
     public static func scanStorage(at rootDir: URL) async -> [StorageEntryItem] {
-        await RustCoreBridge.scanStorage(at: rootDir)
+        if let fastItems = DarwinFastEnumerator.scanStorage(at: rootDir) {
+            return fastItems
+        }
+        return await RustCoreBridge.scanStorage(at: rootDir)
     }
 
     // MARK: - 6. Batch Rename Preview & Execution

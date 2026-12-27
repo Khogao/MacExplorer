@@ -355,6 +355,12 @@ public struct TabState: Identifiable {
         if let activeTag {
             return "Tag: \(activeTag.label)"
         }
+        if let (archiveURL, innerPath) = ArchiveEngine.parseVirtualURL(currentDir) {
+            if innerPath.isEmpty {
+                return archiveURL.lastPathComponent
+            }
+            return (innerPath as NSString).lastPathComponent
+        }
         if currentDir.path == "/" {
             return "Macintosh HD"
         }
@@ -368,13 +374,15 @@ public struct TabState: Identifiable {
     public var canGoBack: Bool { historyIndex > 0 }
     public var canGoForward: Bool { historyIndex + 1 < history.count }
     public var canGoUp: Bool {
-        currentDir.path != "/" && currentDir.standardizedFileURL != PowerToolsEngine.iCloudDriveURL()
+        if ArchiveEngine.isVirtualURL(currentDir) { return true }
+        return currentDir.path != "/" && currentDir.standardizedFileURL != PowerToolsEngine.iCloudDriveURL()
     }
 
     @discardableResult
     public mutating func navigateTo(_ target: URL) -> UInt64 {
-        let std = target.standardizedFileURL
-        if currentDir.standardizedFileURL != std {
+        let std = ArchiveEngine.isVirtualURL(target) ? target : target.standardizedFileURL
+        let cur = ArchiveEngine.isVirtualURL(currentDir) ? currentDir : currentDir.standardizedFileURL
+        if cur != std {
             if historyIndex + 1 < history.count {
                 history.removeSubrange((historyIndex + 1)..<history.count)
             }
@@ -404,6 +412,18 @@ public struct TabState: Identifiable {
 
     public mutating func goUp() -> (URL, UInt64)? {
         guard canGoUp else { return nil }
+        if let (archiveURL, innerPath) = ArchiveEngine.parseVirtualURL(currentDir) {
+            let parentURL: URL
+            if innerPath.isEmpty {
+                parentURL = archiveURL.deletingLastPathComponent()
+            } else {
+                let comps = innerPath.split(separator: "/").map(String.init)
+                let parentInner = comps.dropLast().joined(separator: "/")
+                parentURL = ArchiveEngine.virtualURL(archiveURL: archiveURL, innerPath: parentInner)
+            }
+            let gen = navigateTo(parentURL)
+            return (parentURL, gen)
+        }
         let parent = currentDir.deletingLastPathComponent()
         let gen = navigateTo(parent)
         return (parent, gen)
@@ -587,6 +607,17 @@ public func breadcrumbSegments(
     for url: URL,
     home: URL = FileManager.default.homeDirectoryForCurrentUser
 ) -> [(String, URL)] {
+    if let (archiveURL, innerPath) = ArchiveEngine.parseVirtualURL(url) {
+        var segments = breadcrumbSegments(for: archiveURL.deletingLastPathComponent(), home: home)
+        segments.append((archiveURL.lastPathComponent, ArchiveEngine.virtualURL(archiveURL: archiveURL, innerPath: "")))
+        var running: [String] = []
+        for comp in innerPath.split(separator: "/") where !comp.isEmpty {
+            let name = String(comp)
+            running.append(name)
+            segments.append((name, ArchiveEngine.virtualURL(archiveURL: archiveURL, innerPath: running.joined(separator: "/"))))
+        }
+        return segments
+    }
     let std = url.standardizedFileURL
     let cloudRoot = PowerToolsEngine.iCloudDriveURL(home: home)
     if std.path == cloudRoot.path || std.path.hasPrefix(cloudRoot.path + "/") {

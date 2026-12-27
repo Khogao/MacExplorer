@@ -970,3 +970,81 @@ private final class MergeResponder: @unchecked Sendable {
     try Data("1234567X".utf8).write(to: fileB)
     #expect(!TransferQueueEngine.verifyTreeByteEqual(src: fileA, dst: fileB))
 }
+
+@Test func darwinFastEnumeratorHardLinkAndVirtualArchiveQuarantine() async throws {
+    let fm = FileManager.default
+    let tmpBase = fm.temporaryDirectory.appendingPathComponent("MacExplorerFastArchive-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: tmpBase, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: tmpBase) }
+
+    // 1. DarwinFastEnumerator directory listing & hard-link deduplication
+    let subDir = tmpBase.appendingPathComponent("hardlink_dir", isDirectory: true)
+    try fm.createDirectory(at: subDir, withIntermediateDirectories: true)
+    let origFile = subDir.appendingPathComponent("orig.bin")
+    let payload = Data(repeating: 0x41, count: 16_384)
+    try payload.write(to: origFile)
+    let linkFile = subDir.appendingPathComponent("link.bin")
+    try fm.linkItem(at: origFile, to: linkFile)
+
+    if let listed = DarwinFastEnumerator.listDirectory(at: subDir) {
+        let names = Set(listed.map(\.name))
+        #expect(names.contains("orig.bin"))
+        #expect(names.contains("link.bin"))
+    }
+    if let storage = DarwinFastEnumerator.scanStorage(at: tmpBase) {
+        let dirItem = storage.first(where: { $0.name == "hardlink_dir" })
+        #expect(dirItem != nil)
+        // Hard-linked file should be counted once (not 2 * 16384 = 32768)
+        if let dirItem {
+            #expect(dirItem.bytes < 28_000)
+            #expect(dirItem.itemCount == 2)
+        }
+    }
+
+    // 2. Virtual archive URL roundtrip, TabState goUp & breadcrumbs
+    let zipURL = tmpBase.appendingPathComponent("sample.zip")
+    let srcTree = tmpBase.appendingPathComponent("zip_src", isDirectory: true)
+    let nestedDir = srcTree.appendingPathComponent("docs", isDirectory: true)
+    try fm.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+    try Data("hello archive".utf8).write(to: nestedDir.appendingPathComponent("readme.txt"))
+    try Data("root note".utf8).write(to: srcTree.appendingPathComponent("top.md"))
+
+    let zipProc = Process()
+    zipProc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+    zipProc.arguments = ["-c", "-k", "--keepParent", srcTree.path, zipURL.path]
+    try zipProc.run()
+    zipProc.waitUntilExit()
+    #expect(zipProc.terminationStatus == 0)
+
+    let archiveEngine = ArchiveEngine()
+    let rootEntries = try await archiveEngine.listVirtualDirectory(archiveURL: zipURL, innerPath: "")
+    #expect(rootEntries.contains(where: { $0.name == "zip_src" && $0.isDir }))
+
+    let nestedEntries = try await archiveEngine.listVirtualDirectory(archiveURL: zipURL, innerPath: "zip_src/docs")
+    #expect(nestedEntries.contains(where: { $0.name == "readme.txt" && !$0.isDir }))
+
+    var tab = TabState(id: 1, initialDir: tmpBase)
+    let virtualDocs = ArchiveEngine.virtualURL(archiveURL: zipURL, innerPath: "zip_src/docs")
+    tab.navigateTo(virtualDocs)
+    #expect(tab.canGoUp)
+    #expect(tab.title == "docs")
+
+    let segs = breadcrumbSegments(for: virtualDocs)
+    #expect(segs.contains(where: { $0.0 == "sample.zip" }))
+    #expect(segs.last?.0 == "docs")
+
+    let up1 = tab.goUp()
+    #expect(up1?.0 == ArchiveEngine.virtualURL(archiveURL: zipURL, innerPath: "zip_src"))
+    tab.navigateTo(ArchiveEngine.virtualURL(archiveURL: zipURL, innerPath: ""))
+    let upRoot = tab.goUp()
+    #expect(upRoot?.0 == tmpBase.standardizedFileURL)
+
+    // 3. com.apple.quarantine propagation on extraction
+    let qVal = Data("0081;65a00000;Safari;12345678-1234-1234-1234-1234567890AB".utf8)
+    ArchiveEngine.applyQuarantineData(qVal, to: zipURL)
+    let extractedFolder = try await archiveEngine.extractAll(archiveURL: zipURL, into: tmpBase)
+    let extractedReadme = extractedFolder.appendingPathComponent("zip_src/docs/readme.txt")
+    #expect(fm.fileExists(atPath: extractedReadme.path))
+    let propagated = ArchiveEngine.readQuarantineXattr(at: extractedReadme)
+    #expect(propagated == qVal)
+}

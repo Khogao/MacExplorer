@@ -136,8 +136,15 @@ extension ExplorerViewModel {
     }
 
     public func requestPreview(for url: URL) {
-        let std = url.standardizedFileURL
+        let isVirtual = ArchiveEngine.isVirtualURL(url)
+        let std = isVirtual ? url : url.standardizedFileURL
         if previewTargetURL == std, case .loading = previewPayload { return }
+        if isVirtual,
+           let entry = currentTab?.filteredEntries.first(where: { $0.path == std }),
+           entry.isDir {
+            clearPreview()
+            return
+        }
         previewTargetURL = std
         previewShowSource = false
         previewAutoFit = true
@@ -151,8 +158,25 @@ extension ExplorerViewModel {
         aiSummaryTask?.cancel()
         previewTask?.cancel()
         let engine = previewEngine
+        let archive = archiveEngine
         previewTask = Task.detached(priority: .userInitiated) {
-            let payload = await engine.loadPreview(for: std)
+            let targetForPreview: URL
+            if let (archiveURL, innerPath) = ArchiveEngine.parseVirtualURL(std), !innerPath.isEmpty {
+                let tmpDir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("MacExplorerArchivePreview", isDirectory: true)
+                try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+                guard let extracted = try? await archive.extractSingleEntry(innerPath, from: archiveURL, into: tmpDir) else {
+                    await MainActor.run { [weak self] in
+                        guard let self, self.previewGen == gen else { return }
+                        self.previewPayload = .none
+                    }
+                    return
+                }
+                targetForPreview = extracted
+            } else {
+                targetForPreview = std
+            }
+            let payload = await engine.loadPreview(for: targetForPreview)
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self, self.previewGen == gen else { return }
