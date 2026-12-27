@@ -57,7 +57,7 @@ public actor ArchiveEngine {
 
     /// Lists direct children inside `archiveURL` at `innerPath` as virtual `FileEntry` items.
     public func listVirtualDirectory(archiveURL: URL, innerPath: String = "") throws -> [FileEntry] {
-        guard let allEntries = listAllRawEntries(of: archiveURL) else {
+        guard let allEntries = listAllRawEntriesWithSizes(of: archiveURL) else {
             throw "Cannot inspect archive '\(archiveURL.lastPathComponent)'."
         }
         let cleanInner = innerPath
@@ -66,9 +66,9 @@ public actor ArchiveEngine {
         let prefix = cleanInner.isEmpty ? "" : "\(cleanInner)/"
 
         var dirNames = Set<String>()
-        var fileEntries: [String: String] = [:] // name -> full innerPath
+        var fileEntries: [String: (innerPath: String, size: UInt64)] = [:]
 
-        for raw in allEntries {
+        for (raw, entrySize) in allEntries {
             guard Self.isSafeArchiveEntryPath(raw) else {
                 throw "Blocked unsafe archive entry (Zip-Slip protection): '\(raw)'"
             }
@@ -92,7 +92,7 @@ public actor ArchiveEngine {
             } else if isExplicitDir {
                 dirNames.insert(remainder)
             } else {
-                fileEntries[remainder] = trimmed
+                fileEntries[remainder] = (trimmed, entrySize)
             }
         }
 
@@ -121,13 +121,13 @@ public actor ArchiveEngine {
             ))
         }
 
-        for (name, fullInner) in fileEntries.sorted(by: { $0.key.localizedStandardCompare($1.key) == .orderedAscending }) {
+        for (name, meta) in fileEntries.sorted(by: { $0.key.localizedStandardCompare($1.key) == .orderedAscending }) {
             let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
             results.append(FileEntry(
                 name: name,
-                path: Self.virtualURL(archiveURL: archiveURL, innerPath: fullInner),
+                path: Self.virtualURL(archiveURL: archiveURL, innerPath: meta.innerPath),
                 isDir: false,
-                size: 0,
+                size: meta.size,
                 modified: nil,
                 created: nil,
                 extensionLower: ext,
@@ -139,6 +139,33 @@ public actor ArchiveEngine {
         }
 
         return results
+    }
+
+    private func listAllRawEntriesWithSizes(of url: URL) -> [(String, UInt64)]? {
+        guard let rawNames = listAllRawEntries(of: url) else { return nil }
+        let ext = url.pathExtension.lowercased()
+        var sizeMap: [String: UInt64] = [:]
+        if ext == "zip", let out = runCapture(executable: "/usr/bin/zipinfo", arguments: ["-l", url.path]) {
+            // zipinfo -l line format: permissions ... uncompSize ... date time name
+            for line in out.split(separator: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard trimmed.hasPrefix("-") || trimmed.hasPrefix("d") else { continue }
+                let parts = trimmed.split(maxSplits: 9, omittingEmptySubsequences: true, whereSeparator: { $0 == " " || $0 == "\t" })
+                if parts.count == 10, let sz = UInt64(parts[3]) {
+                    sizeMap[String(parts[9])] = sz
+                }
+            }
+        } else if let out = runCapture(executable: "/usr/bin/bsdtar", arguments: ["-tvf", url.path]) {
+            for line in out.split(separator: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard trimmed.hasPrefix("-") || trimmed.hasPrefix("d") else { continue }
+                let parts = trimmed.split(maxSplits: 8, omittingEmptySubsequences: true, whereSeparator: { $0 == " " || $0 == "\t" })
+                if parts.count == 9, let sz = UInt64(parts[4]) {
+                    sizeMap[String(parts[8])] = sz
+                }
+            }
+        }
+        return rawNames.map { name in (name, sizeMap[name] ?? 0) }
     }
 
     // MARK: - Quarantine Propagation (`com.apple.quarantine`)

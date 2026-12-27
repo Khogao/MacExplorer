@@ -157,6 +157,36 @@ extension ExplorerViewModel {
         activateEntry(entry)
     }
 
+    public func openURLOrVirtualEntry(_ url: URL) {
+        if let (archiveURL, innerPath) = ArchiveEngine.parseVirtualURL(url), !innerPath.isEmpty {
+            let name = (innerPath as NSString).lastPathComponent
+            openVirtualArchiveEntry(archiveURL: archiveURL, innerPath: innerPath, displayName: name)
+        } else {
+            MacSystemActions.openDefault(url)
+        }
+    }
+
+    private func openVirtualArchiveEntry(archiveURL: URL, innerPath: String, displayName: String) {
+        let archive = archiveEngine
+        showToast("Opening \(displayName) from \(archiveURL.lastPathComponent)…")
+        Task.detached(priority: .userInitiated) {
+            do {
+                let tmpDir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("MacExplorerArchiveOpen", isDirectory: true)
+                try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+                let extracted = try await archive.extractSingleEntry(innerPath, from: archiveURL, into: tmpDir)
+                await MainActor.run {
+                    MacSystemActions.openDefault(extracted)
+                }
+            } catch {
+                let msg = error.localizedDescription
+                await MainActor.run { [weak self] in
+                    self?.showToast("Cannot open \(displayName): \(msg)", isError: true)
+                }
+            }
+        }
+    }
+
     public func activateEntry(_ entry: FileEntry) {
         folderTreeFocused = false
         resignTextInputFocus()
@@ -164,25 +194,7 @@ extension ExplorerViewModel {
             if entry.isDir {
                 navigate(to: entry.path)
             } else {
-                let archive = archiveEngine
-                let name = entry.name
-                showToast("Opening \(name) from \(archiveURL.lastPathComponent)…")
-                Task.detached(priority: .userInitiated) {
-                    do {
-                        let tmpDir = FileManager.default.temporaryDirectory
-                            .appendingPathComponent("MacExplorerArchiveOpen", isDirectory: true)
-                        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
-                        let extracted = try await archive.extractSingleEntry(innerPath, from: archiveURL, into: tmpDir)
-                        await MainActor.run {
-                            MacSystemActions.openDefault(extracted)
-                        }
-                    } catch {
-                        let msg = error.localizedDescription
-                        await MainActor.run { [weak self] in
-                            self?.showToast("Cannot open \(name): \(msg)", isError: true)
-                        }
-                    }
-                }
+                openVirtualArchiveEntry(archiveURL: archiveURL, innerPath: innerPath, displayName: entry.name)
             }
             return
         }

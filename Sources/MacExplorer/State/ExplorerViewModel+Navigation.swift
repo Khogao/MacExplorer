@@ -161,7 +161,11 @@ extension ExplorerViewModel {
 
     public func startEditingAddress() {
         guard let tab = currentTab else { return }
-        addressDraft = tab.currentDir.path
+        if let (archiveURL, _) = ArchiveEngine.parseVirtualURL(tab.currentDir) {
+            addressDraft = archiveURL.path
+        } else {
+            addressDraft = tab.currentDir.path
+        }
         editingAddress = true
     }
 
@@ -428,14 +432,23 @@ extension ExplorerViewModel {
     }
 
     public func extractArchiveHere(_ archiveURL: URL) {
-        guard let destDir = currentTab?.currentDir else { return }
+        let destDir: URL
+        if let cur = currentTab?.currentDir, !ArchiveEngine.isVirtualURL(cur) {
+            destDir = cur
+        } else {
+            destDir = archiveURL.deletingLastPathComponent()
+        }
         let engine = archiveEngine
         Task.detached(priority: .userInitiated) {
             do {
                 let folder = try await engine.extractAll(archiveURL: archiveURL, into: destDir)
                 await MainActor.run { [weak self] in
                     self?.showToast("Extracted to '\(folder.lastPathComponent)/'")
-                    self?.reload()
+                    if let cur = self?.currentTab?.currentDir, ArchiveEngine.isVirtualURL(cur) {
+                        self?.navigate(to: destDir, selectAfterLoad: folder)
+                    } else {
+                        self?.reload()
+                    }
                 }
             } catch {
                 await MainActor.run { [weak self] in

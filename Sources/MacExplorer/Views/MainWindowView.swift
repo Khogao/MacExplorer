@@ -391,7 +391,7 @@ public struct MainWindowView: View {
                             Image(systemName: vm.themeMode.sfSymbol)
                                 .font(.system(size: 11.5, weight: .medium))
                             Text(vm.themeMode.shortLabel)
-                                .font(.system(size: 11, weight: .medium))
+                                .font(AppFonts.ui(11, weight: .medium))
                         }
                         .foregroundStyle(p.textSecondary)
                         .padding(.horizontal, 8)
@@ -494,27 +494,40 @@ public struct MainWindowView: View {
                             .foregroundStyle(p.textPrimary)
                         Spacer()
                     } else if let dir = vm.currentTab?.currentDir {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 3) {
-                                let segs = breadcrumbSegments(for: dir)
-                                ForEach(Array(segs.enumerated()), id: \.offset) { idx, seg in
-                                    Button {
-                                        vm.navigate(to: seg.1)
-                                    } label: {
-                                        Text(seg.0)
-                                            .font(AppFonts.ui(12, weight: idx == segs.count - 1 ? .semibold : .regular))
-                                            .foregroundStyle(idx == segs.count - 1 ? p.textPrimary : p.textSecondary)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 2)
-                                            .background(RoundedRectangle(cornerRadius: 4).fill(Color.clear))
-                                    }
-                                    .buttonStyle(.plain)
+                        ScrollViewReader { proxy in
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 3) {
+                                    let segs = breadcrumbSegments(for: dir)
+                                    ForEach(Array(segs.enumerated()), id: \.offset) { idx, seg in
+                                        Button {
+                                            vm.navigate(to: seg.1)
+                                        } label: {
+                                            Text(seg.0)
+                                                .font(AppFonts.ui(12, weight: idx == segs.count - 1 ? .semibold : .regular))
+                                                .foregroundStyle(idx == segs.count - 1 ? p.textPrimary : p.textSecondary)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 2)
+                                                .background(RoundedRectangle(cornerRadius: 4).fill(Color.clear))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .id(idx)
 
-                                    if idx < segs.count - 1 {
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(size: 9, weight: .semibold))
-                                            .foregroundStyle(p.textMuted)
+                                        if idx < segs.count - 1 {
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 9, weight: .semibold))
+                                                .foregroundStyle(p.textMuted)
+                                        }
                                     }
+                                }
+                            }
+                            .onAppear {
+                                let lastIdx = max(0, breadcrumbSegments(for: dir).count - 1)
+                                proxy.scrollTo(lastIdx, anchor: .trailing)
+                            }
+                            .onChange(of: dir) { _, newDir in
+                                let lastIdx = max(0, breadcrumbSegments(for: newDir).count - 1)
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    proxy.scrollTo(lastIdx, anchor: .trailing)
                                 }
                             }
                         }

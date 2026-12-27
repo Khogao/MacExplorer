@@ -85,14 +85,59 @@ public struct FileTableView: View {
             )
         }
 
+        let contentView: AnyView
         switch tab.viewMode {
         case .details:
-            return AnyView(detailsList(tab: tab, palette: p))
+            contentView = AnyView(detailsList(tab: tab, palette: p))
         case .grid:
-            return AnyView(gridView(tab: tab, palette: p))
+            contentView = AnyView(gridView(tab: tab, palette: p))
         case .columns:
-            return AnyView(ColumnsView(vm: vm))
+            contentView = AnyView(ColumnsView(vm: vm))
         }
+
+        if let (archiveURL, _) = ArchiveEngine.parseVirtualURL(tab.currentDir) {
+            return AnyView(
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "archivebox.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(p.archive)
+                        Text("Browsing Archive (Read-Only) — \(archiveURL.lastPathComponent)")
+                            .font(AppFonts.ui(11.5, weight: .medium))
+                            .foregroundStyle(p.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Button {
+                            vm.extractArchiveHere(archiveURL)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "tray.and.arrow.down")
+                                    .font(.system(size: 10.5))
+                                Text("Extract Here")
+                                    .font(AppFonts.ui(11, weight: .semibold))
+                            }
+                            .foregroundStyle(p.accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Extract entire archive into sibling folder")
+                        .accessibilityLabel("Extract entire archive here")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(p.bgToolbar)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(p.border).frame(height: 1)
+                    }
+
+                    contentView
+                }
+            )
+        }
+        return contentView
     }
 
     private func detailsList(tab: TabState, palette p: Palette) -> some View {

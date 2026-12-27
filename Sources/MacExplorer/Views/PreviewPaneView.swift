@@ -184,7 +184,7 @@ public struct PreviewPaneView: View {
                     .accessibilityLabel("Open native macOS Quick Look")
 
                     Button {
-                        MacSystemActions.openDefault(url)
+                        vm.openURLOrVirtualEntry(url)
                     } label: {
                         Image(systemName: "arrow.up.forward.square")
                             .font(.system(size: 12.5))
