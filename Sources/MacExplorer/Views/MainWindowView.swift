@@ -688,19 +688,25 @@ public struct MainWindowView: View {
 
         return HStack(spacing: 12) {
             if tab?.isPhotosLibrary == true {
-                Text("\(vm.photoTotalCount.formatted()) items · \(vm.photoFilter.label)")
+                Text("\(vm.photoTotalCount.formatted()) \(vm.photoTotalCount == 1 ? "item" : "items") · \(vm.photoFilter.label)")
                     .font(AppFonts.mono(11))
                     .foregroundStyle(p.textSecondary)
             } else {
-                Text("\(totalItems) items")
+                Text("\(totalItems.formatted()) \(totalItems == 1 ? "item" : "items")")
                     .font(AppFonts.mono(11))
                     .foregroundStyle(p.textSecondary)
 
                 if selectedCount > 0 {
-                    Text("·  \(selectedCount) selected (\(formatSize(selectedSize)))")
+                    Text("·  \(selectedCount.formatted()) selected (\(formatSize(selectedSize)))")
                         .font(AppFonts.mono(11))
                         .foregroundStyle(p.textPrimary)
                 }
+            }
+
+            if let tab, ArchiveEngine.isVirtualURL(tab.currentDir) {
+                Text("·  Archive (Read-Only)")
+                    .font(AppFonts.mono(10.5))
+                    .foregroundStyle(p.archive)
             }
 
             if let tab, tab.showHidden {

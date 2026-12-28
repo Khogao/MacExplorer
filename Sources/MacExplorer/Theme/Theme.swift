@@ -112,7 +112,10 @@ public struct Palette: Sendable {
             bgHover: Color(nsColor: .unemphasizedSelectedContentBackgroundColor).opacity(0.55),
             bgSelected: Color.accentColor.opacity(0.18),
             border: Color(nsColor: .separatorColor),
-            borderControl: Color(nsColor: .separatorColor),
+            borderControl: Color(nsColor: NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                return NSColor.tertiaryLabelColor.withAlphaComponent(isDark ? 0.50 : 0.62)
+            }),
             imageOutline: Color(nsColor: .separatorColor).opacity(0.7),
             textPrimary: Color(nsColor: .labelColor),
             textSecondary: Color(nsColor: .secondaryLabelColor),

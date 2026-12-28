@@ -40,6 +40,7 @@ public struct SettingsModalView: View {
                     .tint(p.accent)
                     .controlSize(.small)
                     .help("Close Settings (Esc)")
+                    .accessibilityLabel("Close Settings")
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)

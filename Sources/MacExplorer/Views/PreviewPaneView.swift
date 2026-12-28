@@ -120,79 +120,10 @@ public struct PreviewPaneView: View {
                 Spacer(minLength: 4)
 
                 if let url = vm.previewTargetURL {
-                    if vm.previewPayload.supportsSourceToggle {
-                        Button {
-                            vm.previewShowSource.toggle()
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: vm.previewShowSource ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
-                                    .font(.system(size: 10.5))
-                                Text(vm.previewShowSource ? "View" : "Code")
-                                    .font(AppFonts.ui(11, weight: .medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(p.textPrimary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
-                            .fixedSize()
-                        }
-                        .buttonStyle(.plain)
-                        .help(vm.previewShowSource ? "Switch to Live Rendered View" : "Switch to Raw Source Code")
-                        .accessibilityLabel(vm.previewShowSource ? "Switch to Rendered View" : "Switch to Source Code")
+                    ViewThatFits(in: .horizontal) {
+                        previewHeaderActions(url: url, compact: false, palette: p)
+                        previewHeaderActions(url: url, compact: true, palette: p)
                     }
-
-                    Button {
-                        vm.summarizeCurrentPreview()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 10.5))
-                            Text(vm.aiPreviewLoading ? "…" : "AI")
-                                .font(AppFonts.ui(11, weight: .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(p.accent)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgCard))
-                        .fixedSize()
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(vm.aiPreviewLoading)
-                    .help("Summarize this file with \(vm.aiConfig.provider.shortLabel)")
-                    .accessibilityLabel("Summarize file with AI")
-
-                    Button {
-                        vm.openNativeQuickLook()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "eye")
-                                .font(.system(size: 10.5))
-                            Text("QL")
-                                .font(AppFonts.ui(11, weight: .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(p.textSecondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgCard))
-                        .fixedSize()
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open native Apple Quick Look panel")
-                    .accessibilityLabel("Open native macOS Quick Look")
-
-                    Button {
-                        vm.openURLOrVirtualEntry(url)
-                    } label: {
-                        Image(systemName: "arrow.up.forward.square")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(p.textSecondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open with Default App")
-                    .accessibilityLabel("Open with Default App")
                 }
                 }
 
@@ -365,6 +296,91 @@ public struct PreviewPaneView: View {
                     .padding(.horizontal, 16)
             }
         }
+        }
+    }
+
+    @ViewBuilder
+    private func previewHeaderActions(url: URL, compact: Bool, palette p: Palette) -> some View {
+        HStack(spacing: compact ? 4 : 6) {
+            if vm.previewPayload.supportsSourceToggle {
+                Button {
+                    vm.previewShowSource.toggle()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: vm.previewShowSource ? "doc.richtext" : "chevron.left.forwardslash.chevron.right")
+                            .font(.system(size: 10.5))
+                        if !compact {
+                            Text(vm.previewShowSource ? "View" : "Code")
+                                .font(AppFonts.ui(11, weight: .medium))
+                                .lineLimit(1)
+                        }
+                    }
+                    .foregroundStyle(p.textPrimary)
+                    .padding(.horizontal, compact ? 6 : 7)
+                    .padding(.vertical, 3)
+                    .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgSelected))
+                    .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .help(vm.previewShowSource ? "Switch to Live Rendered View" : "Switch to Raw Source Code")
+                .accessibilityLabel(vm.previewShowSource ? "Switch to Rendered View" : "Switch to Source Code")
+            }
+
+            Button {
+                vm.summarizeCurrentPreview()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 10.5))
+                    if !compact {
+                        Text(vm.aiPreviewLoading ? "…" : "AI")
+                            .font(AppFonts.ui(11, weight: .medium))
+                            .lineLimit(1)
+                    }
+                }
+                .foregroundStyle(p.accent)
+                .padding(.horizontal, compact ? 6 : 7)
+                .padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgCard))
+                .fixedSize()
+            }
+            .buttonStyle(.plain)
+            .disabled(vm.aiPreviewLoading)
+            .help("Summarize this file with \(vm.aiConfig.provider.shortLabel)")
+            .accessibilityLabel("Summarize file with AI")
+
+            Button {
+                vm.openNativeQuickLook()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "eye")
+                        .font(.system(size: 10.5))
+                    if !compact {
+                        Text("QL")
+                            .font(AppFonts.ui(11, weight: .medium))
+                            .lineLimit(1)
+                    }
+                }
+                .foregroundStyle(p.textSecondary)
+                .padding(.horizontal, compact ? 6 : 7)
+                .padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: AppRadius.chip, style: .continuous).fill(p.bgCard))
+                .fixedSize()
+            }
+            .buttonStyle(.plain)
+            .help("Open native Apple Quick Look panel")
+            .accessibilityLabel("Open native macOS Quick Look")
+
+            Button {
+                vm.openURLOrVirtualEntry(url)
+            } label: {
+                Image(systemName: "arrow.up.forward.square")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(p.textSecondary)
+            }
+            .buttonStyle(.plain)
+            .help("Open with Default App")
+            .accessibilityLabel("Open with Default App")
         }
     }
 
