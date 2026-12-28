@@ -280,6 +280,9 @@ extension ExplorerViewModel {
     }
 
     func loadDirectory(forTabID tabID: UInt64, genID: UInt64, url: URL, selectAfterLoad: URL? = nil) {
+        if tabID == currentTab?.id {
+            DiskThumbnailCache.shared.cancelAllLoads()
+        }
         let isVirtualArchive = ArchiveEngine.isVirtualURL(url)
         if tabID == currentTab?.id, !isVirtualArchive {
             syncFolderTreeToCurrentDir(targetDir: url)

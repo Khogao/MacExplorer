@@ -316,7 +316,8 @@ pub unsafe extern "C" fn explorer_core_thumb_pack_get(
             return std::ptr::null_mut();
         };
         let key = thumb_pack::ThumbPackStore::hash_key(&path, mtime_secs, size);
-        let payload = thumb_pack::with_pack_store(Path::new(&dir), |store| store.get(key));
+        let sig = thumb_pack::ThumbPackStore::compute_file_sig(Path::new(&path), mtime_secs, size);
+        let payload = thumb_pack::with_pack_store(Path::new(&dir), |store| store.get_by_sig(key, sig));
         match payload {
             Some(bytes) => to_c_string(bytes_to_hex(&bytes)),
             None => std::ptr::null_mut(),
@@ -348,7 +349,8 @@ pub unsafe extern "C" fn explorer_core_thumb_pack_put(
         };
         let slice = std::slice::from_raw_parts(data_ptr, data_len as usize);
         let key = thumb_pack::ThumbPackStore::hash_key(&path, mtime_secs, size);
-        let ok = thumb_pack::with_pack_store(Path::new(&dir), |store| store.put(key, slice));
+        let sig = thumb_pack::ThumbPackStore::compute_file_sig(Path::new(&path), mtime_secs, size);
+        let ok = thumb_pack::with_pack_store(Path::new(&dir), |store| store.put_with_sig(key, sig, slice));
         u8::from(ok)
     }))
     .unwrap_or(0)

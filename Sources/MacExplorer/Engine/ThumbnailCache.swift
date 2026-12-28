@@ -33,6 +33,18 @@ public final class DiskThumbnailCache: @unchecked Sendable {
         task?.cancel()
     }
 
+    /// Cancels all pending/in-flight thumbnail decodes when navigating to a new directory.
+    public func cancelAllLoads() {
+        let tasks: [Task<NSImage?, Never>] = stateLock.withLock {
+            let values = Array(inFlightTasks.values)
+            inFlightTasks.removeAll()
+            return values
+        }
+        for t in tasks {
+            t.cancel()
+        }
+    }
+
     public static func supportsThumbnail(extLower: String) -> Bool {
         imageExtensions.contains(extLower) || videoExtensions.contains(extLower)
     }

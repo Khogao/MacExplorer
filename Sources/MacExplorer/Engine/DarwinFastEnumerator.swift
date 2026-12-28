@@ -223,6 +223,7 @@ public enum DarwinFastEnumerator {
         items.reserveCapacity(topEntries.count)
 
         for entry in topEntries {
+            if Task.isCancelled { return nil }
             if entry.isDir {
                 let (bytes, count) = recursiveDirUsage(at: entry.path, seenInodes: &seenInodes)
                 items.append(StorageEntryItem(
@@ -284,6 +285,7 @@ public enum DarwinFastEnumerator {
         defer { buf.deallocate() }
 
         while let currentDir = stack.popLast() {
+            if Task.isCancelled { break }
             let fd = open(currentDir.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
             guard fd >= 0 else { continue }
             defer { close(fd) }
