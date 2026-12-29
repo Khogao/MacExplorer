@@ -25,6 +25,13 @@ public enum NASModalMode: Equatable, Sendable {
     case edit(NetworkLocation)
 }
 
+public enum ActivePane: String, CaseIterable, Sendable {
+    case sidebar
+    case primary
+    case secondary
+    case preview
+}
+
 public enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
     case general = "General"
     case appearance = "Appearance & View"
@@ -160,6 +167,11 @@ public final class ExplorerViewModel: ObservableObject {
 
     // Dual-Pane Split View (⌘M)
     @Published public var showSplitPane: Bool = false
+    @Published public var activePane: ActivePane = .primary
+    @Published public var splitPaneRatio: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: "ui.splitPaneRatio")
+        return (saved >= 0.22 && saved <= 0.78) ? CGFloat(saved) : 0.50
+    }()
     @Published public var showDualPaneDiff: Bool = false
     @Published public var dualPaneDiffOnlyChanges: Bool = false
     /// Last Folder Diff result and the listings it came from; every row reads the diff, so it is computed once per listing change.

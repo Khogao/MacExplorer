@@ -236,14 +236,28 @@ extension ExplorerViewModel {
     }
 
     public func toggleSplitPane() {
-        showSplitPane.toggle()
         if showSplitPane {
-            let startDir = currentTab?.currentDir ?? FileManager.default.homeDirectoryForCurrentUser
-            loadSecondaryDirectory(startDir)
-        } else {
+            let keepSecondary = (activePane == .secondary)
+            let secDir = secondaryDir
+            let secSel = secondarySelectedPath
+
+            showSplitPane = false
+            if activePane == .secondary {
+                activePane = .primary
+            }
             showDualPaneDiff = false
             dualPaneDiffOnlyChanges = false
             dualPaneDiffCache = nil
+
+            // Keep whichever pane was active when closing Dual-Pane
+            if keepSecondary, currentTab?.currentDir.standardizedFileURL != secDir.standardizedFileURL {
+                navigate(to: secDir, selectAfterLoad: secSel)
+            }
+        } else {
+            showSplitPane = true
+            activePane = .primary
+            let startDir = currentTab?.currentDir ?? FileManager.default.homeDirectoryForCurrentUser
+            loadSecondaryDirectory(startDir)
         }
     }
 

@@ -5,6 +5,7 @@ public struct MainWindowView: View {
     @FocusState private var addressFieldFocused: Bool
     @FocusState private var newFolderFieldFocused: Bool
     @StateObject private var sidebarResize = PreviewResizeBox()
+    @StateObject private var dualPaneResize = PreviewResizeBox()
     @StateObject private var previewResize = PreviewResizeBox()
 
     public init(vm: ExplorerViewModel) {
@@ -18,19 +19,33 @@ public struct MainWindowView: View {
                 tabBar(palette: p)
                 toolbar(palette: p)
 
-                // Main 3-pane content with independent Sidebar & Preview splitters (0px drift on sibling panes)
+                // Main multi-pane content with independent Sidebar, Dual-Pane & Preview splitters (0px drift on sibling panes)
                 GeometryReader { geo in
                     let maxSidebarW = min(340, max(200, geo.size.width * 0.30))
                     let clampedSidebarW = vm.showSidebar ? min(max(vm.sidebarWidth, 180), maxSidebarW) : 0
-                    let reservedLeft = vm.showSidebar ? (clampedSidebarW + 8) : 0
-                    let reservedCenter: CGFloat = vm.showSplitPane ? 480 : 300
+                    let reservedLeft = vm.showSidebar ? (clampedSidebarW + 10) : 0
+                    let reservedCenter: CGFloat = vm.showSplitPane ? 460 : 280
                     let maxPreviewW = max(260, min(geo.size.width * 0.72, geo.size.width - reservedLeft - reservedCenter))
-                    let clampedPreviewW = min(max(vm.previewPaneWidth, 260), maxPreviewW)
+                    let clampedPreviewW = vm.showPreviewPane ? min(max(vm.previewPaneWidth, 260), maxPreviewW) : 0
+                    let reservedRight = vm.showPreviewPane ? (clampedPreviewW + 10) : 0
+                    let centerAvailW = max(260, geo.size.width - reservedLeft - reservedRight)
+
                     HStack(spacing: 0) {
                         if vm.showSidebar {
                             SidebarView(vm: vm)
                                 .frame(width: clampedSidebarW)
                                 .frame(maxHeight: .infinity)
+                                .overlay(
+                                    Rectangle()
+                                        .stroke(
+                                            vm.showsAccentBorder(for: .sidebar) ? p.accent : Color.clear,
+                                            lineWidth: 1.5
+                                        )
+                                        .allowsHitTesting(false)
+                                )
+                                .simultaneousGesture(
+                                    TapGesture().onEnded { vm.setActivePane(.sidebar) }
+                                )
 
                             paneResizeHandle(
                                 box: sidebarResize,
@@ -39,7 +54,10 @@ public struct MainWindowView: View {
                                 label: "Resize Sidebar",
                                 help: "Drag to resize Sidebar (Double-click to reset)",
                                 onChange: { start, delta in
-                                    vm.setSidebarWidth(start + delta, maxWidth: maxSidebarW)
+                                    vm.setSidebarWidth(start + delta, maxWidth: maxSidebarW, persist: false)
+                                },
+                                onEnd: {
+                                    vm.persistSidebarWidth()
                                 },
                                 onReset: {
                                     vm.resetSidebarWidth()
@@ -47,7 +65,74 @@ public struct MainWindowView: View {
                             )
                         }
 
-                        HStack(spacing: 0) {
+                        if vm.showSplitPane {
+                            let usableDualW = max(440, centerAvailW - 10)
+                            let minPaneW: CGFloat = 220
+                            let maxLeftW = max(minPaneW, usableDualW - minPaneW)
+                            let leftW = min(max(usableDualW * vm.splitPaneRatio, minPaneW), maxLeftW)
+                            let rightW = max(minPaneW, usableDualW - leftW)
+
+                            HStack(spacing: 0) {
+                                VStack(spacing: 0) {
+                                    if vm.currentTab?.isPhotosLibrary == true {
+                                        PhotoLibraryView(vm: vm)
+                                    } else {
+                                        if let roDrive = vm.activeReadOnlyNTFSDrive {
+                                            ntfsReadOnlyBanner(drive: roDrive, palette: p)
+                                        }
+                                        FileTableView(vm: vm)
+                                    }
+                                }
+                                .frame(width: leftW)
+                                .frame(maxHeight: .infinity)
+                                .overlay(
+                                    Rectangle()
+                                        .stroke(
+                                            vm.showsAccentBorder(for: .primary) ? p.accent : Color.clear,
+                                            lineWidth: 1.5
+                                        )
+                                        .allowsHitTesting(false)
+                                )
+                                .simultaneousGesture(
+                                    TapGesture().onEnded { vm.setActivePane(.primary) }
+                                )
+
+                                paneResizeHandle(
+                                    box: dualPaneResize,
+                                    palette: p,
+                                    currentWidth: leftW,
+                                    label: "Resize Dual-Pane Split",
+                                    help: "Drag to rebalance Left and Right panes (Double-click to reset 50/50)",
+                                    onChange: { start, delta in
+                                        let nextLeft = min(max(start + delta, minPaneW), maxLeftW)
+                                        vm.setSplitPaneRatio(nextLeft / usableDualW, persist: false)
+                                    },
+                                    onEnd: {
+                                        vm.persistSplitPaneRatio()
+                                    },
+                                    onReset: {
+                                        vm.resetSplitPaneRatio()
+                                    }
+                                )
+
+                                DualPaneSecondaryView(vm: vm)
+                                    .frame(width: rightW)
+                                    .frame(maxHeight: .infinity)
+                                    .overlay(
+                                        Rectangle()
+                                            .stroke(
+                                                vm.showsAccentBorder(for: .secondary) ? p.accent : Color.clear,
+                                                lineWidth: 1.5
+                                            )
+                                            .allowsHitTesting(false)
+                                    )
+                                    .simultaneousGesture(
+                                        TapGesture().onEnded { vm.setActivePane(.secondary) }
+                                    )
+                            }
+                            .frame(width: centerAvailW)
+                            .frame(maxHeight: .infinity)
+                        } else {
                             VStack(spacing: 0) {
                                 if vm.currentTab?.isPhotosLibrary == true {
                                     PhotoLibraryView(vm: vm)
@@ -58,17 +143,11 @@ public struct MainWindowView: View {
                                     FileTableView(vm: vm)
                                 }
                             }
-                            .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
-
-                            if vm.showSplitPane {
-                                Rectangle()
-                                    .fill(p.border)
-                                    .frame(width: 1)
-                                DualPaneSecondaryView(vm: vm)
-                                    .frame(minWidth: 220, maxWidth: .infinity, maxHeight: .infinity)
-                            }
+                            .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+                            .simultaneousGesture(
+                                TapGesture().onEnded { vm.setActivePane(.primary) }
+                            )
                         }
-                        .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
 
                         if vm.showPreviewPane {
                             paneResizeHandle(
@@ -78,22 +157,36 @@ public struct MainWindowView: View {
                                 label: "Resize Preview Panel",
                                 help: "Drag to resize Preview Panel (Double-click to reset)",
                                 onChange: { start, delta in
-                                    vm.setPreviewPaneWidth(start - delta, maxWidth: maxPreviewW)
+                                    vm.setPreviewPaneWidth(start - delta, maxWidth: maxPreviewW, persist: false)
+                                },
+                                onEnd: {
+                                    vm.persistPreviewPaneWidth()
                                 },
                                 onReset: {
                                     vm.resetPreviewPaneWidth()
                                 }
                             )
 
-                            if vm.quickLookOpen {
-                                p.bgCanvas
-                                    .frame(width: clampedPreviewW)
-                                    .frame(maxHeight: .infinity)
-                            } else {
-                                PreviewPaneView(vm: vm, isModal: false)
-                                    .frame(width: clampedPreviewW)
-                                    .frame(maxHeight: .infinity)
+                            Group {
+                                if vm.quickLookOpen {
+                                    p.bgCanvas
+                                } else {
+                                    PreviewPaneView(vm: vm, isModal: false)
+                                }
                             }
+                            .frame(width: clampedPreviewW)
+                            .frame(maxHeight: .infinity)
+                            .overlay(
+                                Rectangle()
+                                    .stroke(
+                                        vm.showsAccentBorder(for: .preview) ? p.accent : Color.clear,
+                                        lineWidth: 1.5
+                                    )
+                                    .allowsHitTesting(false)
+                            )
+                            .simultaneousGesture(
+                                TapGesture().onEnded { vm.setActivePane(.preview) }
+                            )
                         }
                     }
                 }
@@ -1109,6 +1202,7 @@ public struct MainWindowView: View {
         label: String,
         help: String,
         onChange: @escaping (CGFloat, CGFloat) -> Void,
+        onEnd: @escaping () -> Void,
         onReset: @escaping () -> Void
     ) -> some View {
         ZStack {
@@ -1124,7 +1218,7 @@ public struct MainWindowView: View {
                 )
                 .frame(width: 3, height: 28)
         }
-        .frame(width: 8)
+        .frame(width: 10)
         .frame(maxHeight: .infinity)
         .background(p.bgCanvas.opacity(0.001))
         .contentShape(Rectangle())
@@ -1134,12 +1228,13 @@ public struct MainWindowView: View {
         .onDisappear {
             box.resetCursor()
         }
-        .gesture(
-            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { value in
                     if box.dragStartWidth == nil {
                         box.dragStartWidth = currentWidth
                         box.isDragging = true
+                        NSCursor.resizeLeftRight.set()
                     }
                     let start = box.dragStartWidth ?? currentWidth
                     onChange(start, value.translation.width)
@@ -1147,8 +1242,9 @@ public struct MainWindowView: View {
                 .onEnded { _ in
                     box.dragStartWidth = nil
                     box.isDragging = false
+                    onEnd()
                     if !box.isHovering {
-                        box.resetCursor()
+                        NSCursor.arrow.set()
                     }
                 }
         )
@@ -1178,17 +1274,13 @@ private final class PreviewResizeBox: ObservableObject {
     @Published var isHovering: Bool = false
     @Published var isDragging: Bool = false
     var dragStartWidth: CGFloat?
-    private var cursorPushed: Bool = false
 
     func setHovering(_ hovering: Bool) {
         isHovering = hovering
-        if hovering {
-            if !cursorPushed {
-                NSCursor.resizeLeftRight.push()
-                cursorPushed = true
-            }
-        } else if !isDragging {
-            resetCursor()
+        if hovering || isDragging {
+            NSCursor.resizeLeftRight.set()
+        } else {
+            NSCursor.arrow.set()
         }
     }
 
@@ -1196,9 +1288,6 @@ private final class PreviewResizeBox: ObservableObject {
         isHovering = false
         isDragging = false
         dragStartWidth = nil
-        if cursorPushed {
-            NSCursor.pop()
-            cursorPushed = false
-        }
+        NSCursor.arrow.set()
     }
 }

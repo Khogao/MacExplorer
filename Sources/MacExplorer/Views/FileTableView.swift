@@ -146,18 +146,19 @@ public struct FileTableView: View {
             let nonNameSum: CGFloat = columns.reduce(0) { acc, col in
                 acc + (col == .name ? 0 : vm.detailsColumns.width(for: col))
             }
-            // Exact horizontal chrome: 12pt left + 12pt right padding (24pt) + 8pt resize handle per column
-            let chromeOverhead: CGFloat = CGFloat(columns.count) * 8 + 24
+            // Exact horizontal chrome: 12pt left + 12pt right padding (24pt) + 10pt resize handle per column
+            let chromeOverhead: CGFloat = CGFloat(columns.count) * 10 + 24
             let baseNameW = vm.detailsColumns.width(for: .name)
             // Always let Name absorb leftover panel width so the rightmost column snaps flush to the Preview Pane
             let nameW = max(baseNameW, geo.size.width - nonNameSum - chromeOverhead)
+            let isNameAutoFilled = nameW > baseNameW + 0.5
 
             let resolvedWidth: (DetailsColumnID) -> CGFloat = { col in
                 col == .name ? nameW : vm.detailsColumns.width(for: col)
             }
             let totalRowWidth = max(
                 geo.size.width,
-                columns.reduce(0) { $0 + resolvedWidth($1) + 8 } + 24
+                columns.reduce(0) { $0 + resolvedWidth($1) + 10 } + 24
             )
 
             ScrollView(.horizontal, showsIndicators: true) {
@@ -183,12 +184,23 @@ public struct FileTableView: View {
                                         detailsColumnContextMenu(col: col, index: idx, total: columns.count)
                                     }
 
+                                let nextColW: CGFloat? = (idx + 1 < columns.count) ? resolvedWidth(columns[idx + 1]) : nil
                                 ColumnResizeHandle(
                                     column: col,
                                     currentWidth: colW,
+                                    adjacentWidth: nextColW,
                                     palette: p,
-                                    onResize: { newW in
-                                        vm.setDetailsColumnWidth(col, width: newW)
+                                    onResize: { startW, adjStartW, delta in
+                                        vm.resizeDetailsColumnLive(
+                                            at: idx,
+                                            startWidth: startW,
+                                            adjacentStartWidth: adjStartW,
+                                            delta: delta,
+                                            isNameAutoFilled: col == .name && isNameAutoFilled
+                                        )
+                                    },
+                                    onResizeEnded: {
+                                        vm.persistDetailsColumns()
                                     },
                                     onReset: {
                                         vm.resetDetailsColumnWidth(col)
@@ -461,33 +473,33 @@ private final class ColumnResizeBox: ObservableObject {
     @Published var isHovering = false
     @Published var isDragging = false
     var dragStartWidth: CGFloat?
-    private var cursorPushed = false
+    var dragStartAdjacentWidth: CGFloat?
 
     func setHovering(_ hovering: Bool) {
         isHovering = hovering
-        if hovering {
-            if !cursorPushed {
-                NSCursor.resizeLeftRight.push()
-                cursorPushed = true
-            }
-        } else if !isDragging {
-            resetCursor()
+        if hovering || isDragging {
+            NSCursor.resizeLeftRight.set()
+        } else {
+            NSCursor.arrow.set()
         }
     }
 
     func resetCursor() {
-        if cursorPushed {
-            NSCursor.pop()
-            cursorPushed = false
-        }
+        isHovering = false
+        isDragging = false
+        dragStartWidth = nil
+        dragStartAdjacentWidth = nil
+        NSCursor.arrow.set()
     }
 }
 
 private struct ColumnResizeHandle: View {
     let column: DetailsColumnID
     let currentWidth: CGFloat
+    let adjacentWidth: CGFloat?
     let palette: Palette
-    let onResize: (CGFloat) -> Void
+    let onResize: (CGFloat, CGFloat?, CGFloat) -> Void
+    let onResizeEnded: () -> Void
     let onReset: () -> Void
 
     @StateObject private var box = ColumnResizeBox()
@@ -495,28 +507,32 @@ private struct ColumnResizeHandle: View {
     var body: some View {
         ZStack {
             Rectangle()
-                .fill(box.isDragging ? palette.accent : (box.isHovering ? palette.textMuted.opacity(0.65) : palette.border.opacity(0.65)))
-                .frame(width: box.isDragging ? 2 : 1, height: 14)
+                .fill(box.isDragging ? palette.accent : (box.isHovering ? palette.textMuted.opacity(0.75) : palette.border.opacity(0.65)))
+                .frame(width: box.isDragging ? 2 : (box.isHovering ? 1.5 : 1), height: 15)
         }
-        .frame(width: 8, height: 20)
+        .frame(width: 10, height: 22)
         .contentShape(Rectangle())
         .onHover { box.setHovering($0) }
         .onDisappear { box.resetCursor() }
         .highPriorityGesture(
-            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { value in
                     if box.dragStartWidth == nil {
                         box.dragStartWidth = currentWidth
+                        box.dragStartAdjacentWidth = adjacentWidth
                         box.isDragging = true
+                        NSCursor.resizeLeftRight.set()
                     }
                     let start = box.dragStartWidth ?? currentWidth
-                    onResize(start + value.translation.width)
+                    onResize(start, box.dragStartAdjacentWidth, value.translation.width)
                 }
                 .onEnded { _ in
                     box.dragStartWidth = nil
+                    box.dragStartAdjacentWidth = nil
                     box.isDragging = false
+                    onResizeEnded()
                     if !box.isHovering {
-                        box.resetCursor()
+                        NSCursor.arrow.set()
                     }
                 }
         )
@@ -554,7 +570,7 @@ private struct FileRowView: View {
                     .padding(.leading, col.isTrailingAligned ? 0 : 6)
                     .padding(.trailing, col.isTrailingAligned ? 6 : 0)
                     .frame(width: colW, alignment: col.isTrailingAligned ? .trailing : .leading)
-                    .padding(.trailing, 8)
+                    .padding(.trailing, 10)
             }
         }
         .opacity(dimmedByFolderDiff ? 0.5 : 1.0)

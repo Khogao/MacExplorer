@@ -22,10 +22,44 @@ extension ExplorerViewModel {
         persistDetailsColumns()
     }
 
-    public func setDetailsColumnWidth(_ col: DetailsColumnID, width: CGFloat) {
+    public func setDetailsColumnWidth(_ col: DetailsColumnID, width: CGFloat, persist: Bool = true) {
+        guard width.isFinite else { return }
         let clamped = min(max(Double(width), col.minWidth), col.maxWidth)
         detailsColumns.widths[col.rawValue] = clamped
-        persistDetailsColumns()
+        if persist {
+            persistDetailsColumns()
+        }
+    }
+
+    /// Smoothly resizes a column during live drag without writing UserDefaults on every frame.
+    /// When dragging `Name` while it is auto-filled to the viewport width, adjusts the adjacent column
+    /// so dragging left shrinks `Name` visibly instead of locking an oversized minimum width.
+    public func resizeDetailsColumnLive(
+        at index: Int,
+        startWidth: CGFloat,
+        adjacentStartWidth: CGFloat?,
+        delta: CGFloat,
+        isNameAutoFilled: Bool
+    ) {
+        guard index >= 0, index < detailsColumns.order.count, delta.isFinite else { return }
+        let col = detailsColumns.order[index]
+        if col == .name, isNameAutoFilled, let adjStart = adjacentStartWidth, index + 1 < detailsColumns.order.count {
+            let nextCol = detailsColumns.order[index + 1]
+            let proposedAdj = Double(adjStart - delta)
+            let clampedAdj = min(max(proposedAdj, nextCol.minWidth), nextCol.maxWidth)
+            detailsColumns.widths[nextCol.rawValue] = clampedAdj
+            // If user dragged further right than the adjacent column can shrink, expand Name beyond viewport
+            if delta > 0, proposedAdj < nextCol.minWidth {
+                let overflow = nextCol.minWidth - proposedAdj
+                let clampedName = min(max(Double(startWidth) + overflow, col.minWidth), col.maxWidth)
+                detailsColumns.widths[col.rawValue] = clampedName
+            } else if delta < 0 {
+                // Keep Name flexible so shrinking the window later never traps an oversized min width
+                detailsColumns.widths.removeValue(forKey: col.rawValue)
+            }
+            return
+        }
+        setDetailsColumnWidth(col, width: startWidth + delta, persist: false)
     }
 
     public func resetDetailsColumnWidth(_ col: DetailsColumnID) {

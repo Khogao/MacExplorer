@@ -66,4 +66,5 @@ import Foundation
     #expect(Palette.forMode(.dark).iconStyle == .nativeFinder)
     #expect(Palette.forMode(.dark, iconStyle: .windowsExplorer).iconStyle == .windowsExplorer)
     #expect(SettingsCategory.allCases.count == 5)
+    #expect(ActivePane.allCases.count == 4)
 }

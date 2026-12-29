@@ -749,6 +749,7 @@ public struct DualPaneSecondaryView: View {
                             )
                             .contentShape(Rectangle())
                             .onTapGesture(count: 2) {
+                                vm.setActivePane(.secondary)
                                 if entry.isDir {
                                     vm.navigateSecondary(to: entry.path)
                                 } else {
@@ -756,10 +757,9 @@ public struct DualPaneSecondaryView: View {
                                 }
                             }
                             .onTapGesture(count: 1) {
+                                vm.setActivePane(.secondary)
                                 vm.secondarySelectedPath = entry.path
-                                if !entry.isDir {
-                                    vm.requestPreview(for: entry.path)
-                                }
+                                vm.requestPreview(for: entry.path)
                             }
                             .draggable(entry.path)
                             .dropDestination(for: URL.self) { urls, _ in
