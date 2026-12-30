@@ -1048,3 +1048,40 @@ private final class MergeResponder: @unchecked Sendable {
     let propagated = ArchiveEngine.readQuarantineXattr(at: extractedReadme)
     #expect(propagated == qVal)
 }
+
+@MainActor
+@Test func marqueeSelectionReplacesAndUnionsWithBaseline() async throws {
+    let fm = FileManager.default
+    let tmp = fm.temporaryDirectory.appendingPathComponent("MacExplorerMarquee-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: tmp) }
+
+    let a = tmp.appendingPathComponent("a.txt")
+    let b = tmp.appendingPathComponent("b.txt")
+    let c = tmp.appendingPathComponent("c.txt")
+    try Data("1".utf8).write(to: a)
+    try Data("2".utf8).write(to: b)
+    try Data("3".utf8).write(to: c)
+
+    let vm = ExplorerViewModel(initialDir: tmp)
+    vm.tabs[0].entries = [
+        FileEntry(name: "a.txt", path: a, isDir: false, size: 1, modified: nil, created: nil, extensionLower: "txt", kind: .document, isHidden: false, nativeTag: nil, isCloudOnly: false),
+        FileEntry(name: "b.txt", path: b, isDir: false, size: 1, modified: nil, created: nil, extensionLower: "txt", kind: .document, isHidden: false, nativeTag: nil, isCloudOnly: false),
+        FileEntry(name: "c.txt", path: c, isDir: false, size: 1, modified: nil, created: nil, extensionLower: "txt", kind: .document, isHidden: false, nativeTag: nil, isCloudOnly: false),
+    ]
+    vm.tabs[0].rebuildView()
+
+    // Normal marquee replaces selection
+    vm.applyMarqueeSelection([a, b], baseline: [], additive: false)
+    #expect(vm.currentTab?.selectedPaths == Set([a, b]))
+    #expect(vm.currentTab?.focusedIndex == 0)
+
+    // Additive (Cmd/Shift) marquee preserves baseline and adds new hits
+    vm.applyMarqueeSelection([c], baseline: Set([a, b]), additive: true)
+    #expect(vm.currentTab?.selectedPaths == Set([a, b, c]))
+
+    // Clicking empty canvas clears selection
+    vm.clearSelection()
+    #expect(vm.currentTab?.selectedPaths.isEmpty == true)
+    #expect(vm.currentTab?.focusedIndex == nil)
+}

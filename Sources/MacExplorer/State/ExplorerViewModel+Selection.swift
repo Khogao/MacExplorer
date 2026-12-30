@@ -74,6 +74,28 @@ extension ExplorerViewModel {
         tabs[activeTabIndex].selectedPaths = Set(tabs[activeTabIndex].filteredEntries.map(\.path))
     }
 
+    public func clearSelection() {
+        guard activeTabIndex < tabs.count else { return }
+        guard !tabs[activeTabIndex].selectedPaths.isEmpty || tabs[activeTabIndex].focusedIndex != nil else { return }
+        tabs[activeTabIndex].selectedPaths.removeAll()
+        tabs[activeTabIndex].focusedIndex = nil
+        tabs[activeTabIndex].anchorIndex = nil
+        clearPreview()
+    }
+
+    public func applyMarqueeSelection(_ intersected: Set<URL>, baseline: Set<URL>, additive: Bool) {
+        guard activeTabIndex < tabs.count else { return }
+        let next = additive ? baseline.union(intersected) : intersected
+        tabs[activeTabIndex].selectedPaths = next
+        if let firstIdx = tabs[activeTabIndex].filteredEntries.firstIndex(where: { next.contains($0.path) }) {
+            tabs[activeTabIndex].focusedIndex = firstIdx
+            tabs[activeTabIndex].anchorIndex = firstIdx
+        } else if !additive {
+            tabs[activeTabIndex].focusedIndex = nil
+            tabs[activeTabIndex].anchorIndex = nil
+        }
+    }
+
     public func moveSelection(delta: Int, extend: Bool = false) {
         guard activeTabIndex < tabs.count else { return }
         let count = tabs[activeTabIndex].filteredEntries.count

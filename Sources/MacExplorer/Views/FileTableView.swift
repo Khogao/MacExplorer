@@ -1,8 +1,50 @@
 import SwiftUI
 import AppKit
 
+private struct MarqueeItemFrameKey: PreferenceKey {
+    static let defaultValue: [URL: CGRect] = [:]
+    static func reduce(value: inout [URL: CGRect], nextValue: () -> [URL: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+@MainActor
+private final class MarqueeSelectionBox: ObservableObject {
+    @Published var rect: CGRect? = nil
+    var startPoint: CGPoint? = nil
+    var baselineSelection: Set<URL> = []
+    var itemFrames: [URL: CGRect] = [:]
+
+    func update(start: CGPoint, current: CGPoint, currentSelected: Set<URL>, additive: Bool) -> Set<URL> {
+        if startPoint == nil {
+            startPoint = start
+            baselineSelection = additive ? currentSelected : []
+        }
+        let origin = startPoint ?? start
+        let box = CGRect(
+            x: min(origin.x, current.x),
+            y: min(origin.y, current.y),
+            width: abs(current.x - origin.x),
+            height: abs(current.y - origin.y)
+        )
+        rect = box
+        var hits = Set<URL>()
+        for (url, frame) in itemFrames where frame.intersects(box) {
+            hits.insert(url)
+        }
+        return hits
+    }
+
+    func finish() {
+        rect = nil
+        startPoint = nil
+        baselineSelection = []
+    }
+}
+
 public struct FileTableView: View {
     @ObservedObject var vm: ExplorerViewModel
+    @StateObject private var marquee = MarqueeSelectionBox()
 
     public var body: some View {
         let p = vm.palette
@@ -218,40 +260,82 @@ public struct FileTableView: View {
                     }
 
                     // Virtualized rows
-                    ScrollViewReader { proxy in
-                        ScrollView(.vertical) {
-                            LazyVStack(spacing: 1) {
-                                let _ = vm.tagVersion
-                                ForEach(Array(tab.filteredEntries.enumerated()), id: \.element.id) { index, entry in
-                                    FileRowView(
-                                        vm: vm,
-                                        entry: entry,
-                                        index: index,
-                                        columns: columns,
-                                        nameWidth: nameW,
-                                        isSelected: tab.selectedPaths.contains(entry.path),
-                                        isFocused: tab.focusedIndex == index,
-                                        tag: vm.tag(for: entry.path),
-                                        palette: p
-                                    )
-                                    .id(entry.id)
+                    GeometryReader { vGeo in
+                        ScrollViewReader { proxy in
+                            ScrollView(.vertical) {
+                                ZStack(alignment: .topLeading) {
+                                    Color.clear
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            vm.clearSelection()
+                                        }
+
+                                    LazyVStack(spacing: 1) {
+                                        let _ = vm.tagVersion
+                                        ForEach(Array(tab.filteredEntries.enumerated()), id: \.element.id) { index, entry in
+                                            FileRowView(
+                                                vm: vm,
+                                                entry: entry,
+                                                index: index,
+                                                columns: columns,
+                                                nameWidth: nameW,
+                                                isSelected: tab.selectedPaths.contains(entry.path),
+                                                isFocused: tab.focusedIndex == index,
+                                                tag: vm.tag(for: entry.path),
+                                                palette: p
+                                            )
+                                            .id(entry.id)
+                                        }
+                                    }
+                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, 6)
+
+                                    if let rect = marquee.rect {
+                                        Rectangle()
+                                            .fill(p.accent.opacity(0.14))
+                                            .overlay(Rectangle().stroke(p.accent.opacity(0.8), lineWidth: 1))
+                                            .frame(width: rect.width, height: rect.height)
+                                            .offset(x: rect.minX, y: rect.minY)
+                                            .allowsHitTesting(false)
+                                    }
                                 }
+                                .frame(width: totalRowWidth, alignment: .topLeading)
+                                .frame(minHeight: vGeo.size.height, alignment: .topLeading)
+                                .coordinateSpace(name: "marqueeSpace")
+                                .onPreferenceChange(MarqueeItemFrameKey.self) { frames in
+                                    marquee.itemFrames = frames
+                                }
+                                .gesture(
+                                    DragGesture(minimumDistance: 4, coordinateSpace: .named("marqueeSpace"))
+                                        .onChanged { val in
+                                            let mods = NSEvent.modifierFlags
+                                            let additive = mods.contains(.command) || mods.contains(.shift)
+                                            let hits = marquee.update(
+                                                start: val.startLocation,
+                                                current: val.location,
+                                                currentSelected: tab.selectedPaths,
+                                                additive: additive
+                                            )
+                                            vm.applyMarqueeSelection(hits, baseline: marquee.baselineSelection, additive: additive)
+                                        }
+                                        .onEnded { _ in
+                                            marquee.finish()
+                                            vm.syncPreviewWithFocus()
+                                        }
+                                )
                             }
-                            .padding(.vertical, 4)
-                            .padding(.horizontal, 6)
-                            .frame(width: totalRowWidth, alignment: .leading)
-                        }
-                        .background(p.bgCanvas)
-                        .contextMenu {
-                            EmptyCanvasContextMenu(vm: vm)
-                        }
-                        .dropDestination(for: URL.self) { urls, _ in
-                            vm.dropMove(urls: urls, into: tab.currentDir)
-                            return true
-                        }
-                        .onChange(of: tab.focusedIndex) { _, newFocus in
-                            if let idx = newFocus, idx >= 0, idx < tab.filteredEntries.count {
-                                proxy.scrollTo(tab.filteredEntries[idx].id, anchor: nil)
+                            .background(p.bgCanvas)
+                            .contextMenu {
+                                EmptyCanvasContextMenu(vm: vm)
+                            }
+                            .dropDestination(for: URL.self) { urls, _ in
+                                vm.dropMove(urls: urls, into: tab.currentDir)
+                                return true
+                            }
+                            .onChange(of: tab.focusedIndex) { _, newFocus in
+                                if let idx = newFocus, idx >= 0, idx < tab.filteredEntries.count {
+                                    proxy.scrollTo(tab.filteredEntries[idx].id, anchor: nil)
+                                }
                             }
                         }
                     }
@@ -401,22 +485,62 @@ public struct FileTableView: View {
                 let cols = Array(repeating: GridItem(.flexible(minimum: cardMinWidth), spacing: 12), count: colCount)
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
-                        LazyVGrid(columns: cols, spacing: 12) {
-                            let _ = vm.tagVersion
-                            ForEach(Array(tab.filteredEntries.enumerated()), id: \.element.id) { index, entry in
-                                GridItemCardView(
-                                    vm: vm,
-                                    entry: entry,
-                                    index: index,
-                                    cardWidth: cardMinWidth,
-                                    isSelected: tab.selectedPaths.contains(entry.path),
-                                    tag: vm.tag(for: entry.path),
-                                    palette: p
-                                )
-                                .id(entry.id)
+                        ZStack(alignment: .topLeading) {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    vm.clearSelection()
+                                }
+
+                            LazyVGrid(columns: cols, spacing: 12) {
+                                let _ = vm.tagVersion
+                                ForEach(Array(tab.filteredEntries.enumerated()), id: \.element.id) { index, entry in
+                                    GridItemCardView(
+                                        vm: vm,
+                                        entry: entry,
+                                        index: index,
+                                        cardWidth: cardMinWidth,
+                                        isSelected: tab.selectedPaths.contains(entry.path),
+                                        tag: vm.tag(for: entry.path),
+                                        palette: p
+                                    )
+                                    .id(entry.id)
+                                }
+                            }
+                            .padding(12)
+
+                            if let rect = marquee.rect {
+                                Rectangle()
+                                    .fill(p.accent.opacity(0.14))
+                                    .overlay(Rectangle().stroke(p.accent.opacity(0.8), lineWidth: 1))
+                                    .frame(width: rect.width, height: rect.height)
+                                    .offset(x: rect.minX, y: rect.minY)
+                                    .allowsHitTesting(false)
                             }
                         }
-                        .padding(12)
+                        .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .topLeading)
+                        .coordinateSpace(name: "marqueeSpace")
+                        .onPreferenceChange(MarqueeItemFrameKey.self) { frames in
+                            marquee.itemFrames = frames
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 4, coordinateSpace: .named("marqueeSpace"))
+                                .onChanged { val in
+                                    let mods = NSEvent.modifierFlags
+                                    let additive = mods.contains(.command) || mods.contains(.shift)
+                                    let hits = marquee.update(
+                                        start: val.startLocation,
+                                        current: val.location,
+                                        currentSelected: tab.selectedPaths,
+                                        additive: additive
+                                    )
+                                    vm.applyMarqueeSelection(hits, baseline: marquee.baselineSelection, additive: additive)
+                                }
+                                .onEnded { _ in
+                                    marquee.finish()
+                                    vm.syncPreviewWithFocus()
+                                }
+                        )
                     }
                     .background(p.bgCanvas)
                     .contextMenu {
@@ -601,6 +725,14 @@ private struct FileRowView: View {
         .contextMenu {
             FileContextMenu(vm: vm, entry: entry)
         }
+        .background(
+            GeometryReader { g in
+                Color.clear.preference(
+                    key: MarqueeItemFrameKey.self,
+                    value: [entry.path: g.frame(in: .named("marqueeSpace"))]
+                )
+            }
+        )
         .draggable(entry.path)
         .dropDestination(for: URL.self) { urls, _ in
             guard entry.isDir else { return false }
@@ -1160,6 +1292,14 @@ private struct GridItemCardView: View {
         .contextMenu {
             FileContextMenu(vm: vm, entry: entry)
         }
+        .background(
+            GeometryReader { g in
+                Color.clear.preference(
+                    key: MarqueeItemFrameKey.self,
+                    value: [entry.path: g.frame(in: .named("marqueeSpace"))]
+                )
+            }
+        )
         .draggable(entry.path)
         .dropDestination(for: URL.self) { urls, _ in
             guard entry.isDir else { return false }
