@@ -16,8 +16,18 @@ public struct MainWindowView: View {
         let p = vm.palette
         ZStack {
             VStack(spacing: 0) {
-                tabBar(palette: p)
-                toolbar(palette: p)
+                if vm.showTabBar {
+                    tabBar(palette: p)
+                        .contextMenu {
+                            BarsVisibilityMenuItems(vm: vm)
+                        }
+                }
+                if vm.showPathBar {
+                    toolbar(palette: p)
+                        .contextMenu {
+                            BarsVisibilityMenuItems(vm: vm)
+                        }
+                }
 
                 // Main multi-pane content with independent Sidebar, Dual-Pane & Preview splitters (0px drift on sibling panes)
                 GeometryReader { geo in
@@ -192,7 +202,12 @@ public struct MainWindowView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                statusBar(palette: p)
+                if vm.showStatusBar {
+                    statusBar(palette: p)
+                        .contextMenu {
+                            BarsVisibilityMenuItems(vm: vm)
+                        }
+                }
             }
             .background(p.bgCanvas)
 
@@ -1289,5 +1304,47 @@ private final class PreviewResizeBox: ObservableObject {
         isDragging = false
         dragStartWidth = nil
         NSCursor.arrow.set()
+    }
+}
+
+/// Shared right-click context menu items for toggling top & bottom chrome bars and panes.
+public struct BarsVisibilityMenuItems: View {
+    @ObservedObject var vm: ExplorerViewModel
+
+    public var body: some View {
+        Button {
+            vm.toggleTabBar()
+        } label: {
+            Label("Tab Bar", systemImage: vm.showTabBar ? "checkmark" : "")
+        }
+        Button {
+            vm.togglePathBar()
+        } label: {
+            Label("Path & Navigation Bar", systemImage: vm.showPathBar ? "checkmark" : "")
+        }
+        Button {
+            vm.toggleStatusBar()
+        } label: {
+            Label("Status Bar", systemImage: vm.showStatusBar ? "checkmark" : "")
+        }
+        Divider()
+        Button {
+            vm.toggleSidebar()
+        } label: {
+            Label("Sidebar", systemImage: vm.showSidebar ? "checkmark" : "")
+        }
+        Button {
+            vm.togglePreviewPane()
+        } label: {
+            Label("Preview Pane", systemImage: vm.showPreviewPane ? "checkmark" : "")
+        }
+        if vm.hasHiddenBars {
+            Divider()
+            Button {
+                vm.showAllBars()
+            } label: {
+                Label("Show All Bars", systemImage: "rectangle.3.group")
+            }
+        }
     }
 }

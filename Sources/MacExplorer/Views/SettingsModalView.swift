@@ -373,6 +373,42 @@ public struct SettingsModalView: View {
                         .font(AppFonts.ui(12.5))
                         .foregroundStyle(p.textPrimary)
                 }
+
+                Divider().overlay(p.border)
+
+                Toggle(isOn: Binding(
+                    get: { vm.showTabBar },
+                    set: { _ in vm.toggleTabBar() }
+                )) {
+                    Text("Show Tab Bar (⌃⌘T)")
+                        .font(AppFonts.ui(12.5))
+                        .foregroundStyle(p.textPrimary)
+                }
+
+                Toggle(isOn: Binding(
+                    get: { vm.showPathBar },
+                    set: { _ in vm.togglePathBar() }
+                )) {
+                    Text("Show Path & Navigation Bar (⌥⌘P)")
+                        .font(AppFonts.ui(12.5))
+                        .foregroundStyle(p.textPrimary)
+                }
+
+                Toggle(isOn: Binding(
+                    get: { vm.showStatusBar },
+                    set: { _ in vm.toggleStatusBar() }
+                )) {
+                    Text("Show Status Bar (⌘/)")
+                        .font(AppFonts.ui(12.5))
+                        .foregroundStyle(p.textPrimary)
+                }
+
+                if vm.hasHiddenBars {
+                    Button("Show All Bars") {
+                        vm.showAllBars()
+                    }
+                    .controlSize(.small)
+                }
             }
         }
     }

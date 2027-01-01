@@ -1085,3 +1085,33 @@ private final class MergeResponder: @unchecked Sendable {
     #expect(vm.currentTab?.selectedPaths.isEmpty == true)
     #expect(vm.currentTab?.focusedIndex == nil)
 }
+
+@MainActor
+@Test func chromeBarsShowHideTogglesAndShowAllBarsPersist() async throws {
+    let defaults = UserDefaults.standard
+    let keys = ["ui.showTabBar", "ui.showPathBar", "ui.showStatusBar"]
+    let saved = keys.map { defaults.object(forKey: $0) }
+    defer {
+        for (k, val) in zip(keys, saved) {
+            if let val { defaults.set(val, forKey: k) } else { defaults.removeObject(forKey: k) }
+        }
+    }
+
+    let vm = ExplorerViewModel(initialDir: FileManager.default.temporaryDirectory)
+    vm.showAllBars()
+    #expect(vm.showTabBar && vm.showPathBar && vm.showStatusBar)
+    #expect(!vm.hasHiddenBars)
+
+    vm.toggleTabBar()
+    vm.togglePathBar()
+    vm.toggleStatusBar()
+    #expect(!vm.showTabBar && !vm.showPathBar && !vm.showStatusBar)
+    #expect(vm.hasHiddenBars)
+    #expect(defaults.bool(forKey: "ui.showTabBar") == false)
+    #expect(defaults.bool(forKey: "ui.showPathBar") == false)
+    #expect(defaults.bool(forKey: "ui.showStatusBar") == false)
+
+    vm.showAllBars()
+    #expect(vm.showTabBar && vm.showPathBar && vm.showStatusBar)
+    #expect(!vm.hasHiddenBars)
+}

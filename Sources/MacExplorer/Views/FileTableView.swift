@@ -1116,6 +1116,11 @@ public struct EmptyCanvasContextMenu: View {
         Button { vm.toggleHiddenFiles() } label: {
             Label(tab?.showHidden == true ? "Hide Hidden Files" : "Show Hidden Files", systemImage: tab?.showHidden == true ? "eye.slash" : "eye")
         }
+        Menu {
+            BarsVisibilityMenuItems(vm: vm)
+        } label: {
+            Label("Toolbars & Bars", systemImage: "menubar.rectangle")
+        }
         Button { vm.reload() } label: {
             Label("Refresh", systemImage: "arrow.clockwise")
         }

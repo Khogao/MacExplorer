@@ -95,6 +95,21 @@ public final class ExplorerViewModel: ObservableObject {
     }()
     @Published public var showSidebar: Bool = true
     @Published public var showPreviewPane: Bool = true
+    @Published public var showTabBar: Bool = {
+        if UserDefaults.standard.object(forKey: "ui.showTabBar") == nil { return true }
+        return UserDefaults.standard.bool(forKey: "ui.showTabBar")
+    }()
+    @Published public var showPathBar: Bool = {
+        if UserDefaults.standard.object(forKey: "ui.showPathBar") == nil { return true }
+        return UserDefaults.standard.bool(forKey: "ui.showPathBar")
+    }()
+    @Published public var showStatusBar: Bool = {
+        if UserDefaults.standard.object(forKey: "ui.showStatusBar") == nil { return true }
+        return UserDefaults.standard.bool(forKey: "ui.showStatusBar")
+    }()
+    public var hasHiddenBars: Bool {
+        !showTabBar || !showPathBar || !showStatusBar
+    }
     @Published public var quickLookOpen: Bool = false
 
     @Published public var editingAddress: Bool = false

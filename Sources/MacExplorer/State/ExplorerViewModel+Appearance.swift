@@ -128,6 +128,30 @@ extension ExplorerViewModel {
         }
     }
 
+    public func toggleTabBar() {
+        showTabBar.toggle()
+        UserDefaults.standard.set(showTabBar, forKey: "ui.showTabBar")
+    }
+
+    public func togglePathBar() {
+        showPathBar.toggle()
+        UserDefaults.standard.set(showPathBar, forKey: "ui.showPathBar")
+    }
+
+    public func toggleStatusBar() {
+        showStatusBar.toggle()
+        UserDefaults.standard.set(showStatusBar, forKey: "ui.showStatusBar")
+    }
+
+    public func showAllBars() {
+        showTabBar = true
+        showPathBar = true
+        showStatusBar = true
+        UserDefaults.standard.set(true, forKey: "ui.showTabBar")
+        UserDefaults.standard.set(true, forKey: "ui.showPathBar")
+        UserDefaults.standard.set(true, forKey: "ui.showStatusBar")
+    }
+
     public func toggleHiddenFiles() {
         guard activeTabIndex < tabs.count else { return }
         tabs[activeTabIndex].showHidden.toggle()

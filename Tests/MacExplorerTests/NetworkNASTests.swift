@@ -930,11 +930,11 @@ private func makeTempDirectory(prefix: String) throws -> URL {
 
     let worker = FileSystemWorker()
 
-    // Start a blocking off-pool task with 0.5s timeout while closure stalls for 0.9s
+    // Start a blocking off-pool task with 0.5s timeout while closure stalls for 1.5s
     let blockedTask = Task {
         do {
             _ = try await RemoteVolumeGuard.runOffPool(timeoutSeconds: 0.5) {
-                Thread.sleep(forTimeInterval: 0.9)
+                Thread.sleep(forTimeInterval: 1.5)
                 return 42
             }
             Issue.record("Expected RemoteVolumeError.timedOut")

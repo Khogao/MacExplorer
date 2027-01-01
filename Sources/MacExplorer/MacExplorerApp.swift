@@ -84,6 +84,15 @@ struct MacExplorerApp: App {
                     .keyboardShortcut("m", modifiers: .command)
                 Button("Toggle Preview Pane") { vm.togglePreviewPane() }
                     .keyboardShortcut("p", modifiers: .option)
+                Button(vm.showTabBar ? "Hide Tab Bar" : "Show Tab Bar") { vm.toggleTabBar() }
+                    .keyboardShortcut("t", modifiers: [.command, .control])
+                Button(vm.showPathBar ? "Hide Path Bar" : "Show Path Bar") { vm.togglePathBar() }
+                    .keyboardShortcut("p", modifiers: [.command, .option])
+                Button(vm.showStatusBar ? "Hide Status Bar" : "Show Status Bar") { vm.toggleStatusBar() }
+                    .keyboardShortcut("/", modifiers: .command)
+                if vm.hasHiddenBars {
+                    Button("Show All Bars") { vm.showAllBars() }
+                }
                 Button("Storage Breakdown") { vm.openStorageBreakdown() }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                 Button("Batch Rename Selected…") { vm.openBatchRename() }
